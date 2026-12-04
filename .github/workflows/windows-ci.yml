@@ -1,0 +1,81 @@
+name: BrewPOS Windows CI
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  windows-build-and-test:
+    name: Windows x64 Build & Verification (unsigned candidate)
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js LTS
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: apps/pos-desktop/package-lock.json
+
+      - name: Setup Rust stable (MSVC)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: apps/pos-desktop/src-tauri
+
+      - name: Install frontend dependencies
+        working-directory: apps/pos-desktop
+        run: npm ci
+
+      - name: Lint
+        working-directory: apps/pos-desktop
+        run: npm run lint
+
+      - name: Typecheck
+        working-directory: apps/pos-desktop
+        run: npm run typecheck
+
+      - name: Unit smoke tests
+        working-directory: apps/pos-desktop
+        run: npm run test
+
+      - name: Build frontend
+        working-directory: apps/pos-desktop
+        run: npm run build
+
+      - name: Rust check & tests
+        working-directory: apps/pos-desktop/src-tauri
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets -- -D warnings
+          cargo check
+          cargo test
+
+      - name: Build one Windows NSIS installer (unsigned candidate)
+        working-directory: apps/pos-desktop
+        run: npm run tauri:build -- --bundles nsis
+
+      - name: Record installer SHA-256
+        shell: pwsh
+        run: |
+          $bundleDir = 'apps/pos-desktop/src-tauri/target/release/bundle/nsis'
+          $installers = @(Get-ChildItem -Path $bundleDir -Filter '*.exe' -File)
+          if ($installers.Count -ne 1) { throw "Expected one NSIS installer, found $($installers.Count)." }
+          $hash = (Get-FileHash -Algorithm SHA256 -Path $installers[0].FullName).Hash
+          "$hash  $($installers[0].Name)" | Set-Content -Path "$bundleDir/installer-sha256.txt" -Encoding utf8
+
+      - name: Upload unsigned test installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: brewpos-windows-x64-unsigned-candidate
+          path: apps/pos-desktop/src-tauri/target/release/bundle/nsis/
+          if-no-files-found: error
+          retention-days: 7

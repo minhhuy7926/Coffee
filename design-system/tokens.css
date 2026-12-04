@@ -1,0 +1,261 @@
+/**
+ * BrewPOS Centralized Design Tokens (CSS Custom Properties)
+ * Source of truth: design-system/tokens.json
+ * Aesthetic: Square POS x Linear x Stripe Dashboard (Modern Minimal, Windows Desktop-First)
+ */
+
+:root {
+  color-scheme: light;
+
+  /* === PRIMITIVE: NEUTRALS & ACCENTS === */
+  --primitive-slate-25: #F6F7F9;
+  --primitive-slate-50: #F8FAFC;
+  --primitive-slate-100: #EEF1F5;
+  --primitive-slate-200: #E2E8F0;
+  --primitive-slate-250: #E5E9F0;
+  --primitive-slate-300: #CBD5E1;
+  --primitive-slate-350: #DCE2EC;
+  --primitive-slate-450: #7E8C9E;
+  --primitive-slate-500: #64748B;
+  --primitive-slate-550: #526071;
+  --primitive-slate-600: #475569;
+  --primitive-slate-900: #111827;
+  --primitive-white: #FFFFFF;
+
+  --primitive-cobalt-50: #EFF6FF;
+  --primitive-cobalt-200: #93C5FD;
+  --primitive-cobalt-700: #1D4ED8;
+  --primitive-cobalt-800: #1E40AF;
+  --primitive-cobalt-900: #1E3A8A;
+
+  --primitive-roast-50: #FDF8F4;
+  --primitive-roast-700: #6D3B1A;
+
+  --primitive-green-50: #F0FDF4;
+  --primitive-green-300: #86EFAC;
+  --primitive-green-700: #15803D;
+
+  --primitive-amber-50: #FFFBEB;
+  --primitive-amber-300: #FCD34D;
+  --primitive-amber-800: #92400E;
+
+  --primitive-sky-50: #F0F9FF;
+  --primitive-sky-300: #7DD3FC;
+  --primitive-sky-700: #0369A1;
+
+  --primitive-red-50: #FEF2F2;
+  --primitive-red-300: #FCA5A5;
+  --primitive-red-600: #DC2626;
+  --primitive-red-700: #B91C1C;
+  --primitive-red-800: #991B1B;
+
+  /* === SEMANTIC: SURFACES, TEXT, BORDERS === */
+  --color-bg-canvas: var(--primitive-slate-25);
+  --color-bg-surface: var(--primitive-white);
+  --color-bg-subtle: var(--primitive-slate-100);
+  --color-bg-hover: var(--primitive-slate-250);
+  --color-bg-active: var(--primitive-slate-350);
+  --color-bg-disabled: var(--primitive-slate-100);
+
+  --color-text-primary: var(--primitive-slate-900);
+  --color-text-secondary: var(--primitive-slate-600);
+  --color-text-muted: var(--primitive-slate-550);
+  --color-text-disabled: var(--primitive-slate-550);
+
+  --color-border-subtle: var(--primitive-slate-200);
+  --color-border-default: var(--primitive-slate-450);
+  --color-border-strong: var(--primitive-slate-500);
+
+  /* === SEMANTIC: INTERACTIVE & BRAND === */
+  --color-primary: var(--primitive-cobalt-700);
+  --color-primary-hover: var(--primitive-cobalt-800);
+  --color-primary-active: var(--primitive-cobalt-900);
+  --color-primary-subtle: var(--primitive-cobalt-50);
+  --color-primary-border: var(--primitive-cobalt-200);
+  --color-on-primary: var(--primitive-white);
+
+  --color-brand-accent: var(--primitive-roast-700);
+  --color-brand-subtle: var(--primitive-roast-50);
+
+  /* === SEMANTIC: OPERATIONAL & SAFETY STATUSES === */
+  --color-success: var(--primitive-green-700);
+  --color-success-bg: var(--primitive-green-50);
+  --color-success-border: var(--primitive-green-300);
+
+  --color-warning: var(--primitive-amber-800);
+  --color-warning-bg: var(--primitive-amber-50);
+  --color-warning-border: var(--primitive-amber-300);
+
+  --color-info: var(--primitive-sky-700);
+  --color-info-bg: var(--primitive-sky-50);
+  --color-info-border: var(--primitive-sky-300);
+
+  --color-danger: var(--primitive-red-700);
+  --color-danger-solid: var(--primitive-red-600);
+  --color-danger-solid-hover: var(--primitive-red-700);
+  --color-danger-solid-active: var(--primitive-red-800);
+  --color-danger-bg: var(--primitive-red-50);
+  --color-danger-border: var(--primitive-red-300);
+  --color-on-danger: var(--primitive-white);
+
+  --color-focus-ring: var(--primitive-cobalt-700);
+  --color-scrim: rgb(15 23 42 / 0.45);
+
+  /* === TYPOGRAPHY === */
+  --font-sans: 'Be Vietnam Pro', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', 'Cascadia Mono', 'Consolas', monospace;
+
+  --font-size-xs: 0.75rem;      /* 12px */
+  --font-size-sm: 0.8125rem;    /* 13px */
+  --font-size-base: 0.875rem;   /* 14px */
+  --font-size-md: 1rem;         /* 16px */
+  --font-size-lg: 1.125rem;     /* 18px */
+  --font-size-xl: 1.375rem;     /* 22px */
+  --font-size-2xl: 1.75rem;     /* 28px */
+
+  --font-weight-regular: 400;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
+  --font-weight-bold: 700;
+
+  --line-height-tight: 1.25;
+  --line-height-snug: 1.4;
+  --line-height-normal: 1.5;
+
+  /* === SPACING (4px GRID) === */
+  --space-0: 0px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+
+  /* === RADII (RESTRAINED) === */
+  --radius-none: 0px;
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --radius-full: 9999px;
+
+  /* === SHADOWS === */
+  --shadow-none: none;
+  --shadow-sm: 0 1px 2px 0 rgb(15 23 42 / 0.05);
+  --shadow-md: 0 4px 12px -2px rgb(15 23 42 / 0.08), 0 2px 4px -2px rgb(15 23 42 / 0.04);
+  --shadow-lg: 0 12px 28px -6px rgb(15 23 42 / 0.14), 0 4px 10px -4px rgb(15 23 42 / 0.06);
+  --focus-ring-shadow: 0 0 0 2px var(--color-bg-surface), 0 0 0 4px var(--color-focus-ring);
+
+  /* === SIZES & LAYOUT === */
+  --size-touch-min: 44px;
+  --size-control-sm: 32px;
+  --size-control-md: 36px;
+  --size-control-lg: 44px;
+  --size-control-xl: 52px;
+  --size-icon-sm: 16px;
+  --size-icon-md: 20px;
+  --size-icon-lg: 24px;
+  --size-sidebar-width: 224px;
+  --size-order-rail-width: 360px;
+
+  /* === MOTION === */
+  --duration-instant: 100ms;
+  --duration-fast: 150ms;
+  --duration-normal: 220ms;
+  --ease-standard: cubic-bezier(0.16, 1, 0.3, 1);
+
+  /* === Z-INDEX === */
+  --z-base: 0;
+  --z-sticky: 20;
+  --z-header: 30;
+  --z-popover: 40;
+  --z-modal: 50;
+  --z-toast: 60;
+
+  /* === COMPONENT TOKENS === */
+  --button-radius: var(--radius-sm);
+  --button-padding-x: var(--space-4);
+  --button-gap: var(--space-2);
+
+  --card-bg: var(--color-bg-surface);
+  --card-border: var(--color-border-subtle);
+  --card-radius: var(--radius-md);
+  --card-padding: var(--space-4);
+  --card-shadow: var(--shadow-none);
+
+  --input-bg: var(--color-bg-surface);
+  --input-border: var(--color-border-default);
+  --input-border-hover: var(--color-border-strong);
+  --input-border-error: var(--color-danger);
+  --input-radius: var(--radius-sm);
+  --input-padding-x: var(--space-3);
+
+  --modal-bg: var(--color-bg-surface);
+  --modal-border: var(--color-border-subtle);
+  --modal-radius: var(--radius-lg);
+  --modal-shadow: var(--shadow-lg);
+}
+
+/* === BASE WINDOWS DESKTOP & ACCESSIBILITY DEFAULTS === */
+html {
+  font-family: var(--font-sans);
+  font-size: 16px;
+  background-color: var(--color-bg-canvas);
+  color: var(--color-text-primary);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+@media (pointer: fine) {
+  html {
+    overscroll-behavior: none;
+  }
+}
+
+::selection {
+  background-color: var(--color-primary-subtle);
+  color: var(--color-primary-active);
+}
+
+/* Consistent keyboard focus ring across buttons, links, inputs, and cards */
+:where(button, a, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 2px;
+}
+
+/* Touch optimization for Windows touchscreen & mobile admin */
+button,
+[role="button"],
+a,
+input,
+select {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: rgb(29 78 216 / 0.12);
+}
+
+/* Native <select> contrast guard on Windows */
+select {
+  background-color: var(--input-bg);
+  color: var(--color-text-primary);
+}
+
+/* Financial & numeric alignment utility */
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Respect reduced motion via semantic duration tokens while preserving clear state updates */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --duration-instant: 0ms;
+    --duration-fast: 0ms;
+    --duration-normal: 0ms;
+  }
+
+  html {
+    scroll-behavior: auto;
+  }
+}

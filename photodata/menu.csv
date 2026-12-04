@@ -1,0 +1,56 @@
+﻿id,name,category_id,category,price,currency,image
+coffee_01,Đen đá,coffee,Cà phê,30000,VND,images/coffee/den_da.jpg
+coffee_02,Nâu đá,coffee,Cà phê,30000,VND,images/coffee/nau_da.jpg
+coffee_03,Caffe bạc xỉu,coffee,Cà phê,40000,VND,images/coffee/caffe_bac_xiu.jpg
+coffee_04,Caffe muối,coffee,Cà phê,40000,VND,images/coffee/caffe_muoi.jpg
+matcha_01,Matcha latte,matcha,Matcha,35000,VND,images/matcha/matcha_latte.jpg
+matcha_02,Matcha xoài,matcha,Matcha,40000,VND,images/matcha/matcha_xoai.jpg
+matcha_03,Matcha dâu,matcha,Matcha,40000,VND,images/matcha/matcha_dau.jpg
+matcha_04,Matcha việt quất,matcha,Matcha,40000,VND,images/matcha/matcha_viet_quat.jpg
+matcha_05,Coco matcha,matcha,Matcha,45000,VND,images/matcha/coco_matcha.jpg
+fruit_tea_01,Trà hoa quả nhiệt đới,fruit_tea,Trà hoa quả,40000,VND,images/fruit_tea/tra_hoa_qua_nhiet_doi.jpg
+fruit_tea_02,Trà đào cam sả,fruit_tea,Trà hoa quả,40000,VND,images/fruit_tea/tra_dao_cam_sa.jpg
+fruit_tea_03,Trà xoài,fruit_tea,Trà hoa quả,40000,VND,images/fruit_tea/tra_xoai.jpg
+fruit_tea_04,Trà quýt,fruit_tea,Trà hoa quả,40000,VND,images/fruit_tea/tra_quyt.jpg
+fruit_tea_05,Trà nho xanh,fruit_tea,Trà hoa quả,45000,VND,images/fruit_tea/tra_nho_xanh.jpg
+fruit_tea_06,Trà chanh nha đam,fruit_tea,Trà hoa quả,20000,VND,images/fruit_tea/tra_chanh_nha_dam.jpg
+yogurt_01,Sữa chua hoa quả Mộc Nhiên,yogurt,Sữa chua mix vị,45000,VND,images/yogurt/sua_chua_hoa_qua_moc_nhien.jpg
+yogurt_02,Sữa chua lắc xoài,yogurt,Sữa chua mix vị,40000,VND,images/yogurt/sua_chua_lac_xoai.jpg
+yogurt_03,Sữa chua lắc dâu,yogurt,Sữa chua mix vị,40000,VND,images/yogurt/sua_chua_lac_dau.jpg
+yogurt_04,Sữa chua việt quất,yogurt,Sữa chua mix vị,40000,VND,images/yogurt/sua_chua_viet_quat.jpg
+yogurt_05,Sữa chua nguyên bản,yogurt,Sữa chua mix vị,35000,VND,images/yogurt/sua_chua_nguyen_ban.jpg
+milk_tea_01,Sữa tươi trân châu đường đen,milk_tea,Trà sữa,40000,VND,images/milk_tea/sua_tuoi_tran_chau_duong_den.jpg
+milk_tea_02,Trà sữa trân châu đường đen,milk_tea,Trà sữa,40000,VND,images/milk_tea/tra_sua_tran_chau_duong_den.jpg
+milk_tea_03,Hồng trà sữa,milk_tea,Trà sữa,40000,VND,images/milk_tea/hong_tra_sua.jpg
+milk_tea_04,Trà sữa kem trứng nướng,milk_tea,Trà sữa,40000,VND,images/milk_tea/tra_sua_kem_trung_nuong.jpg
+juice_01,Nước ép dứa mật,juice,Nước ép,40000,VND,images/juice/nuoc_ep_dua_mat.jpg
+juice_02,Nước ép cam,juice,Nước ép,40000,VND,images/juice/nuoc_ep_cam.jpg
+juice_03,Nước ép dưa hấu,juice,Nước ép,40000,VND,images/juice/nuoc_ep_dua_hau.jpg
+juice_04,Dừa lạnh,juice,Nước ép,35000,VND,images/juice/dua_lanh.jpg
+smoothie_01,Bơ già dừa non,smoothie,Sinh tố,40000,VND,images/smoothie/bo_gia_dua_non.jpg
+smoothie_02,Sinh tố xoài,smoothie,Sinh tố,40000,VND,images/smoothie/sinh_to_xoai.jpg
+smoothie_03,Sinh tố mãng cầu,smoothie,Sinh tố,40000,VND,images/smoothie/sinh_to_mang_cau.jpg
+smoothie_04,Sinh tố bơ,smoothie,Sinh tố,40000,VND,images/smoothie/sinh_to_bo.jpg
+ice_cream_01,Kem hoa quả Mộc Nhiên,ice_cream,Kem mix vị,40000,VND,images/ice_cream/kem_hoa_qua_moc_nhien.jpg
+ice_cream_02,Kem dừa,ice_cream,Kem mix vị,35000,VND,images/ice_cream/kem_dua.jpg
+ice_cream_03,Kem dâu,ice_cream,Kem mix vị,35000,VND,images/ice_cream/kem_dau.jpg
+ice_cream_04,Kem việt quất,ice_cream,Kem mix vị,35000,VND,images/ice_cream/kem_viet_quat.jpg
+ice_cream_05,Kem socola,ice_cream,Kem mix vị,35000,VND,images/ice_cream/kem_socola.jpg
+ice_cream_06,Kem bạc hà,ice_cream,Kem mix vị,35000,VND,images/ice_cream/kem_bac_ha.jpg
+ice_cream_07,Kem mix vị (2 vị tự chọn),ice_cream,Kem mix vị,40000,VND,images/ice_cream/kem_mix_vi_2_vi_tu_chon.jpg
+topping_01,Trân châu giòn,topping,Topping trà sữa,7000,VND,images/topping/tran_chau_gion.jpg
+topping_02,Trân châu dẻo,topping,Topping trà sữa,7000,VND,images/topping/tran_chau_deo.jpg
+topping_03,Nha đam,topping,Topping trà sữa,7000,VND,images/topping/nha_dam.jpg
+topping_04,Kem trứng,topping,Topping trà sữa,7000,VND,images/topping/kem_trung.jpg
+topping_05,Kem cheese,topping,Topping trà sữa,7000,VND,images/topping/kem_cheese.jpg
+snack_01,Snack,snack,Đồ ăn vặt,10000,VND,images/snack/snack.jpg
+snack_02,Hướng dương,snack,Đồ ăn vặt,20000,VND,images/snack/huong_duong.jpg
+snack_03,Hoa quả,snack,Đồ ăn vặt,50000,VND,images/snack/hoa_qua.jpg
+snack_04,Xoài lắc,snack,Đồ ăn vặt,30000,VND,images/snack/xoai_lac.jpg
+snack_05,Cóc lắc,snack,Đồ ăn vặt,30000,VND,images/snack/coc_lac.jpg
+snack_06,Khô heo,snack,Đồ ăn vặt,25000,VND,images/snack/kho_heo.jpg
+snack_07,Khô gà,snack,Đồ ăn vặt,25000,VND,images/snack/kho_ga.jpg
+snack_08,Khô bò,snack,Đồ ăn vặt,25000,VND,images/snack/kho_bo.jpg
+snack_09,Set thịt lợn gác bếp 200g,snack,Đồ ăn vặt,120000,VND,images/snack/set_thit_lon_gac_bep_200g.jpg
+snack_10,Xúc xích,snack,Đồ ăn vặt,12000,VND,images/snack/xuc_xich.jpg
+snack_11,Lạp xưởng,snack,Đồ ăn vặt,15000,VND,images/snack/lap_xuong.jpg

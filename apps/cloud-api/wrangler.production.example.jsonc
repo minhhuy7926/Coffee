@@ -1,0 +1,28 @@
+{
+  "name": "brewpos-api-single-store",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-30",
+  "workers_dev": true,
+  "assets": {
+    "directory": "../admin-web/dist",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*", "/health"]
+  },
+  "d1_databases": [
+    {
+      "binding": "BREWPOS_DB",
+      "database_name": "REPLACE_WITH_D1_DATABASE_NAME",
+      "database_id": "REPLACE_WITH_D1_DATABASE_ID",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "BREWPOS_BACKUPS",
+      "bucket_name": "REPLACE_WITH_PRIVATE_R2_BUCKET_NAME"
+    }
+  ],
+  "vars": {
+    "BACKUP_RETENTION_DAYS": "30"
+  }
+}

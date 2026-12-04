@@ -1,0 +1,29 @@
+[package]
+name = "brewpos-terminal"
+version = "0.1.0"
+description = "BrewPOS Terminal - Desktop POS Foundation"
+authors = ["BrewPOS"]
+edition = "2021"
+
+[lib]
+name = "brewpos_terminal_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = { version = "0.32", features = ["bundled", "backup"] }
+sha2 = "0.10"
+uuid = { version = "1", features = ["v4"] }
+argon2 = "0.5"
+ring = "0.17"
+zeroize = "1"
+rand_core = { version = "0.6", features = ["getrandom"] }
+reqwest = { version = "=0.13.5", features = ["json"] }
+
+[dev-dependencies]
+tempfile = "3"
