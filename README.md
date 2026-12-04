@@ -2,8 +2,18 @@
 
 Ứng dụng bán hàng và quản lý cho **một quán cà phê**. Máy thu ngân chạy trên Windows, lưu dữ liệu giao dịch vào SQLite để tiếp tục bán khi mất mạng. Web Admin dùng để xem hoạt động và quản lý từ xa khi dịch vụ Cloudflare được cấu hình.
 
+## Giao diện
+
+**Bán hàng tại quầy (dữ liệu minh họa)**
+
 ![Giao diện POS minh họa](screenshots/pos-demo.png)
+
+**Nhân viên kiểm tra két và mở ca**
+
 ![Mở ca làm việc](screenshots/open-shift.png)
+
+**Web Admin quản lý hoạt động quán (dữ liệu mẫu)**
+
 ![Web Admin với dữ liệu mẫu](screenshots/admin-demo.png)
 
 ## Chức năng
@@ -22,7 +32,7 @@
 
 Ngày 04/12/2026, bản nguồn này đạt **78/78 kiểm thử POS** và **12/12 kiểm thử Admin Web**; typecheck và build hai giao diện đạt. Cloud API typecheck đạt, còn bộ kiểm thử tích hợp D1/Worker chưa chạy trọn trên môi trường này. Chi tiết và giới hạn: [PORTFOLIO_STATUS.md](PORTFOLIO_STATUS.md).
 
-Bucket R2 riêng đã được tạo và gắn vào Worker đang chạy; bản triển khai hiển thị Ready. D1 chưa có migration bảng sao lưu, nên chưa upload hoặc khôi phục thử bản sao Cloud. [Quy trình kết nối R2](docs/R2_SETUP_ONE_SHOP.md). Giao dịch SePay tiền thật, máy in bill và tem thật, cùng bản triển khai Cloudflare production vẫn cần nghiệm thu trước khi quán dùng chính thức.
+Worker Cloudflare production và Web Admin đã triển khai; D1 đã có migration quản lý bàn và sao lưu R2. API bàn hoạt động nhưng thao tác tạo bàn bằng tài khoản Admin trên production chưa được kiểm chứng. Có một bản ghi sao lưu trên D1, còn cần đối chiếu tệp R2 và thử khôi phục. [Quy trình kết nối R2](docs/R2_SETUP_ONE_SHOP.md). Giao dịch SePay tiền thật, máy in bill và tem thật vẫn cần nghiệm thu trước khi quán dùng chính thức.
 
 ## Công nghệ
 
