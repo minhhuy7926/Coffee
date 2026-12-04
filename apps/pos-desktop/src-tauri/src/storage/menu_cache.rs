@@ -132,7 +132,7 @@ impl StorageManager {
                 let last_error: String = row.get(2)?;
                 Ok(MenuCacheStatus {
                     applied_revision,
-                    stale: applied_revision == 0 || !last_error.is_empty(),
+                    stale: !last_error.is_empty(),
                     last_checked_at,
                     last_error,
                 })

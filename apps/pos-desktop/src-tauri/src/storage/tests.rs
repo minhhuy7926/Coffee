@@ -803,6 +803,12 @@ fn tc_bp19_menu_revision_keeps_offline_price_snapshot_and_sales() {
     let dir = TempDir::new().expect("temp dir");
     let path = dir.path().join("menu.sqlite");
     let manager = StorageManager::open(StorageConfig::new(path.clone())).expect("open");
+    let initial_menu = manager.menu_cache_status().expect("initial menu status");
+    assert_eq!(initial_menu.applied_revision, 0);
+    assert!(
+        !initial_menu.stale,
+        "an untouched local menu is not a failed Cloud check"
+    );
     manager.open_cash_shift(0, "menu-shift").expect("shift");
     let original = manager
         .save_authorized_order(SaveOrderInput {
