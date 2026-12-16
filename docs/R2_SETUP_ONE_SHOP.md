@@ -82,10 +82,10 @@ Dữ liệu trên R2 là SQLite **đã mã hóa**. Cloudflare binding đảm nhi
 
 ## Đưa bản CV lên GitHub
 
-Bản Git đã chuẩn bị riêng tại `C:\Users\huydz\Documents\Codex\2026-12-01\oke-x20\outputs\BrewPOS-GitHub-2026-12-04`. Tạo một repository **rỗng** trên GitHub (không tạo sẵn README/License), rồi chạy PowerShell:
+Bản Git đã chuẩn bị riêng tại `%USERPROFILE%\Documents\Codex\2026-12-01\oke-x20\outputs\BrewPOS-GitHub-2026-12-04`. Tạo một repository **rỗng** trên GitHub (không tạo sẵn README/License), rồi chạy PowerShell:
 
 ```powershell
-Set-Location "C:\Users\huydz\Documents\Codex\2026-12-01\oke-x20\outputs\BrewPOS-GitHub-2026-12-04"
+Set-Location "$env:USERPROFILE\Documents\Codex\2026-12-01\oke-x20\outputs\BrewPOS-GitHub-2026-12-04"
 git status --short
 git remote add origin https://github.com/USER/BrewPOS.git
 git push -u origin main

@@ -50,3 +50,6 @@ Thumbs.db
 
 # Local review screenshots and test artifacts; selected demo images live in screenshots/
 docs/evidence/
+
+# Third-party agent skill without a license file in this repo (kept locally only)
+.agents/skills/web-design-guidelines/
