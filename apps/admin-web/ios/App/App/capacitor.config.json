@@ -1,0 +1,11 @@
+{
+	"appId": "vn.brewpos.admin",
+	"appName": "BrewPOS Admin",
+	"webDir": "dist",
+	"ios": {
+		"loggingBehavior": "none",
+		"contentInset": "never",
+		"preferredContentMode": "mobile"
+	},
+	"packageClassList": []
+}

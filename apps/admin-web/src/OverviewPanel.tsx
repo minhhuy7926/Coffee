@@ -1,278 +1,269 @@
-import { useCallback, useEffect, useState } from 'react';
-import { AlertTriangle, ArrowUpRight, RefreshCw } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import {
-  loadAdminCostsSummary,
-  loadAdminShifts,
-  loadRevenueReport,
-  type AdminConfig,
-  type AdminCostsSummary,
-  type AdminShiftsResponse,
-  type RevenueReport,
+  AlertTriangle, CalendarDays, ChevronRight, Clock3, Cloud, ReceiptText, RefreshCw, Wallet,
+} from 'lucide-react';
+import {
+  loadAdminCostsSummary, loadAdminShifts, loadRevenueReport,
+  type AdminConfig, type AdminCostsSummary, type AdminShiftsResponse, type AdminShiftSummary,
+  type OrderPage, type RevenueReport,
 } from './api';
+import { BestSellers } from './BestSellers';
+import { OverviewChart } from './OverviewChart';
+import { ShiftDetailSheet } from './ShiftsAndStaffPanel';
+import { BottomSheet } from './components/BottomSheet';
 import { SYNTHETIC_COSTS, SYNTHETIC_REVENUE, SYNTHETIC_SHIFTS } from './demoFixtures';
+import { overviewDemo } from './overviewDemo';
+import {
+  daily, dateLabel, fetchPage, hourly, money, previousRange, rangeOf, today, zone,
+  type Period, type Range, type Series,
+} from './overviewData';
+import './overview.css';
 
-export type AdminNavTarget = 'overview' | 'orders' | 'shifts' | 'menu' | 'tables' | 'ingredients' | 'promotions' | 'costs' | 'sync';
+export type AdminNavTarget = 'overview' | 'orders' | 'shifts' | 'menu' | 'customers' | 'costs' | 'sync';
+type Navigate = (target: AdminNavTarget, range?: Range) => void;
+type Result<T> = T | null | undefined;
+const clock = new Intl.DateTimeFormat('vi-VN', { timeZone: zone, hour: '2-digit', minute: '2-digit' });
+const arrow = <ChevronRight size={16} strokeWidth={1.75} aria-hidden="true" />;
 
-const money = (value: number) => `${new Intl.NumberFormat('vi-VN').format(value)}\u00a0₫`;
-
-const localDay = () =>
-  new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Ho_Chi_Minh',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(new Date());
-
-const formatTime = (epoch: number | null) =>
-  epoch === null
-    ? 'Chưa có'
-    : new Intl.DateTimeFormat('vi-VN', {
-        timeZone: 'Asia/Ho_Chi_Minh',
-        dateStyle: 'short',
-        timeStyle: 'short',
-      }).format(epoch * 1000);
-
-export function OverviewPanel({
-  config,
-  onNavigate,
-  demoMode = false,
-}: {
-  config: AdminConfig | null;
-  onNavigate: (target: AdminNavTarget) => void;
-  demoMode?: boolean;
+export function OverviewPanel({ onNavigate, onOpenReview, demoMode = false }: {
+  config?: AdminConfig | null; onNavigate: Navigate; onOpenReview?: () => void; demoMode?: boolean;
 }) {
-  const [period, setPeriod] = useState<RevenueReport['period']>('day');
-  const [anchor, setAnchor] = useState(demoMode ? '2026-03-15' : localDay);
-  const [revenue, setRevenue] = useState<RevenueReport | null>(demoMode ? SYNTHETIC_REVENUE : null);
-  const [shifts, setShifts] = useState<AdminShiftsResponse | null>(demoMode ? SYNTHETIC_SHIFTS : null);
-  const [costs, setCosts] = useState<AdminCostsSummary | null>(demoMode ? SYNTHETIC_COSTS : null);
+  const [period, setPeriod] = useState<Period>('day');
+  const [anchor, setAnchor] = useState(() => demoMode ? SYNTHETIC_REVENUE.anchor : today());
+  const [revision, setRevision] = useState(0);
   const [loading, setLoading] = useState(!demoMode);
-  const [error, setError] = useState('');
-
-  const refresh = useCallback(async () => {
-    if (demoMode) {
-      setRevenue(SYNTHETIC_REVENUE);
-      setShifts(SYNTHETIC_SHIFTS);
-      setCosts(SYNTHETIC_COSTS);
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
-    setError('');
-    try {
-      const [revRes, shiftRes, costRes] = await Promise.allSettled([
-        loadRevenueReport(period, anchor),
-        loadAdminShifts(),
-        loadAdminCostsSummary(anchor.slice(0, 7)),
-      ]);
-      if (revRes.status === 'fulfilled') setRevenue(revRes.value);
-      else {
-        setRevenue(null);
-        setError(revRes.reason instanceof Error ? revRes.reason.message : 'Không thể tải báo cáo doanh thu.');
-      }
-      setShifts(shiftRes.status === 'fulfilled' ? shiftRes.value : null);
-      setCosts(costRes.status === 'fulfilled' ? costRes.value : null);
-    } finally {
-      setLoading(false);
-    }
-  }, [anchor, demoMode, period]);
-
-  useEffect(() => {
-    void refresh();
-  }, [refresh]);
-
-  const freshness = revenue?.freshness;
-  const openShift = shifts?.open_shift ?? null;
-  const openVariance = openShift ? openShift.opening_variance_vnd : 0;
 
   return (
-    <div className="admin-stack">
-      <div className="admin-revenue-toolbar">
+    <div className="ov">
+      <div className="ov-toolbar">
         <div className="admin-menu-tabs" role="group" aria-label="Kỳ báo cáo tổng quan">
-          {([
-            ['day', 'Hôm nay'],
-            ['week', 'Tuần'],
-            ['month', 'Tháng'],
-          ] as const).map(([value, label]) => (
+          {([['day', 'Ngày'], ['week', 'Tuần'], ['month', 'Tháng']] as const).map(([value, label]) => (
             <button key={value} type="button" aria-pressed={period === value} onClick={() => setPeriod(value)}>
               {label}
             </button>
           ))}
         </div>
-        <label className="admin-revenue-date">
-          Ngày tham chiếu
-          <input type="date" name="anchorDate" value={anchor} onChange={(e) => setAnchor(e.target.value)} />
+        <label className="ov-date">
+          <CalendarDays size={20} strokeWidth={1.75} aria-hidden="true" />
+          <input type="date" name="anchorDate" aria-label="Ngày tham chiếu" className="admin-date-input"
+            value={anchor} disabled={demoMode} max={today()}
+            onChange={e => {
+              const day = e.currentTarget.value;
+              if (day && e.currentTarget.validity.valid) setAnchor(day);
+            }} />
         </label>
-        <button className="admin-secondary-button" type="button" onClick={() => void refresh()} disabled={loading}>
-          <RefreshCw size={16} strokeWidth={1.75} aria-hidden="true" /> Làm mới
+        <button className="admin-secondary-button admin-icon-button" type="button" aria-label="Làm mới" disabled={loading}
+          onClick={() => setRevision(n => n + 1)}>
+          <RefreshCw className={loading ? 'admin-spin' : undefined} size={20} strokeWidth={1.75} aria-hidden="true" />
         </button>
       </div>
+      <OverviewContent key={[period, anchor, revision, demoMode].join('/')}
+        period={period} anchor={anchor} demoMode={demoMode} navigate={onNavigate} onOpenReview={onOpenReview} setLoading={setLoading} />
+    </div>
+  );
+}
 
-      {loading && <p className="admin-table-state" role="status" aria-busy="true">Đang tổng hợp số liệu vận hành…</p>}
-      {error && (
-        <div className="admin-inline-error" role="alert">
-          <AlertTriangle size={18} strokeWidth={1.75} aria-hidden="true" />
-          {error}
-        </div>
-      )}
+function OverviewContent({ period, anchor, demoMode, navigate, onOpenReview, setLoading }: {
+  period: Period; anchor: string; demoMode: boolean; navigate: Navigate; onOpenReview?: () => void; setLoading: (busy: boolean) => void;
+}) {
+  const [demo] = useState(() => demoMode ? overviewDemo(period) : undefined);
+  const [report, setReport] = useState<Result<RevenueReport>>(demo?.report);
+  const [shifts, setShifts] = useState<Result<AdminShiftsResponse>>(demo ? SYNTHETIC_SHIFTS : undefined);
+  const [costs, setCosts] = useState<Result<AdminCostsSummary>>(demo ? SYNTHETIC_COSTS : undefined);
+  const [current, setCurrent] = useState<Result<Series>>(demo?.current);
+  const [previous, setPrevious] = useState<Result<Series>>(demo?.previous);
+  const [page, setPage] = useState<Result<OrderPage>>();
+  const [breakdown, setBreakdown] = useState(false);
+  const [reportError, setReportError] = useState('');
 
-      {freshness?.stale && (
-        <div className="admin-notice" role="status">
+  useEffect(() => {
+    setLoading(!demoMode);
+    if (demoMode) return;
+    const controller = new AbortController();
+    const signal = controller.signal;
+    function read<T>(request: Promise<T>, save: (value: T | null) => void) {
+      void request.then(data => { if (!signal.aborted) save(data); })
+        .catch(() => { if (!signal.aborted) save(null); });
+    }
+    read(loadAdminShifts(), setShifts);
+    read(loadAdminCostsSummary(anchor.slice(0, 7)), setCosts);
+    void loadRevenueReport(period, anchor).then(data => {
+      if (signal.aborted) return;
+      const range = rangeOf(data);
+      const before = previousRange(period, range);
+      setReport(data);
+      // Reuse the same first page for the chart and product ranking.
+      const first = fetchPage(range);
+      read(first, setPage);
+      if (period === 'day') {
+        const cutoff = range.from === today() ? Math.floor(Date.now() / 1000) - 7 * 86400 : Infinity;
+        read(hourly(range, first, signal), setCurrent);
+        read(hourly(before, fetchPage(before), signal, cutoff), setPrevious);
+      } else {
+        read(daily(range), setCurrent);
+        read(daily(before), setPrevious);
+      }
+    }).catch((error: unknown) => {
+      if (signal.aborted) return;
+      setReport(null);
+      if (error instanceof Error && /^(Phiên quản trị|Tài khoản này|Không thể kết nối|Dữ liệu báo cáo)/.test(error.message)) {
+        setReportError(error.message);
+      }
+    })
+      .finally(() => { if (!signal.aborted) setLoading(false); });
+    return () => controller.abort();
+  }, [anchor, period, demoMode, setLoading]);
+
+  const range = report && rangeOf(report);
+  const metrics = report?.metrics;
+  const freshness = report?.freshness;
+  const last = freshness?.last_reported_at_epoch;
+  const disconnected = costs?.source.connection_status === 'NOT_CONNECTED' ||
+    costs?.source.connection_status === 'CONNECTED_NO_SYNC';
+  const reasons = freshness && [
+    freshness.pending_count && freshness.pending_count + ' chờ gửi',
+    freshness.failed_count && freshness.failed_count + ' lỗi',
+    freshness.conflict_count && freshness.conflict_count + ' xung đột',
+    freshness.unknown_device_count && freshness.unknown_device_count + ' máy chưa báo',
+  ].filter(Boolean).join(' · ');
+
+  return (
+    <>
+      {(freshness?.stale || reasons) && (
+        <button className="admin-alert-action" type="button" onClick={() => navigate('sync')}>
           <AlertTriangle size={20} strokeWidth={1.75} aria-hidden="true" />
-          <div>
-            <strong>Số liệu Cloud có thể chưa đầy đủ</strong>
-            <p>
-              {freshness.unknown_device_count > 0 ? `${freshness.unknown_device_count} thiết bị chưa báo trạng thái. ` : ''}
-              {freshness.pending_count > 0 ? `${freshness.pending_count} sự kiện chờ đồng bộ. ` : ''}
-              {freshness.failed_count > 0 ? `${freshness.failed_count} sự kiện lỗi. ` : ''}
-              {freshness.conflict_count > 0 ? `${freshness.conflict_count} xung đột cần xử lý. ` : ''}
-              Nếu POS mất kết nối, cảnh báo có thể trễ tối đa {freshness.stale_after_seconds} giây.
-            </p>
-          </div>
-        </div>
+          <span>Chưa đồng bộ đủ{reasons && ' · ' + reasons}</span>{arrow}
+        </button>
       )}
-
-      {costs?.source?.stale && (
-        <div className="admin-notice" role="status">
-          <AlertTriangle size={20} strokeWidth={1.75} aria-hidden="true" />
-          <div>
-            <strong>Dữ liệu chi phí mẫu đã cũ</strong>
-            <p>Lần đồng bộ gần nhất lỗi hoặc quá 24 giờ. Kiểm tra trong mục Chi phí & lợi nhuận.</p>
-          </div>
+      <div className="ov-grid">
+        <div className="ov-column">
+          <section className="ov-card ov-sales" aria-label="Báo cáo doanh thu">
+            <div className="ov-line">
+              <h2>Doanh thu thuần</h2>
+              {range && <span>{demoMode && 'Mẫu · '}{dateLabel(range)}/{range.to.slice(0, 4)}</span>}
+            </div>
+            {report === undefined && <p className="ov-state" role="status">Đang tải số liệu…</p>}
+            {report === null && <p className="ov-state" role="alert">
+              {reportError || 'Không tải được doanh thu. Hãy thử làm mới.'}
+            </p>}
+            {report && metrics && range && (
+              <>
+                <strong className="ov-total">{money(metrics.net_sales_vnd)}</strong>
+                <OverviewChart report={report} current={current} previous={previous} asOf={demo?.report.anchor} />
+                <div className="ov-stats">
+                  <div>Đơn có thu tiền<b>{metrics.paid_count} đơn</b></div>
+                  <div>Trung bình mỗi đơn<b>{metrics.paid_count > 0
+                    ? money(Math.round(metrics.net_sales_vnd / metrics.paid_count)) : '—'}</b></div>
+                </div>
+                <button type="button" className="ov-row ov-receipts" onClick={() => setBreakdown(true)}>
+                  <ReceiptText size={20} strokeWidth={1.75} aria-hidden="true" />
+                  <strong>Đối chiếu đơn</strong>
+                  <span>{metrics.refunds_vnd ? 'Hoàn ' + money(metrics.refunds_vnd) : 'Tiền mặt / QR'}</span>{arrow}
+                </button>
+                <BottomSheet open={breakdown} onClose={() => setBreakdown(false)}
+                  title="Đối chiếu đơn" subtitle={dateLabel(range)}>
+                  <dl className="admin-detail-list">
+                    <div><dt>Tiền mặt</dt><dd>{money(metrics.cash_sales_vnd)}</dd></div>
+                    <div><dt>Chuyển khoản QR</dt><dd>{money(metrics.transfer_sales_vnd)}</dd></div>
+                    <div><dt>Trước hoàn tiền</dt><dd>{money(metrics.gross_sales_vnd)}</dd></div>
+                    <div><dt>Hoàn tiền ({metrics.refund_count})</dt><dd>{money(metrics.refunds_vnd)}</dd></div>
+                    <div><dt>Doanh thu thuần</dt><dd>{money(metrics.net_sales_vnd)}</dd></div>
+                  </dl>
+                  {!demoMode && <button type="button" className="ov-link" onClick={() => navigate('orders', range)}>
+                    Xem đơn trong kỳ {arrow}
+                  </button>}
+                </BottomSheet>
+              </>
+            )}
+          </section>
         </div>
-      )}
-
-      {revenue && (
-        <div className="admin-kpi-grid">
-          <button type="button" className="admin-kpi-card" onClick={() => onNavigate('orders')}>
-            <div className="admin-kpi-card__head">
-              <span>Doanh thu thuần</span>
-              <ArrowUpRight size={16} strokeWidth={1.75} aria-hidden="true" />
-            </div>
-            <strong>{money(revenue.metrics.net_sales_vnd)}</strong>
-            <p>
-              Gộp {money(revenue.metrics.gross_sales_vnd)} − Hoàn {money(revenue.metrics.refunds_vnd)} ({revenue.metrics.paid_count} đơn)
-            </p>
-            <small>
-              Kỳ {revenue.start_date} · Nguồn: Đã đồng bộ từ POS · Cập nhật {formatTime(revenue.freshness.last_accepted_at_epoch)}
-            </small>
-          </button>
-
-          <button type="button" className="admin-kpi-card" onClick={() => onNavigate('orders')}>
-            <div className="admin-kpi-card__head">
-              <span>Tiền mặt / Chuyển khoản QR</span>
-              <ArrowUpRight size={16} strokeWidth={1.75} aria-hidden="true" />
-            </div>
-            <strong>
-              {money(revenue.metrics.cash_sales_vnd)} / {money(revenue.metrics.transfer_sales_vnd)}
-            </strong>
-            <p>Hoàn tiền: {money(revenue.metrics.refunds_vnd)} ({revenue.metrics.refund_count} sự kiện)</p>
-            <small>Chỉ tính giao dịch tiền mặt &amp; chuyển khoản QR đã đồng bộ từ POS</small>
-          </button>
-
-          <button type="button" className="admin-kpi-card" onClick={() => onNavigate('shifts')}>
-            <div className="admin-kpi-card__head">
-              <span>Ca đang mở &amp; chênh lệch két</span>
-              <ArrowUpRight size={16} strokeWidth={1.75} aria-hidden="true" />
-            </div>
-            <strong>{openShift ? `${openShift.shift_code || 'CA'} · ${openShift.current_staff_name_snapshot || 'Đang trực'}` : 'Chưa có ca mở'}</strong>
-            <p>
-              {openShift
-                ? `Kỳ vọng két ${money(openShift.expected_cash_vnd)} · Lệch đầu ca ${openVariance > 0 ? '+' : ''}${money(openVariance)}`
-                : 'Chưa có ca mở được POS đồng bộ lên Cloud.'}
-            </p>
-            <small>
-              {(shifts?.review_pending_count ?? 0) > 0
-                ? `${shifts?.review_pending_count} ca gắn cờ CẦN ADMIN DUYỆT`
-                : 'Nguồn: Đồng bộ ca từ máy POS'}
-            </small>
-          </button>
-
-          <button type="button" className="admin-kpi-card" onClick={() => onNavigate('costs')}>
-            <div className="admin-kpi-card__head">
-              <span>Chi phí đã nhập &amp; Lợi nhuận tạm tính</span>
-              <ArrowUpRight size={16} strokeWidth={1.75} aria-hidden="true" />
-            </div>
-            <strong>
-              {costs ? money(costs.provisional_profit.provisional_profit_vnd) : 'Chưa có dữ liệu'}
-            </strong>
-            <p>
-              {costs
-                ? `Chi phí kỳ ${money(costs.totals.included_operating_cost_vnd)} · Tài sản tách riêng ${money(costs.totals.asset_multi_period_vnd)}`
-                : 'Chưa đồng bộ chi phí từ bảng mẫu.'}
-            </p>
-            <small>
-              {costs
-                ? `TẠM TÍNH · Bảng chi phí mẫu (${costs.source.connection_status}) · ${formatTime(costs.source.last_synced_at_epoch)}`
-                : 'Dữ liệu mẫu (Tạm tính) · Không phải số kiểm toán'}
-            </small>
-          </button>
-        </div>
-      )}
-
-      <div className="admin-split-layout">
-        <section className="admin-section" aria-labelledby="sync-overview-heading">
-          <div className="admin-section-heading">
-            <h2 id="sync-overview-heading">Cảnh báo đồng bộ & sao lưu</h2>
-            <button type="button" className="admin-secondary-button" onClick={() => onNavigate('sync')}>
-              Xem chi tiết
+        <div className="ov-column">
+          <ShiftStatus shifts={shifts} navigate={navigate} demoMode={demoMode} onOpenReview={onOpenReview} onRefresh={async () => setShifts(await loadAdminShifts())} />
+          {range && <BestSellers page={page} range={range} demo={demo?.ranking} />}
+          <section className="ov-card ov-other" aria-label="Chi phí và đồng bộ">
+            <button type="button" className="ov-row" onClick={() => navigate('costs')}>
+              <Wallet size={20} strokeWidth={1.75} aria-hidden="true" />
+              <span><strong>Lợi nhuận tạm tính</strong>
+                {costs && <small>{costs.month.split('-').reverse().join('/')}
+                  {costs.source.is_demo_copy && ' · Dữ liệu mẫu'}
+                  {costs.source.stale && ' · Chi phí đã cũ'}</small>}
+              </span>
+              <b>{disconnected ? 'Chưa đồng bộ' : costs ? money(costs.provisional_profit.provisional_profit_vnd)
+                : costs === null ? 'Lỗi tải' : 'Đang tải…'}</b>{arrow}
             </button>
-          </div>
-          {freshness ? (
-            <dl className="admin-detail-list">
-              <div>
-                <dt>Thiết bị hoạt động</dt>
-                <dd className="tabular-nums">{freshness.device_count}</dd>
-              </div>
-              <div>
-                <dt>Chờ đồng bộ / Lỗi / Xung đột</dt>
-                <dd className="tabular-nums">
-                  {freshness.pending_count} / {freshness.failed_count} / {freshness.conflict_count}
-                </dd>
-              </div>
-              <div>
-                <dt>Cảnh báo sao lưu</dt>
-                <dd className="tabular-nums">{freshness.backup_warning_count ?? 0} thiết bị cần kiểm tra</dd>
-              </div>
-              <div>
-                <dt>Lần thiết bị báo gần nhất</dt>
-                <dd>{formatTime(freshness.last_reported_at_epoch)}</dd>
-              </div>
-            </dl>
-          ) : (
-            <p className="admin-table-state">Chưa nhận được trạng thái đồng bộ từ Cloud.</p>
-          )}
-        </section>
-
-        <section className="admin-section" aria-labelledby="connection-heading">
-          <div className="admin-section-heading">
-            <h2 id="connection-heading">Kết nối hệ thống</h2>
-            <span className="admin-status-tag">
-              {demoMode
-                ? 'Chế độ xem mẫu'
-                : loading
-                  ? 'Đang kiểm tra…'
-                  : !error && revenue
-                    ? 'Đã kết nối'
-                    : 'Chưa xác nhận'}
-            </span>
-          </div>
-          <dl className="admin-detail-list">
-            <div>
-              <dt>Môi trường</dt>
-              <dd>{config?.mode === 'development' ? 'Phát triển (không phải sản xuất)' : config?.mode ?? '—'}</dd>
-            </div>
-            <div>
-              <dt>Đồng bộ Cloud</dt>
-              <dd>{config?.cloud_sync_enabled ? 'Đang bật' : 'Chưa bật đồng bộ tự động'}</dd>
-            </div>
-            <div>
-              <dt>Nguồn chi phí thử nghiệm</dt>
-              <dd>{costs?.source.connection_label ?? 'Chưa kết nối Google Sheets'}</dd>
-            </div>
-          </dl>
-        </section>
+            <button type="button" className="ov-row" onClick={() => navigate('sync')}>
+              <Cloud size={20} strokeWidth={1.75} aria-hidden="true" />
+              <span><strong>Đồng bộ POS</strong>
+                {freshness && <small>{freshness.device_count} máy · {freshness.pending_count} chờ</small>}</span>
+              <b className={freshness?.stale || reasons ? 'ov-warning' : last ? 'ov-up' : undefined}>
+                {freshness?.stale || reasons ? 'Cần kiểm tra' : last ? clock.format(last * 1000)
+                  : report === undefined ? 'Đang tải…' : 'Chưa có'}</b>{arrow}
+            </button>
+          </section>
+        </div>
       </div>
+    </>
+  );
+}
+
+function ShiftStatus({ shifts, navigate, demoMode, onOpenReview, onRefresh }: {
+  shifts: Result<AdminShiftsResponse>; navigate: Navigate; demoMode: boolean; onOpenReview?: () => void; onRefresh: () => Promise<void>;
+}) {
+  const [selected, setSelected] = useState<AdminShiftSummary | null>(null);
+  const [notice, setNotice] = useState('');
+  const [outdated, setOutdated] = useState(false);
+  if (outdated) return <p className="ov-card" role="status">{notice}</p>;
+  if (!shifts) return <p className="ov-card" role="status">{shifts === null ? 'Không tải được ca làm.' : 'Đang tải ca làm…'}</p>;
+  const active = shifts.open_shift;
+  const pending = shifts.shifts.filter(s => s.needs_admin_review && s.review_status !== 'APPROVED' && s.shift_id !== active?.shift_id);
+  if (active?.needs_admin_review && active.review_status !== 'APPROVED') pending.unshift(active);
+  const count = Math.max(shifts.review_pending_count ?? 0, pending.length);
+  const flagged = pending[0];
+  const review = count === 1 ? flagged : undefined;
+  const atClose = Boolean(review?.closing_variance_vnd);
+  const variance = atClose ? review?.closing_variance_vnd : review?.opening_variance_vnd;
+  const staff = atClose ? review?.closed_by_name_snapshot : review?.opened_by_name_snapshot;
+  const varianceLabel = variance ? (variance < 0 ? 'Thiếu ' : 'Dư ') + money(Math.abs(variance)) : 'Cần đối chiếu';
+  return (
+    <div className="ov-shifts">
+      {notice && <p role="status">{notice}</p>}
+      {count > 0 && (
+        <button className="admin-alert-action" type="button"
+          onClick={() => review ? setSelected(review) : (onOpenReview ?? (() => navigate('shifts')))()}>
+          <AlertTriangle size={20} strokeWidth={1.75} aria-hidden="true" />
+          <span><strong>{review ? (review.shift_code || 'Ca làm') + ' · ' + varianceLabel : count + ' ca cần duyệt'}</strong>
+            <small>{review ? (atClose ? 'Cuối ca' : 'Đầu ca') + ' · ' + (staff || 'Cần kiểm tra')
+              : 'Xem danh sách ca làm'}{shifts.sync?.stale && ' · Chưa đồng bộ đủ'}</small></span>
+          {arrow}
+        </button>
+      )}
+      {(!count || (active && active.shift_id !== review?.shift_id)) && (
+        <button className="ov-row ov-card" type="button"
+          onClick={() => active ? setSelected(active) : navigate('shifts')}>
+          <Clock3 size={20} strokeWidth={1.75} aria-hidden="true" />
+          <span><strong>{active ? 'Đang mở · ' + active.shift_code : 'Chưa mở ca'}</strong>
+            <small>{shifts.sync?.stale ? 'Chưa đồng bộ đủ' : active?.current_staff_name_snapshot || 'Xem ca làm'}</small></span>
+          {active && <b>Két {money(active.expected_cash_vnd)}</b>}{arrow}
+        </button>
+      )}
+      <ShiftDetailSheet
+        selected={selected}
+        onClose={() => setSelected(null)}
+        demoMode={demoMode}
+        onReload={onRefresh}
+        onApproved={async result => {
+          setSelected(null);
+          const code = selected?.shift_code || result.shift_id.slice(0, 8);
+          const message = result.already_reviewed ? 'Ca ' + code + ' đã được duyệt trước đó.' : 'Đã duyệt ca ' + code + '.';
+          setNotice(message);
+          try {
+            await onRefresh();
+          } catch {
+            setNotice(message + ' Chưa tải được danh sách mới. Hãy làm mới Tổng quan.');
+            setOutdated(true);
+          }
+        }}
+      />
     </div>
   );
 }

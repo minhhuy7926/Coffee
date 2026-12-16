@@ -1,9 +1,8 @@
 import { useMemo, useState } from 'react';
-import { AlertTriangle, Download, Search } from 'lucide-react';
+import { AlertTriangle, Clock, Download, Search } from 'lucide-react';
 import { loadAdminTimekeeping, type AdminTimekeepingResponse } from './api';
 import { SYNTHETIC_SHIFTS } from './demoFixtures';
 import { buildTimekeepingReport, timekeepingCsv } from './timekeeping';
-import { PayrollDraftsPanel } from './PayrollDraftsPanel';
 
 const currentMonth = () => new Date(Date.now() + 7 * 60 * 60 * 1000).toISOString().slice(0, 7);
 const hours = (seconds: number) => new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 2 }).format(seconds / 3600);
@@ -13,7 +12,7 @@ export function TimekeepingPanel({ demoMode = false }: { demoMode?: boolean }) {
   const [data, setData] = useState<AdminTimekeepingResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const report = useMemo(() => data ? buildTimekeepingReport(data.shifts) : null, [data]);
+  const report = useMemo(() => (data ? buildTimekeepingReport(data.shifts) : null), [data]);
   const rows = useMemo(() => {
     const byStaff = new Map<string, { name: string; seconds: number; shifts: Set<string> }>();
     for (const interval of report?.intervals ?? []) {
@@ -58,32 +57,99 @@ export function TimekeepingPanel({ demoMode = false }: { demoMode?: boolean }) {
   }
 
   const incomplete = Boolean(data?.sync.stale || report?.excludedShiftIds.length || data?.complete !== true);
-  return <div className="admin-stack"><section className="admin-section" aria-labelledby="timekeeping-heading">
-    <div className="admin-section-heading"><h2 id="timekeeping-heading">Giờ trực theo ca</h2></div>
-    <p className="admin-revenue-caption">Tổng hợp từ giờ mở, bàn giao và chốt ca đã nhận trên Cloud. Đây là dữ liệu đối chiếu công; hãy so với sổ ca tại POS trước khi chốt lương vì Cloud không thể biết ca còn nằm trên máy đang offline.</p>
-    <div className="admin-orders-filters admin-report-filters">
-      <label>Tháng <input type="month" name="timekeepingMonth" autoComplete="off" min="2000-01" max="2099-12" value={month} onChange={(event) => { setMonth(event.target.value); setData(null); }} /></label>
-      <button className="admin-secondary-button" type="button" onClick={() => void load()} disabled={loading || !/^20\d{2}-(0[1-9]|1[0-2])$/.test(month)}>
-        <Search size={16} strokeWidth={1.75} aria-hidden="true" /> {loading ? 'Đang tải…' : 'Xem giờ trực'}
-      </button>
-    </div>
-    {loading && <p className="admin-table-state" role="status" aria-busy="true">Đang tải ca đã chốt trong tháng…</p>}
-    {error && <div className="admin-inline-error" role="alert"><AlertTriangle size={18} strokeWidth={1.75} aria-hidden="true" />{error}</div>}
-    {data && report && <>
-      {incomplete && <div className="admin-notice" role="status"><AlertTriangle size={18} strokeWidth={1.75} aria-hidden="true" /><div>
-        <strong>Chưa đủ dữ liệu để chốt công</strong>
-        <p>{report.excludedShiftIds.length} ca thiếu định danh hoặc mốc thời gian hợp lệ; {data.sync.stale ? 'POS còn dữ liệu chờ đồng bộ.' : 'Trạng thái đồng bộ hiện tại không báo chậm.'} Kiểm tra lịch sử ca trước khi xuất.</p>
-      </div></div>}
-      {rows.length === 0 ? <p className="admin-table-state">Chưa có giờ trực hợp lệ trong tháng đã chọn. Hãy chốt ca và đồng bộ từ máy POS.</p>
-        : <div className="admin-table-scroll"><table className="admin-menu-table"><thead><tr>
-          <th scope="col">Nhân viên</th><th scope="col">Mã nhân viên</th><th scope="col" className="admin-col-num">Số ca</th><th scope="col" className="admin-col-num">Giờ trực thực tế</th>
-        </tr></thead><tbody>{rows.map((row) => <tr key={row.id}>
-          <td data-label="Nhân viên">{row.name || 'Chưa có tên'}</td><td data-label="Mã nhân viên">{row.id}</td>
-          <td data-label="Số ca" className="admin-col-num">{row.shifts.size}</td><td data-label="Giờ trực thực tế" className="admin-col-num">{hours(row.seconds)} giờ</td>
-        </tr>)}</tbody></table></div>}
-      <div className="admin-report-actions"><button className="admin-secondary-button" type="button" onClick={exportCsv} disabled={incomplete || rows.length === 0}>
-        <Download size={16} strokeWidth={1.75} aria-hidden="true" /> Xuất CSV đối chiếu
-      </button></div>
-    </>}
-  </section><PayrollDraftsPanel staff={rows.map((row) => ({ id: row.id, name: row.name }))} month={month} demoMode={demoMode} /></div>;
+
+  return (
+    <section className="admin-section admin-stack" aria-labelledby="timekeeping-heading">
+      <div className="admin-section-heading admin-section-heading--tight">
+        <h2 id="timekeeping-heading">Chấm công theo ca</h2>
+      </div>
+      <div className="admin-costs-bar__top">
+        <input
+          type="month"
+          aria-label="Tháng chấm công"
+          name="timekeepingMonth"
+          autoComplete="off"
+          min="2000-01"
+          max="2099-12"
+          className="admin-date-input"
+          value={month}
+          onChange={(event) => {
+            setMonth(event.target.value);
+            setData(null);
+          }}
+        />
+        <button
+          className="admin-primary-button"
+          type="button"
+          onClick={() => void load()}
+          disabled={loading || !/^20\d{2}-(0[1-9]|1[0-2])$/.test(month)}
+        >
+          <Search size={16} strokeWidth={1.75} aria-hidden="true" />
+          <span>{loading ? 'Đang tải…' : 'Xem giờ trực'}</span>
+        </button>
+      </div>
+
+      {loading && <p className="admin-table-state" role="status" aria-busy="true">Đang tải ca đã chốt…</p>}
+      {error && (
+        <div className="admin-inline-error" role="alert">
+          <AlertTriangle size={18} strokeWidth={1.75} aria-hidden="true" />
+          <span>{error}</span>
+        </div>
+      )}
+
+      {data && report && (
+        <>
+          {incomplete && (
+            <div className="admin-notice admin-notice--compact" role="status">
+              <AlertTriangle size={18} strokeWidth={1.75} aria-hidden="true" />
+              <div>
+                <strong>Chưa đủ dữ liệu để xuất công</strong>
+                <p>
+                  {report.excludedShiftIds.length > 0 ? `${report.excludedShiftIds.length} ca thiếu mốc giờ. ` : ''}
+                  {data.sync.stale ? 'POS còn dữ liệu chờ đồng bộ.' : ''}
+                </p>
+              </div>
+            </div>
+          )}
+
+          {rows.length === 0 ? (
+            <div className="admin-empty-state">
+              <Clock size={28} strokeWidth={1.75} aria-hidden="true" />
+              <strong>Chưa có giờ trực trong tháng đã chọn</strong>
+              <p>Chọn tháng khác hoặc kiểm tra lại ca đã chốt trên POS.</p>
+            </div>
+          ) : (
+            <div className="admin-ios-list">
+              {rows.map((row) => (
+                <div key={row.id} className="admin-ios-row admin-ios-row--static">
+                  <div className="admin-ios-row__main">
+                    <div className="admin-ios-row__title-line">
+                      <strong>{row.name || row.id}</strong>
+                    </div>
+                    <div className="admin-ios-row__sub">
+                      <span className="tabular-nums">{row.shifts.size} ca</span>
+                    </div>
+                  </div>
+                  <div className="admin-ios-row__aside">
+                    <strong className="tabular-nums">{hours(row.seconds)} giờ</strong>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className="admin-report-actions">
+            <button
+              className="admin-secondary-button"
+              type="button"
+              onClick={exportCsv}
+              disabled={incomplete || rows.length === 0}
+            >
+              <Download size={16} strokeWidth={1.75} aria-hidden="true" /> Xuất CSV
+            </button>
+          </div>
+        </>
+      )}
+    </section>
+  );
 }

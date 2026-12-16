@@ -1,3 +1,4 @@
+import { adminFetch } from './adminTransport';
 export interface AdminConfig {
   readonly mode: string;
   readonly cloud_sync_enabled: boolean;
@@ -282,10 +283,23 @@ export interface AdminShiftSummary {
   readonly closing_note: string;
   readonly confirmed_qr_vnd: number;
   readonly needs_admin_review: boolean;
+  readonly review_status?: 'PENDING' | 'APPROVED' | null;
+  readonly review_note?: string | null;
+  readonly reviewed_at_epoch?: number | null;
+  readonly reviewed_by?: string | null;
   readonly handovers: readonly ShiftHandoverSummary[];
   readonly opened_at: string;
   readonly closed_at: string | null;
   readonly synced_at_epoch: number;
+}
+
+export interface AdminShiftReviewResult {
+  readonly shift_id: string;
+  readonly review_status: 'APPROVED';
+  readonly already_reviewed?: boolean;
+  readonly review_note: string | null;
+  readonly reviewed_by: string;
+  readonly reviewed_at_epoch: number;
 }
 
 export interface AdminShiftsResponse {
@@ -325,7 +339,7 @@ export async function verifyAdminToken(token: string): Promise<AdminConfig> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 10000);
   try {
-    const response = await fetch('/api/v1/admin/config', {
+    const response = await adminFetch('/api/v1/admin/config', {
       method: 'GET',
       headers: { Authorization: `Bearer ${token}` },
       cache: 'no-store',
@@ -347,6 +361,84 @@ export async function verifyAdminToken(token: string): Promise<AdminConfig> {
   }
 }
 
+export async function loginAdmin(username: string, password: string): Promise<{ token: string; config: AdminConfig }> {
+  const response = await adminFetch('/api/v1/auth/admin-login', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username, password }), credentials: 'omit', cache: 'no-store',
+  });
+  if (response.status === 401) throw new Error('Tên đăng nhập hoặc mật khẩu không đúng.');
+  if (response.status === 429) throw new Error('Đã thử đăng nhập quá nhiều lần. Vui lòng chờ 15 phút.');
+  if (!response.ok) throw new Error('Không thể đăng nhập. Kiểm tra kết nối rồi thử lại.');
+  const result: unknown = await response.json();
+  if (!result || typeof result !== 'object' || !('token' in result) ||
+      typeof result.token !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(result.token)) {
+    throw new Error('Phản hồi đăng nhập không hợp lệ.');
+  }
+  const config = await verifyAdminToken(result.token);
+  return { token: result.token, config };
+}
+
+export async function configureAdminLogin(username: string, password: string): Promise<void> {
+  const response = await adminResponse(await adminFetch('/api/v1/admin/password', {
+    method: 'POST',
+    headers: { ...adminHeaders(), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username, password }), credentials: 'omit', cache: 'no-store',
+  }));
+  if (response.status === 409) throw new Error('Tài khoản Cloud đã được thiết lập hoặc tên đăng nhập đã được dùng.');
+  if (!response.ok) throw new Error('Không thể lưu tài khoản. Kiểm tra kết nối rồi thử lại.');
+}
+
+/** Changes the Cloud password; the server ends every other session and returns a new token. */
+export async function changeAdminPassword(currentPassword: string, newPassword: string): Promise<void> {
+  const response = await adminResponse(await adminFetch('/api/v1/admin/password/change', {
+    method: 'POST',
+    headers: { ...adminHeaders(), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }),
+    credentials: 'omit', cache: 'no-store',
+  }));
+  const code = await errorCode(response);
+  if (code === 'CURRENT_PASSWORD_INVALID') throw new Error('Mật khẩu hiện tại không đúng.');
+  if (code === 'ACCOUNT_LOCKED') throw new Error('Nhập sai quá nhiều lần. Vui lòng chờ 15 phút rồi thử lại.');
+  if (code === 'WEAK_PASSWORD') throw new Error('Mật khẩu mới chưa đủ mạnh.');
+  if (code === 'PASSWORD_REUSED') throw new Error('Mật khẩu mới phải khác mật khẩu hiện tại.');
+  if (code === 'ACCOUNT_NOT_CONFIGURED') throw new Error('Chưa thiết lập tài khoản Cloud cho phiên này.');
+  if (code === 'PASSWORD_CHANGE_CONFLICT') {
+    clearSessionToken();
+    throw new Error('Mật khẩu vừa được đổi ở phiên khác. Vui lòng đăng nhập lại.');
+  }
+  if (!response.ok) throw new Error('Không thể đổi mật khẩu. Kiểm tra kết nối rồi thử lại.');
+  const result: unknown = await response.json();
+  if (!result || typeof result !== 'object' || !('token' in result) ||
+      typeof result.token !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(result.token)) {
+    // The old session was revoked server-side, so there is nothing safe to keep.
+    clearSessionToken();
+    throw new Error('Đã đổi mật khẩu nhưng phản hồi không hợp lệ. Vui lòng đăng nhập lại bằng mật khẩu mới.');
+  }
+  saveSessionToken(result.token);
+}
+
+/** Revokes the current token on the server; the local session is cleared even if the call fails. */
+export async function logoutAdmin(): Promise<void> {
+  const token = readSessionToken();
+  clearSessionToken();
+  if (!token) return;
+  try {
+    await adminFetch('/api/v1/auth/logout', {
+      method: 'POST', headers: { Authorization: `Bearer ${token}` }, credentials: 'omit', cache: 'no-store',
+    });
+  } catch { /* Offline: the token still expires on the server within 12 hours. */ }
+}
+
+async function errorCode(response: Response): Promise<string | null> {
+  if (response.ok) return null;
+  try {
+    const body: unknown = await response.clone().json();
+    if (body && typeof body === 'object' && 'error' in body && body.error && typeof body.error === 'object'
+        && 'code' in body.error && typeof body.error.code === 'string') return body.error.code;
+  } catch { /* Non-JSON error bodies fall through to the generic message. */ }
+  return null;
+}
+
 function adminHeaders(): HeadersInit {
   const token = readSessionToken();
   if (!token) throw new Error('Phiên quản trị đã hết. Vui lòng đăng nhập lại.');
@@ -354,15 +446,16 @@ function adminHeaders(): HeadersInit {
 }
 
 async function adminResponse(response: Response): Promise<Response> {
-  if (response.status === 401 || response.status === 403) {
+  if (response.status === 401) {
     clearSessionToken();
-    throw new Error('Phiên quản trị đã hết hoặc không có quyền. Vui lòng đăng nhập lại.');
+    throw new Error('Phiên quản trị đã hết. Vui lòng đăng nhập lại.');
   }
+  if (response.status === 403) throw new Error('Tài khoản này không có quyền thực hiện thao tác.');
   return response;
 }
 
 export async function loadMenuCatalog(): Promise<MenuCatalog> {
-  const response = await adminResponse(await fetch('/api/v1/admin/menu/catalog', {
+  const response = await adminResponse(await adminFetch('/api/v1/admin/menu/catalog', {
     headers: adminHeaders(), cache: 'no-store', credentials: 'omit',
   }));
   if (!response.ok) throw new Error('Không thể tải thực đơn từ Cloud. Vui lòng thử lại.');
@@ -375,7 +468,7 @@ export async function loadMenuCatalog(): Promise<MenuCatalog> {
 }
 
 export async function publishMenuRevision(expectedRevision: number, changes: MenuChanges): Promise<void> {
-  const response = await adminResponse(await fetch('/api/v1/admin/menu/revisions', {
+  const response = await adminResponse(await adminFetch('/api/v1/admin/menu/revisions', {
     method: 'POST',
     headers: { ...adminHeaders(), 'content-type': 'application/json' },
     cache: 'no-store', credentials: 'omit',
@@ -387,7 +480,7 @@ export async function publishMenuRevision(expectedRevision: number, changes: Men
 
 export async function loadRevenueReport(period: RevenueReport['period'], anchor: string): Promise<RevenueReport> {
   const params = new URLSearchParams({ period, anchor });
-  const response = await adminResponse(await fetch(`/api/v1/admin/revenue?${params}`, {
+  const response = await adminResponse(await adminFetch(`/api/v1/admin/revenue?${params}`, {
     headers: adminHeaders(), cache: 'no-store', credentials: 'omit',
   }));
   if (!response.ok) throw new Error('Không thể tải báo cáo doanh thu. Vui lòng thử lại.');
@@ -404,7 +497,7 @@ export async function loadRevenueReport(period: RevenueReport['period'], anchor:
 export async function loadOrders(filters: { search: string; from: string; to: string; status: string;
   sort: 'newest' | 'oldest'; offset: number }): Promise<OrderPage> {
   const params = new URLSearchParams({ ...filters, offset: String(filters.offset), limit: '25' });
-  const response = await adminResponse(await fetch(`/api/v1/admin/orders?${params}`, {
+  const response = await adminResponse(await adminFetch(`/api/v1/admin/orders?${params}`, {
     headers: adminHeaders(), cache: 'no-store', credentials: 'omit',
   }));
   if (!response.ok) throw new Error('Không thể tải lịch sử đơn từ Cloud.');
@@ -414,7 +507,7 @@ export async function loadOrders(filters: { search: string; from: string; to: st
 }
 
 export async function loadOrderDetail(orderId: string): Promise<CloudOrderDetail> {
-  const response = await adminResponse(await fetch(`/api/v1/admin/orders/${encodeURIComponent(orderId)}`, {
+  const response = await adminResponse(await adminFetch(`/api/v1/admin/orders/${encodeURIComponent(orderId)}`, {
     headers: adminHeaders(), cache: 'no-store', credentials: 'omit',
   }));
   if (!response.ok) throw new Error('Không thể tải chi tiết đơn từ Cloud.');
@@ -426,7 +519,7 @@ function ledgerParams(filter: LedgerReportFilter): URLSearchParams {
 }
 
 export async function loadLedgerReport(filter: LedgerReportFilter): Promise<LedgerReport> {
-  const response = await adminResponse(await fetch(`/api/v1/admin/reports/ledger?${ledgerParams(filter)}`, {
+  const response = await adminResponse(await adminFetch(`/api/v1/admin/reports/ledger?${ledgerParams(filter)}`, {
     headers: adminHeaders(), cache: 'no-store', credentials: 'omit',
   }));
   if (!response.ok) throw new Error('Không thể tải báo cáo ledger cho khoảng ngày đã chọn.');
@@ -438,7 +531,7 @@ export async function loadLedgerReport(filter: LedgerReportFilter): Promise<Ledg
 }
 
 export async function fetchLedgerCsv(filter: LedgerReportFilter): Promise<Blob> {
-  const response = await adminResponse(await fetch(`/api/v1/admin/reports/ledger.csv?${ledgerParams(filter)}`, {
+  const response = await adminResponse(await adminFetch(`/api/v1/admin/reports/ledger.csv?${ledgerParams(filter)}`, {
     headers: adminHeaders(), cache: 'no-store', credentials: 'omit',
   }));
   if (response.status === 413) throw new Error('Có hơn 5.000 sự kiện. Vui lòng chọn khoảng ngày ngắn hơn để xuất CSV.');
@@ -448,7 +541,7 @@ export async function fetchLedgerCsv(filter: LedgerReportFilter): Promise<Blob> 
 
 export async function loadAdminCostsSummary(month?: string): Promise<AdminCostsSummary> {
   const query = month ? `?month=${encodeURIComponent(month)}` : '';
-  const response = await adminResponse(await fetch(`/api/v1/admin/costs/summary${query}`, {
+  const response = await adminResponse(await adminFetch(`/api/v1/admin/costs/summary${query}`, {
     headers: adminHeaders(), cache: 'no-store', credentials: 'omit',
   }));
   if (!response.ok) throw new Error('Không thể tải tổng hợp chi phí từ máy chủ.');
@@ -465,7 +558,7 @@ export async function syncAdminCosts(): Promise<{
   error_count: number;
   synced_at_epoch: number;
 }> {
-  const response = await adminResponse(await fetch('/api/v1/admin/costs/sync', {
+  const response = await adminResponse(await adminFetch('/api/v1/admin/costs/sync', {
     method: 'POST',
     headers: adminHeaders(), cache: 'no-store', credentials: 'omit',
   }));
@@ -488,7 +581,7 @@ export async function syncAdminCosts(): Promise<{
 }
 
 export async function loadAdminIngredients(): Promise<AdminIngredientsReport> {
-  const response = await adminResponse(await fetch('/api/v1/admin/ingredients', {
+  const response = await adminResponse(await adminFetch('/api/v1/admin/ingredients', {
     headers: adminHeaders(), cache: 'no-store', credentials: 'omit',
   }));
   if (!response.ok) throw new Error('Không thể tải dữ liệu nguyên liệu từ máy chủ.');
@@ -500,7 +593,7 @@ export async function loadAdminIngredients(): Promise<AdminIngredientsReport> {
 }
 
 export async function loadAdminShifts(): Promise<AdminShiftsResponse> {
-  const response = await adminResponse(await fetch('/api/v1/admin/shifts', {
+  const response = await adminResponse(await adminFetch('/api/v1/admin/shifts', {
     headers: adminHeaders(), cache: 'no-store', credentials: 'omit',
   }));
   if (!response.ok) throw new Error('Không thể tải lịch sử ca từ máy chủ.');
@@ -511,9 +604,70 @@ export async function loadAdminShifts(): Promise<AdminShiftsResponse> {
   return data as AdminShiftsResponse;
 }
 
+export class ShiftReviewError extends Error {
+  constructor(readonly error: string, message: string) {
+    super(message);
+    this.name = 'ShiftReviewError';
+  }
+}
+
+export async function approveAdminShift(
+  shiftId: string, note: string, idempotencyKey: string,
+): Promise<AdminShiftReviewResult> {
+  if (note.length > 300) throw new ShiftReviewError('NOTE_TOO_LONG', 'Ghi chú tối đa 300 ký tự.');
+  if (!/^[A-Za-z0-9_-]{8,128}$/.test(idempotencyKey)) {
+    throw new ShiftReviewError('INVALID_IDEMPOTENCY_KEY', 'Mã yêu cầu không hợp lệ. Vui lòng thử lại.');
+  }
+  // These limits also bound the JSON body to less than 4 KB, including escaped characters.
+  const body = JSON.stringify({ decision: 'APPROVED', note, idempotency_key: idempotencyKey });
+  let response: Response | undefined;
+  try {
+    const headers = { ...adminHeaders(), 'Content-Type': 'application/json' };
+    response = await adminFetch('/api/v1/admin/shifts/' + encodeURIComponent(shiftId) + '/review', {
+      method: 'POST', headers, credentials: 'omit', cache: 'no-store', body,
+    });
+    await adminResponse(response);
+  } catch (failure) {
+    if (response?.status === 403) {
+      throw new ShiftReviewError('FORBIDDEN', 'Chỉ Admin được duyệt ca');
+    }
+    if (response?.status === 401 || !readSessionToken()) {
+      throw new ShiftReviewError('UNAUTHORIZED', failure instanceof Error ? failure.message : 'Vui lòng đăng nhập lại.');
+    }
+    throw new ShiftReviewError('NETWORK_ERROR', 'Không thể kết nối máy chủ. Kiểm tra mạng rồi thử lại.');
+  }
+
+  const payload = await response.json().catch(() => null);
+  if (!response.ok) {
+    // Workers may send either { error, message } or { error: { code, message } }.
+    const detail = payload?.error;
+    const code = typeof detail === 'string' ? detail : detail?.code ?? payload?.code;
+    const message = detail?.message ?? payload?.message;
+    if (response.status === 404) {
+      throw new ShiftReviewError('SHIFT_NOT_FOUND', 'Ca chưa đồng bộ lên Cloud. Hãy tải lại danh sách ca.');
+    }
+    if (response.status === 409 && code === 'SHIFT_REVIEW_NOT_REQUIRED') {
+      throw new ShiftReviewError(code, 'Ca này không cần duyệt. Danh sách ca sẽ được tải lại.');
+    }
+    if (response.status === 409 && code === 'IDEMPOTENCY_KEY_REUSED') {
+      throw new ShiftReviewError(code, 'Mã yêu cầu đã được dùng. Hãy thử lại với mã mới.');
+    }
+    throw new ShiftReviewError(
+      typeof code === 'string' ? code : 'HTTP_' + response.status,
+      typeof message === 'string' && message.trim() ? message.trim() : 'Không thể duyệt ca lúc này. Vui lòng thử lại.',
+    );
+  }
+  if (response.status !== 200 || payload?.shift_id !== shiftId || payload.review_status !== 'APPROVED'
+    || typeof payload.reviewed_by !== 'string' || !Number.isSafeInteger(payload.reviewed_at_epoch)
+    || (payload.review_note !== null && typeof payload.review_note !== 'string')) {
+    throw new ShiftReviewError('INVALID_RESPONSE', 'Chưa xác minh được kết quả duyệt ca. Vui lòng thử lại.');
+  }
+  return payload as AdminShiftReviewResult;
+}
+
 export async function loadAdminTimekeeping(month: string): Promise<AdminTimekeepingResponse> {
   if (!/^20\d{2}-(0[1-9]|1[0-2])$/.test(month)) throw new Error('Tháng không hợp lệ.');
-  const response = await adminResponse(await fetch(`/api/v1/admin/timekeeping?month=${encodeURIComponent(month)}`, {
+  const response = await adminResponse(await adminFetch(`/api/v1/admin/timekeeping?month=${encodeURIComponent(month)}`, {
     headers: adminHeaders(), cache: 'no-store', credentials: 'omit',
   }));
   if (!response.ok) throw new Error('Không thể tải bảng công tháng. Hãy kiểm tra kết nối và thử lại.');
@@ -525,7 +679,7 @@ export async function loadAdminTimekeeping(month: string): Promise<AdminTimekeep
 }
 
 export async function loadAdminTables(): Promise<readonly AdminDiningTable[]> {
-  const response = await adminResponse(await fetch('/api/v1/admin/tables', {
+  const response = await adminResponse(await adminFetch('/api/v1/admin/tables', {
     headers: adminHeaders(), cache: 'no-store', credentials: 'omit',
   }));
   if (!response.ok) throw new Error('Không thể tải danh sách bàn từ Cloud.');
@@ -540,7 +694,7 @@ export async function createAdminTable(input: {
   sort_order: number;
   is_active: boolean;
 }): Promise<AdminDiningTable> {
-  const response = await adminResponse(await fetch('/api/v1/admin/tables', {
+  const response = await adminResponse(await adminFetch('/api/v1/admin/tables', {
     method: 'POST',
     headers: { ...adminHeaders(), 'content-type': 'application/json' },
     cache: 'no-store', credentials: 'omit',
@@ -565,7 +719,7 @@ export async function updateAdminTable(
     is_active: boolean;
   },
 ): Promise<AdminDiningTable> {
-  const response = await adminResponse(await fetch(`/api/v1/admin/tables/${encodeURIComponent(tableId)}`, {
+  const response = await adminResponse(await adminFetch(`/api/v1/admin/tables/${encodeURIComponent(tableId)}`, {
     method: 'PUT',
     headers: { ...adminHeaders(), 'content-type': 'application/json' },
     cache: 'no-store', credentials: 'omit',
@@ -583,7 +737,7 @@ export async function updateAdminTable(
 }
 
 export async function loadInventoryDraftConfig(): Promise<InventoryDraftConfig> {
-  const response = await adminResponse(await fetch('/api/v1/admin/inventory/config', {
+  const response = await adminResponse(await adminFetch('/api/v1/admin/inventory/config', {
     headers: adminHeaders(), cache: 'no-store', credentials: 'omit',
   }));
   if (!response.ok) throw new Error('Không tải được cấu hình nguyên liệu. Kiểm tra mạng rồi thử lại.');
@@ -597,7 +751,7 @@ export async function saveInventoryIngredient(
   input: { name: string; unit: InventoryIngredientDraft['unit']; reorder_threshold_milli: number; is_active: boolean },
   ingredientId?: string,
 ): Promise<void> {
-  const response = await adminResponse(await fetch(
+  const response = await adminResponse(await adminFetch(
     ingredientId ? `/api/v1/admin/inventory/ingredients/${encodeURIComponent(ingredientId)}` : '/api/v1/admin/inventory/ingredients', {
       method: ingredientId ? 'PUT' : 'POST',
       headers: { ...adminHeaders(), 'content-type': 'application/json' },
@@ -614,7 +768,7 @@ export async function saveInventoryIngredient(
 export async function saveInventoryRecipe(
   productId: string, variantId: string, lines: readonly { ingredient_id: string; quantity_milli: number }[],
 ): Promise<void> {
-  const response = await adminResponse(await fetch(`/api/v1/admin/inventory/recipes/${encodeURIComponent(productId)}`, {
+  const response = await adminResponse(await adminFetch(`/api/v1/admin/inventory/recipes/${encodeURIComponent(productId)}`, {
     method: 'PUT', headers: { ...adminHeaders(), 'content-type': 'application/json' },
     cache: 'no-store', credentials: 'omit', body: JSON.stringify({ variant_id: variantId, lines }),
   }));
@@ -622,7 +776,7 @@ export async function saveInventoryRecipe(
 }
 
 export async function loadPromotionDrafts(): Promise<PromotionDraftConfig> {
-  const response = await adminResponse(await fetch('/api/v1/admin/promotions', {
+  const response = await adminResponse(await adminFetch('/api/v1/admin/promotions', {
     headers: adminHeaders(), cache: 'no-store', credentials: 'omit',
   }));
   if (!response.ok) throw new Error('Không tải được cấu hình ưu đãi. Kiểm tra mạng rồi thử lại.');
@@ -637,7 +791,7 @@ export async function savePromotionDraft(input: {
   code: string; title: string; discount_kind: PromotionDraft['discount_kind'];
   discount_value: number; max_discount_vnd: number | null;
 }, id?: string): Promise<void> {
-  const response = await adminResponse(await fetch(
+  const response = await adminResponse(await adminFetch(
     id ? `/api/v1/admin/promotions/${encodeURIComponent(id)}` : '/api/v1/admin/promotions', {
       method: id ? 'PUT' : 'POST',
       headers: { ...adminHeaders(), 'content-type': 'application/json' },
@@ -652,7 +806,7 @@ export async function savePromotionDraft(input: {
 }
 
 export async function loadPayrollDrafts(): Promise<PayrollDraftConfig> {
-  const response = await adminResponse(await fetch('/api/v1/admin/payroll/drafts', {
+  const response = await adminResponse(await adminFetch('/api/v1/admin/payroll/drafts', {
     headers: adminHeaders(), cache: 'no-store', credentials: 'omit',
   }));
   if (!response.ok) throw new Error('Không tải được đơn giá lương nháp. Kiểm tra mạng rồi thử lại.');
@@ -666,9 +820,110 @@ export async function loadPayrollDrafts(): Promise<PayrollDraftConfig> {
 export async function savePayrollDraft(staffId: string, input: {
   hourly_rate_vnd: number; effective_month: string; note: string;
 }): Promise<void> {
-  const response = await adminResponse(await fetch(`/api/v1/admin/payroll/drafts/${encodeURIComponent(staffId)}`, {
+  const response = await adminResponse(await adminFetch(`/api/v1/admin/payroll/drafts/${encodeURIComponent(staffId)}`, {
     method: 'PUT', headers: { ...adminHeaders(), 'content-type': 'application/json' },
     cache: 'no-store', credentials: 'omit', body: JSON.stringify(input),
   }));
   if (!response.ok) throw new Error('Không lưu được đơn giá nháp. Kiểm tra thông tin rồi thử lại.');
+}
+
+// ---------- Loyalty (customers & points ledger) ----------
+
+export interface LoyaltyRule {
+  readonly rule_version: number;
+  readonly earn_unit_vnd: number;
+  readonly point_value_vnd: number;
+  readonly min_redeem_points: number;
+  readonly max_redeem_percent: number;
+  readonly expiry_months: number;
+  readonly created_at_epoch: number;
+}
+export type LoyaltyRuleInput = Omit<LoyaltyRule, 'rule_version' | 'created_at_epoch'>;
+export interface LoyaltyCustomerSummary {
+  readonly customer_id: string;
+  readonly phone_masked: string;
+  readonly display_name: string | null;
+  readonly balance: number;
+  readonly entry_count: number;
+  readonly last_activity_epoch: number;
+}
+export type LoyaltyEntryKind = 'EARN' | 'REVERSE' | 'REDEEM' | 'REDEEM_REVERSE' | 'ADJUST' | 'EXPIRE';
+export interface LoyaltyLedgerEntry {
+  readonly entry_id: string;
+  readonly kind: LoyaltyEntryKind;
+  readonly points: number;
+  readonly order_id: string | null;
+  readonly reason: string | null;
+  readonly occurred_at_epoch: number;
+}
+export interface LoyaltyCustomerDetail {
+  readonly customer: { readonly customer_id: string; readonly phone_masked: string; readonly display_name: string | null;
+    readonly marketing_consent: boolean; readonly created_at_epoch: number };
+  readonly balance: number;
+  readonly earned: number;
+  readonly redeemed: number;
+  readonly balance_value_vnd: number | null;
+  readonly ledger: readonly LoyaltyLedgerEntry[];
+}
+
+async function loyaltyGet<T>(path: string, failure: string): Promise<T> {
+  const response = await adminResponse(await adminFetch(path, { headers: adminHeaders(), cache: 'no-store', credentials: 'omit' }));
+  if (!response.ok) throw new Error(failure);
+  return await response.json() as T;
+}
+
+async function loyaltyPost(path: string, body: unknown): Promise<Response> {
+  return adminResponse(await adminFetch(path, {
+    method: 'POST', headers: { ...adminHeaders(), 'content-type': 'application/json' },
+    cache: 'no-store', credentials: 'omit', body: JSON.stringify(body ?? {}),
+  }));
+}
+
+export async function loadLoyaltyRules(): Promise<{ active: LoyaltyRule | null; history: readonly LoyaltyRule[] }> {
+  const result = await loyaltyGet<{ active: LoyaltyRule | null; history: LoyaltyRule[] }>(
+    '/api/v1/admin/loyalty/rules', 'Không tải được quy tắc tích điểm. Kiểm tra mạng rồi thử lại.');
+  if (!Array.isArray(result.history)) throw new Error('Dữ liệu quy tắc tích điểm không hợp lệ.');
+  return result;
+}
+
+export async function saveLoyaltyRules(input: LoyaltyRuleInput): Promise<LoyaltyRule> {
+  const response = await loyaltyPost('/api/v1/admin/loyalty/rules', input);
+  if (response.status === 409) throw new Error('Quy tắc vừa được đổi ở nơi khác. Tải lại rồi thử lại.');
+  if (!response.ok) throw new Error('Không lưu được quy tắc. Kiểm tra các giá trị rồi thử lại.');
+  return (await response.json() as { active: LoyaltyRule }).active;
+}
+
+export async function searchLoyaltyCustomers(query: string): Promise<{ rules_configured: boolean; customers: readonly LoyaltyCustomerSummary[] }> {
+  const result = await loyaltyGet<{ rules_configured: boolean; customers: LoyaltyCustomerSummary[] }>(
+    `/api/v1/admin/loyalty/customers?q=${encodeURIComponent(query.trim())}`,
+    'Không tìm được khách hàng. Kiểm tra mạng rồi thử lại.');
+  if (!Array.isArray(result.customers)) throw new Error('Dữ liệu khách hàng không hợp lệ.');
+  return result;
+}
+
+export async function loadLoyaltyCustomer(customerId: string): Promise<LoyaltyCustomerDetail> {
+  const result = await loyaltyGet<LoyaltyCustomerDetail>(
+    `/api/v1/admin/loyalty/customers/${encodeURIComponent(customerId)}`,
+    'Không tải được hồ sơ khách. Kiểm tra mạng rồi thử lại.');
+  if (!result.customer || !Array.isArray(result.ledger)) throw new Error('Dữ liệu hồ sơ khách không hợp lệ.');
+  return result;
+}
+
+export async function revealLoyaltyPhone(customerId: string): Promise<string> {
+  const response = await loyaltyPost(`/api/v1/admin/loyalty/customers/${encodeURIComponent(customerId)}/reveal`, {});
+  if (!response.ok) throw new Error('Không xem được số điện thoại. Thử lại sau.');
+  return (await response.json() as { phone: string }).phone;
+}
+
+export async function adjustLoyaltyPoints(input: { customer_id: string; points: number; reason: string; idempotency_key: string }): Promise<number> {
+  const response = await loyaltyPost('/api/v1/admin/loyalty/adjustments', input);
+  const payload = await response.json().catch(() => ({})) as { balance?: number; error?: { code?: string } };
+  if (!response.ok) {
+    const code = payload.error?.code;
+    throw new Error(code === 'REASON_REQUIRED' ? 'Nhập lý do điều chỉnh (5–200 ký tự).'
+      : code === 'INSUFFICIENT_BALANCE' ? 'Không thể trừ nhiều hơn số điểm khách đang có.'
+      : code === 'IDEMPOTENCY_KEY_CONFLICT' ? 'Yêu cầu trùng với một điều chỉnh khác. Tải lại hồ sơ rồi thử lại.'
+      : 'Không điều chỉnh được điểm. Kiểm tra thông tin rồi thử lại.');
+  }
+  return payload.balance ?? 0;
 }

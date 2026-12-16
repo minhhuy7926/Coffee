@@ -2,6 +2,10 @@ import type {
   AdminCostsSummary,
   AdminIngredientsReport,
   AdminShiftsResponse,
+  CloudOrderDetail,
+  LedgerReport,
+  MenuCatalog,
+  OrderPage,
   RevenueReport,
 } from './api';
 
@@ -389,4 +393,252 @@ export const SYNTHETIC_SHIFTS: AdminShiftsResponse = {
   sync: SYNTHETIC_REVENUE.freshness,
   role_boundary_note:
     'Tài khoản Quản trị Web Admin dùng quyền quản trị riêng để xem toàn bộ cửa hàng; tài khoản Nhân viên tại quầy POS chỉ lưu trên máy và không được phép xem lương của nhân viên khác.',
+};
+
+export const SYNTHETIC_ORDERS: OrderPage = {
+  items: [
+    {
+      order_id: 'ord-demo-0315',
+      order_code: 'ORD-0315',
+      event_id: 'evt-demo-0315',
+      device_id: 'pos-quay-01',
+      business_date: '2026-03-15',
+      status: 'PAID',
+      payment_method: 'CASH',
+      total_vnd: 75_000,
+      created_at_epoch: NOW_EPOCH - 1200,
+      refunded_vnd: 0,
+    },
+    {
+      order_id: 'ord-demo-0314',
+      order_code: 'ORD-0314',
+      event_id: 'evt-demo-0314',
+      device_id: 'pos-quay-01',
+      business_date: '2026-03-15',
+      status: 'PAID',
+      payment_method: 'BANK_TRANSFER_QR',
+      total_vnd: 110_000,
+      created_at_epoch: NOW_EPOCH - 2400,
+      refunded_vnd: 0,
+    },
+    {
+      order_id: 'ord-demo-0313',
+      order_code: 'ORD-0313',
+      event_id: 'evt-demo-0313',
+      device_id: 'pos-quay-01',
+      business_date: '2026-03-15',
+      status: 'REFUNDED',
+      payment_method: 'CASH',
+      total_vnd: 45_000,
+      created_at_epoch: NOW_EPOCH - 4800,
+      refunded_vnd: 45_000,
+    },
+  ],
+  total: 3,
+  limit: 25,
+  offset: 0,
+  sort: 'newest',
+  source: 'D1',
+  cancelled_sync_available: false,
+};
+
+export const SYNTHETIC_ORDER_DETAILS: Record<string, CloudOrderDetail> = {
+  'ord-demo-0315': {
+    order: {
+      ...SYNTHETIC_ORDERS.items[0]!,
+      snapshot_available: true,
+      snapshot: {
+        subtotal_vnd: 75_000,
+        discount_vnd: 0,
+        total_vnd: 75_000,
+        lines: [
+          {
+            product_name_snapshot: 'Cà phê sữa đá',
+            quantity: 1,
+            size_label_snapshot: 'Vừa',
+            unit_price_snapshot_vnd: 35_000,
+            line_total_vnd: 35_000,
+            modifiers: [{ name_snapshot: 'Ít ngọt' }],
+          },
+          {
+            product_name_snapshot: 'Trà đào cam sả',
+            quantity: 1,
+            size_label_snapshot: 'Lớn',
+            unit_price_snapshot_vnd: 40_000,
+            line_total_vnd: 40_000,
+            modifiers: [],
+          },
+        ],
+      },
+    },
+    events: [
+      {
+        event_id: 'evt-demo-0315',
+        event_type: 'ORDER_PAID_CASH',
+        amount_vnd: 75_000,
+        business_date: '2026-03-15',
+      },
+    ],
+  },
+  'ord-demo-0314': {
+    order: {
+      ...SYNTHETIC_ORDERS.items[1]!,
+      snapshot_available: true,
+      snapshot: {
+        subtotal_vnd: 120_000,
+        discount_vnd: 10_000,
+        total_vnd: 110_000,
+        lines: [
+          {
+            product_name_snapshot: 'Bạc xỉu đá',
+            quantity: 2,
+            size_label_snapshot: 'Lớn',
+            unit_price_snapshot_vnd: 42_000,
+            line_total_vnd: 84_000,
+            modifiers: [{ name_snapshot: 'Thêm espresso' }],
+          },
+          {
+            product_name_snapshot: 'Cà phê đen đá',
+            quantity: 1,
+            size_label_snapshot: 'Tiêu chuẩn',
+            unit_price_snapshot_vnd: 36_000,
+            line_total_vnd: 36_000,
+            modifiers: [],
+          },
+        ],
+      },
+    },
+    events: [
+      {
+        event_id: 'evt-demo-0314',
+        event_type: 'ORDER_PAID_QR',
+        amount_vnd: 110_000,
+        business_date: '2026-03-15',
+      },
+    ],
+  },
+  'ord-demo-0313': {
+    order: {
+      ...SYNTHETIC_ORDERS.items[2]!,
+      snapshot_available: true,
+      snapshot: {
+        subtotal_vnd: 45_000,
+        discount_vnd: 0,
+        total_vnd: 45_000,
+        lines: [
+          {
+            product_name_snapshot: 'Matcha latte đá',
+            quantity: 1,
+            size_label_snapshot: 'Vừa',
+            unit_price_snapshot_vnd: 45_000,
+            line_total_vnd: 45_000,
+            modifiers: [],
+          },
+        ],
+      },
+    },
+    events: [
+      {
+        event_id: 'evt-demo-0313-paid',
+        event_type: 'ORDER_PAID_CASH',
+        amount_vnd: 45_000,
+        business_date: '2026-03-15',
+      },
+      {
+        event_id: 'evt-demo-0313-refund',
+        event_type: 'ORDER_REFUNDED_CASH',
+        amount_vnd: 45_000,
+        business_date: '2026-03-15',
+      },
+    ],
+  },
+};
+
+export const SYNTHETIC_MENU: MenuCatalog = {
+  revision: 12,
+  categories: [
+    { id: 'cat_coffee', name: 'Cà phê', is_active: true, sort_order: 1 },
+    { id: 'cat_tea', name: 'Trà trái cây', is_active: true, sort_order: 2 },
+  ],
+  products: [
+    {
+      id: 'prod_caphe_sua',
+      category_id: 'cat_coffee',
+      name: 'Cà phê sữa đá',
+      base_price_vnd: 35_000,
+      image_path: 'images/coffee/sua_da.jpg',
+      is_active: true,
+      is_available: true,
+      sort_order: 1,
+    },
+    {
+      id: 'prod_bac_xiu',
+      category_id: 'cat_coffee',
+      name: 'Bạc xỉu đá',
+      base_price_vnd: 38_000,
+      image_path: 'images/coffee/bac_xiu.jpg',
+      is_active: true,
+      is_available: true,
+      sort_order: 2,
+    },
+    {
+      id: 'prod_tra_dao',
+      category_id: 'cat_tea',
+      name: 'Trà đào cam sả',
+      base_price_vnd: 42_000,
+      image_path: 'images/tea/tra_dao.jpg',
+      is_active: true,
+      is_available: false,
+      sort_order: 3,
+    },
+    {
+      id: 'prod_matcha_cu',
+      category_id: 'cat_tea',
+      name: 'Matcha đá xay (tạm ẩn)',
+      base_price_vnd: 49_000,
+      image_path: 'images/tea/matcha_freeze.jpg',
+      is_active: false,
+      is_available: true,
+      sort_order: 4,
+    },
+  ],
+  variants: [
+    { id: 'var_size_l', product_id: 'prod_caphe_sua', name: 'Size Lớn', price_adjustment_vnd: 8_000, is_active: true },
+    { id: 'var_extra_shot', product_id: 'prod_bac_xiu', name: 'Thêm shot Espresso', price_adjustment_vnd: 10_000, is_active: true },
+  ],
+};
+
+export const SYNTHETIC_LEDGER: LedgerReport = {
+  filter: { from: '2026-03-01', to: '2026-03-15', method: 'ALL', shift: '' },
+  rows: [
+    {
+      business_date: '2026-03-15',
+      method: 'CASH',
+      shift_id: 'CA-0014',
+      sales_vnd: 1_850_000,
+      refunds_vnd: 45_000,
+      net_vnd: 1_805_000,
+      paid_count: 39,
+      refund_count: 1,
+    },
+    {
+      business_date: '2026-03-15',
+      method: 'BANK_TRANSFER_QR',
+      shift_id: 'CA-0014',
+      sales_vnd: 1_420_000,
+      refunds_vnd: 0,
+      net_vnd: 1_420_000,
+      paid_count: 29,
+      refund_count: 0,
+    },
+  ],
+  totals: {
+    sales_vnd: 3_270_000,
+    refunds_vnd: 45_000,
+    net_vnd: 3_225_000,
+    paid_count: 68,
+    refund_count: 1,
+  },
+  freshness: SYNTHETIC_REVENUE.freshness,
+  generated_at: '2026-03-15T12:00:00Z',
 };
