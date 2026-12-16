@@ -26,7 +26,7 @@
 | 1 | Test trước deploy | Admin Web: typecheck PASS, 25/25. Worker: typecheck PASS, 30/30 (chi tiết bên dưới). Rust 74/74 (chạy trước đó trong ngày). POS → Worker: 36/36 và 15/15. |
 | 2 | Đóng gói thử (`deploy --dry-run`) | Hợp lệ, 193,94 KiB |
 | 3 | Kiểm tra migration chưa áp trên production | Đúng hai: `0017_loyalty.sql`, `0018_zero_total_orders.sql` |
-| 4 | Xuất bản sao D1 | `C:\Users\huydz\Documents\BrewPOS-backups\d1-brewpos-free-before-0017-0018-20261216-181404.sql`, 52.549 byte, SHA-256 bắt đầu `db6735cd51f3fd29`. Có 7 đơn, 7 sự kiện, 7 dòng sổ tiền, 0 bàn. **Để ngoài thư mục dự án vì chứa dữ liệu quán; không đưa lên GitHub.** |
+| 4 | Xuất bản sao D1 | `%USERPROFILE%\Documents\BrewPOS-backups\d1-brewpos-free-before-0017-0018-20261216-181404.sql`, 52.549 byte, SHA-256 bắt đầu `db6735cd51f3fd29`. Có 7 đơn, 7 sự kiện, 7 dòng sổ tiền, 0 bàn. **Để ngoài thư mục dự án vì chứa dữ liệu quán; không đưa lên GitHub.** |
 | 5 | Áp migration lên D1 production | 0017 ✅, 0018 ✅ |
 | 6 | Đối chiếu sau migration | 7 đơn, 7 sự kiện, 7 dòng sổ tiền, tổng 416.000 ₫ (khớp 374.000 tiền mặt + 42.000 QR trên POS). 0 lỗi khóa ngoại, 8 chỉ mục, không còn bảng tạm `migration_0018_*`, `schema_version` vẫn 9. |
 | 7 | Deploy Worker + Admin Web | Thành công |
