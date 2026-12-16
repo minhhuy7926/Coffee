@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { photodataMenu, type CatalogSnapshotResponseDto } from './data/menu';
 import App from './App';
@@ -179,6 +179,7 @@ describe('BrewPOS App Root with SQLite Catalog IPC (BP-10)', () => {
   it('loads 55 SQLite products and 10 categories via Tauri IPC and shows order persistence actions with Checkout DEMO', async () => {
     render(<App />);
 
+    fireEvent.click(await screen.findByRole('tab', { name: /Quản trị viên/ }));
     fireEvent.change(await screen.findByLabelText(/Tên đăng nhập/), { target: { value: 'admin123' } });
     fireEvent.change(screen.getByLabelText(/^Mật khẩu/), { target: { value: 'Admin@123' } });
     fireEvent.click(screen.getByRole('button', { name: 'Đăng nhập' }));
@@ -192,15 +193,17 @@ describe('BrewPOS App Root with SQLite Catalog IPC (BP-10)', () => {
     expect(screen.getByRole('heading', { name: 'BrewPOS Terminal' })).toBeInTheDocument();
     expect(screen.getByText('Sẵn sàng bán')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Đơn chờ (0)' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Lưu đơn' })).toBeDisabled();
+    expect(screen.queryByRole('complementary', { name: 'Giỏ hàng' })).not.toBeInTheDocument();
     expect(screen.getByRole('searchbox', { name: 'Tìm tên món' })).toBeEnabled();
-    expect(screen.getByText('Chưa có món trong đơn')).toBeInTheDocument();
-    expect(screen.getAllByText('0\u00A0₫', { normalizer: (s) => s }).length).toBeGreaterThanOrEqual(
-      1,
-    );
-    expect(screen.getByRole('button', { name: /^Thanh toán/ })).toBeDisabled();
+
+    // Order rail opens once a drink is added to the cart
+    fireEvent.click(screen.getByRole('button', { name: 'Chọn món Đen đá' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /Thêm vào đơn/ }));
+    expect(screen.getByRole('complementary', { name: 'Giỏ hàng' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Lưu đơn' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: /^Thanh toán/ })).toBeEnabled();
     fireEvent.click(screen.getByRole('button', { name: 'Khóa phiên làm việc' }));
-    expect(await screen.findByRole('heading', { name: 'Đăng nhập BrewPOS' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Đăng nhập tại quầy' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Lưu đơn' })).not.toBeInTheDocument();
   });
 
@@ -237,7 +240,7 @@ describe('BrewPOS App Root with SQLite Catalog IPC (BP-10)', () => {
       );
     });
 
-    expect(await screen.findByRole('heading', { name: 'Đăng nhập BrewPOS' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Đăng nhập tại quầy' })).toBeInTheDocument();
     expect(
       screen.getByText('Phiên làm việc đã hết hạn. Vui lòng đăng nhập lại để tiếp tục.'),
     ).toBeInTheDocument();

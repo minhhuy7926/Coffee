@@ -1,7 +1,7 @@
 use crate::storage::error::{map_rusqlite_error, StorageError};
 use rusqlite::{params, Connection, TransactionBehavior};
 
-pub const LATEST_SCHEMA_VERSION: i64 = 14;
+pub const LATEST_SCHEMA_VERSION: i64 = 16;
 
 #[derive(Debug, Clone, Copy)]
 pub struct MigrationSpec {
@@ -578,6 +578,156 @@ BEGIN
 END;
 "#;
 
+pub const MIGRATION_015_SQL: &str = r#"
+CREATE TABLE loyalty_customers (
+    customer_id TEXT PRIMARY KEY NOT NULL CHECK(length(customer_id) BETWEEN 8 AND 64),
+    phone_e164 TEXT NOT NULL UNIQUE CHECK(length(phone_e164) = 12 AND phone_e164 GLOB '+84[35789][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]'),
+    display_name TEXT CHECK(display_name IS NULL OR length(display_name) BETWEEN 1 AND 60),
+    marketing_consent INTEGER NOT NULL DEFAULT 0 CHECK(marketing_consent IN (0, 1)),
+    created_by TEXT NOT NULL,
+    created_at_epoch INTEGER NOT NULL DEFAULT (unixepoch())
+) STRICT;
+
+CREATE TABLE loyalty_rule_cache (
+    rule_version INTEGER PRIMARY KEY NOT NULL CHECK(rule_version >= 1),
+    earn_unit_vnd INTEGER NOT NULL CHECK(earn_unit_vnd BETWEEN 1000 AND 1000000),
+    point_value_vnd INTEGER NOT NULL CHECK(point_value_vnd BETWEEN 1 AND 100000),
+    min_redeem_points INTEGER NOT NULL CHECK(min_redeem_points BETWEEN 1 AND 100000),
+    max_redeem_percent INTEGER NOT NULL CHECK(max_redeem_percent BETWEEN 0 AND 100),
+    expiry_months INTEGER NOT NULL CHECK(expiry_months BETWEEN 0 AND 60),
+    is_active INTEGER NOT NULL DEFAULT 0 CHECK(is_active IN (0, 1)),
+    fetched_at_epoch INTEGER NOT NULL DEFAULT (unixepoch())
+) STRICT;
+CREATE UNIQUE INDEX one_active_loyalty_rule ON loyalty_rule_cache(is_active) WHERE is_active = 1;
+
+CREATE TABLE order_loyalty (
+    order_id TEXT PRIMARY KEY NOT NULL REFERENCES orders(order_id) ON DELETE CASCADE,
+    customer_id TEXT NOT NULL REFERENCES loyalty_customers(customer_id) ON DELETE RESTRICT,
+    redeem_points INTEGER NOT NULL DEFAULT 0 CHECK(redeem_points >= 0),
+    redeem_value_vnd INTEGER NOT NULL DEFAULT 0 CHECK(redeem_value_vnd >= 0),
+    base_discount_vnd INTEGER NOT NULL DEFAULT 0 CHECK(base_discount_vnd >= 0),
+    rule_version INTEGER REFERENCES loyalty_rule_cache(rule_version),
+    CHECK((redeem_points = 0 AND redeem_value_vnd = 0) OR (redeem_points > 0 AND redeem_value_vnd > 0 AND rule_version IS NOT NULL))
+) STRICT;
+CREATE TRIGGER order_loyalty_paid_no_update BEFORE UPDATE ON order_loyalty
+WHEN (SELECT status FROM orders WHERE order_id = OLD.order_id) IN ('PAID', 'REFUNDED')
+BEGIN SELECT RAISE(ABORT, 'paid order loyalty is immutable'); END;
+CREATE TRIGGER order_loyalty_paid_no_delete BEFORE DELETE ON order_loyalty
+WHEN (SELECT status FROM orders WHERE order_id = OLD.order_id) IN ('PAID', 'REFUNDED')
+BEGIN SELECT RAISE(ABORT, 'paid order loyalty is immutable'); END;
+
+CREATE TABLE loyalty_ledger (
+    entry_id TEXT PRIMARY KEY NOT NULL CHECK(length(entry_id) BETWEEN 8 AND 128),
+    customer_id TEXT NOT NULL REFERENCES loyalty_customers(customer_id),
+    kind TEXT NOT NULL CHECK(kind IN ('EARN','REVERSE','REDEEM','REDEEM_REVERSE')),
+    points INTEGER NOT NULL CHECK(points <> 0 AND points BETWEEN -1000000 AND 1000000),
+    order_id TEXT NOT NULL REFERENCES orders(order_id),
+    reference_id TEXT,
+    idempotency_key TEXT NOT NULL UNIQUE CHECK(length(idempotency_key) BETWEEN 4 AND 200),
+    rule_version INTEGER REFERENCES loyalty_rule_cache(rule_version),
+    actor_principal TEXT NOT NULL,
+    occurred_at_epoch INTEGER NOT NULL DEFAULT (unixepoch()),
+    CHECK((kind IN ('EARN','REDEEM_REVERSE') AND points > 0) OR (kind IN ('REVERSE','REDEEM') AND points < 0)),
+    CHECK(kind NOT IN ('EARN','REDEEM') OR rule_version IS NOT NULL)
+) STRICT;
+CREATE UNIQUE INDEX one_loyalty_earn_per_order ON loyalty_ledger(order_id) WHERE kind='EARN';
+CREATE UNIQUE INDEX one_loyalty_redeem_per_order ON loyalty_ledger(order_id) WHERE kind='REDEEM';
+CREATE UNIQUE INDEX one_loyalty_redeem_reverse_per_order ON loyalty_ledger(order_id) WHERE kind='REDEEM_REVERSE';
+CREATE INDEX idx_loyalty_ledger_customer ON loyalty_ledger(customer_id, occurred_at_epoch DESC);
+CREATE TRIGGER loyalty_ledger_no_update BEFORE UPDATE ON loyalty_ledger
+BEGIN SELECT RAISE(ABORT, 'loyalty ledger is append-only'); END;
+CREATE TRIGGER loyalty_ledger_no_delete BEFORE DELETE ON loyalty_ledger
+BEGIN SELECT RAISE(ABORT, 'loyalty ledger is append-only'); END;
+
+CREATE TABLE loyalty_outbox (
+    item_id TEXT PRIMARY KEY NOT NULL,
+    item_kind TEXT NOT NULL CHECK(item_kind IN ('CUSTOMER','ENTRY')),
+    payload_json TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'PENDING' CHECK(status IN ('PENDING','ACKNOWLEDGED','REJECTED','NEEDS_RECONCILIATION')),
+    attempt_count INTEGER NOT NULL DEFAULT 0 CHECK(attempt_count >= 0),
+    last_code TEXT NOT NULL DEFAULT '',
+    created_at_epoch INTEGER NOT NULL DEFAULT (unixepoch()),
+    updated_at_epoch INTEGER NOT NULL DEFAULT (unixepoch())
+) STRICT;
+CREATE INDEX idx_loyalty_outbox_pending ON loyalty_outbox(status, item_kind, created_at_epoch);
+CREATE TRIGGER loyalty_outbox_payload_immutable BEFORE UPDATE OF item_id, item_kind, payload_json ON loyalty_outbox
+BEGIN SELECT RAISE(ABORT, 'loyalty outbox payload is immutable'); END;
+CREATE TRIGGER loyalty_outbox_no_delete BEFORE DELETE ON loyalty_outbox
+BEGIN SELECT RAISE(ABORT, 'loyalty outbox retains ACK history'); END;
+
+-- A fully redeemed order moves no cash. Keep its Cloud event out of the financial ledger.
+CREATE TABLE zero_total_sales (
+    event_id TEXT PRIMARY KEY NOT NULL,
+    order_id TEXT NOT NULL UNIQUE REFERENCES orders(order_id),
+    idempotency_key TEXT NOT NULL UNIQUE,
+    request_hash TEXT NOT NULL CHECK(length(request_hash)=64),
+    amount_vnd INTEGER NOT NULL DEFAULT 0 CHECK(amount_vnd=0),
+    payload_hash TEXT NOT NULL CHECK(length(payload_hash)=64),
+    payload_json TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'PENDING_SYNC' CHECK(status IN ('PENDING_SYNC','FAILED_SYNC','CLOUD_ACKNOWLEDGED','NEEDS_RECONCILIATION')),
+    attempt_count INTEGER NOT NULL DEFAULT 0 CHECK(attempt_count>=0),
+    next_retry_at_ms INTEGER NOT NULL DEFAULT 0 CHECK(next_retry_at_ms>=0),
+    last_error TEXT NOT NULL DEFAULT '',
+    ack_payload_hash TEXT CHECK(ack_payload_hash IS NULL OR length(ack_payload_hash)=64),
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+) STRICT;
+CREATE INDEX idx_zero_total_sales_retry ON zero_total_sales(status,next_retry_at_ms,created_at);
+CREATE TRIGGER zero_total_sales_payload_immutable BEFORE UPDATE OF event_id,order_id,idempotency_key,request_hash,amount_vnd,payload_hash,payload_json ON zero_total_sales
+BEGIN SELECT RAISE(ABORT,'zero-total sale is immutable'); END;
+CREATE TRIGGER zero_total_sales_no_delete BEFORE DELETE ON zero_total_sales
+BEGIN SELECT RAISE(ABORT,'zero-total sale retains ACK history'); END;
+
+CREATE TABLE zero_total_cancellations (
+    cancel_id TEXT PRIMARY KEY NOT NULL,
+    order_id TEXT NOT NULL UNIQUE REFERENCES orders(order_id),
+    actor_id TEXT NOT NULL,
+    reason TEXT NOT NULL CHECK(length(reason) BETWEEN 5 AND 256),
+    created_at_epoch INTEGER NOT NULL DEFAULT (unixepoch())
+) STRICT;
+CREATE TRIGGER zero_total_cancellations_no_update BEFORE UPDATE ON zero_total_cancellations
+BEGIN SELECT RAISE(ABORT,'zero-total cancellation is append-only'); END;
+CREATE TRIGGER zero_total_cancellations_no_delete BEFORE DELETE ON zero_total_cancellations
+BEGIN SELECT RAISE(ABORT,'zero-total cancellation is append-only'); END;
+
+DROP TRIGGER paid_order_requires_financial_records;
+CREATE TRIGGER paid_order_requires_financial_records BEFORE UPDATE OF status ON orders
+WHEN NEW.status='PAID' AND OLD.status<>'PAID'
+BEGIN
+    SELECT RAISE(ABORT,'paid order requires financial records or fully redeemed points')
+    WHERE NOT EXISTS (
+        SELECT 1 FROM confirmed_payments p
+        JOIN financial_ledger_entries l ON l.payment_id=p.payment_id AND l.order_id=p.order_id
+        JOIN sync_outbox x ON x.event_id=l.event_id
+        WHERE p.order_id=NEW.order_id AND p.amount_vnd=NEW.total_vnd
+          AND l.amount_vnd=NEW.total_vnd AND l.payload_hash=x.payload_hash
+    ) AND NOT EXISTS (
+        SELECT 1 FROM zero_total_sales z
+        JOIN order_loyalty ol ON ol.order_id=z.order_id
+        WHERE z.order_id=NEW.order_id AND NEW.total_vnd=0 AND NEW.subtotal_vnd>0
+          AND NEW.discount_vnd=NEW.subtotal_vnd AND ol.redeem_points>0
+          AND ol.redeem_value_vnd>0 AND ol.base_discount_vnd+ol.redeem_value_vnd=NEW.subtotal_vnd
+    );
+END;
+"#;
+
+const MIGRATION_016_SQL: &str = r#"
+-- Guard new checkouts while preserving completed sales and their audit trail.
+CREATE TRIGGER zero_total_paid_requires_points_only
+BEFORE UPDATE OF status ON orders
+WHEN OLD.status <> 'PAID' AND NEW.status = 'PAID' AND NEW.total_vnd = 0
+BEGIN
+    SELECT RAISE(ABORT, 'zero-total orders require full redemption without promotions')
+    WHERE NOT EXISTS (
+        SELECT 1 FROM order_loyalty AS ol
+        WHERE ol.order_id = NEW.order_id
+          AND NEW.subtotal_vnd > 0 AND NEW.discount_vnd = NEW.subtotal_vnd
+          AND ol.base_discount_vnd = 0 AND ol.redeem_points > 0
+          AND ol.redeem_value_vnd = NEW.subtotal_vnd
+    );
+END;
+"#;
+
 pub const MIGRATIONS: &[MigrationSpec] = &[
     MigrationSpec {
         version: 1,
@@ -648,6 +798,16 @@ pub const MIGRATIONS: &[MigrationSpec] = &[
         version: 14,
         name: "014_dining_tables_and_label_queue",
         sql: MIGRATION_014_SQL,
+    },
+    MigrationSpec {
+        version: 15,
+        name: "015_loyalty",
+        sql: MIGRATION_015_SQL,
+    },
+    MigrationSpec {
+        version: 16,
+        name: "016_zero_total_points_only",
+        sql: MIGRATION_016_SQL,
     },
 ];
 

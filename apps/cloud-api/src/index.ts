@@ -1,5 +1,7 @@
 import { authenticate, revokeDevice, rotateToken } from "./auth";
+import { changeAdminPassword, configureAdminPassword, loginAdminPassword, logoutAdmin } from "./adminPassword";
 import { pushEvents } from "./sync";
+import { handleLoyalty, isLoyaltyRoute } from "./loyalty";
 import { getMenuRevisions } from "./menu";
 import { getAdminMenu, postAdminMenuRevision } from "./adminMenu";
 import { getRevenueReport, getSyncSummary, reportDeviceSyncStatus } from "./revenue";
@@ -17,7 +19,7 @@ import {
   syncDemoSheetSnapshot,
   type SheetsImporterEnv,
 } from "./sheetsImporter";
-import { getAdminShifts, upsertDeviceShiftSummary } from "./shifts";
+import { getAdminShifts, reviewAdminShift, upsertDeviceShiftSummary } from "./shifts";
 import { getAdminTimekeeping } from "./timekeeping";
 import { getAdminTables, getDeviceTables, upsertAdminTable } from "./tables";
 import { getInventoryDrafts, saveIngredientDraft, saveRecipeDraft } from "./inventoryDrafts";
@@ -85,9 +87,22 @@ export default {
       return handleBankConnectCallback(request, env);
     }
 
+    if (url.pathname === "/api/v1/auth/admin-login") {
+      if (request.method !== "POST") {
+        return json({ error: { code: "METHOD_NOT_ALLOWED", message: "Use POST" } }, 405, { allow: "POST" });
+      }
+      try { return await loginAdminPassword(request, env.BREWPOS_DB); }
+      catch { return json({ error: { code: "SERVICE_UNAVAILABLE", message: "Authentication service unavailable" } }, 503); }
+    }
+
+    if (isLoyaltyRoute(url.pathname)) return handleLoyalty(request, url, env.BREWPOS_DB);
+
     const deviceMatch = /^\/api\/v1\/devices\/([A-Za-z0-9_-]{1,64})\/ping$/.exec(url.pathname);
     const revokeMatch = /^\/api\/v1\/admin\/devices\/([A-Za-z0-9_-]{1,64})\/revoke$/.exec(url.pathname);
     const adminConfig = url.pathname === "/api/v1/admin/config";
+    const adminPassword = url.pathname === "/api/v1/admin/password";
+    const adminPasswordChange = url.pathname === "/api/v1/admin/password/change";
+    const logout = url.pathname === "/api/v1/auth/logout";
     const adminBankConnectStatus = url.pathname === "/api/v1/admin/bank-connect/status";
     const adminBankConnectStart = url.pathname === "/api/v1/admin/bank-connect/start";
     const rotate = url.pathname === "/api/v1/auth/rotate";
@@ -109,6 +124,7 @@ export default {
     const adminCostsSync = url.pathname === "/api/v1/admin/costs/sync";
     const adminIngredients = url.pathname === "/api/v1/admin/ingredients";
     const adminShifts = url.pathname === "/api/v1/admin/shifts";
+    const adminShiftReviewMatch = /^\/api\/v1\/admin\/shifts\/([A-Za-z0-9_.:-]{1,128})\/review$/.exec(url.pathname);
     const adminTimekeeping = url.pathname === "/api/v1/admin/timekeeping";
     const deviceTables = url.pathname === "/api/v1/tables";
     const adminTables = url.pathname === "/api/v1/admin/tables";
@@ -126,6 +142,9 @@ export default {
       !deviceMatch &&
       !revokeMatch &&
       !adminConfig &&
+      !adminPassword &&
+      !adminPasswordChange &&
+      !logout &&
       !adminBankConnectStatus &&
       !adminBankConnectStart &&
       !rotate &&
@@ -159,6 +178,7 @@ export default {
       !adminCostsSync &&
       !adminIngredients &&
       !adminShifts &&
+      !adminShiftReviewMatch &&
       !adminTimekeeping
     ) {
       return json({ error: { code: "NOT_FOUND", message: "Route not found" } }, 404);
@@ -191,6 +211,10 @@ export default {
       if (request.method !== "PUT") {
         return json({ error: { code: "METHOD_NOT_ALLOWED", message: "Use PUT" } }, 405, { allow: "PUT" });
       }
+    } else if (adminShiftReviewMatch) {
+      if (request.method !== "POST") {
+        return json({ error: { code: "METHOD_NOT_ALLOWED", message: "Use POST" } }, 405, { allow: "POST" });
+      }
     } else if (adminTableMatch) {
       if (request.method !== "PUT") {
         return json({ error: { code: "METHOD_NOT_ALLOWED", message: "Use PUT" } }, 405, { allow: "PUT" });
@@ -204,7 +228,10 @@ export default {
         deviceSyncStatus ||
         deviceShiftSync ||
         adminBankConnectStart ||
-        adminCostsSync
+        adminCostsSync ||
+        adminPassword ||
+        adminPasswordChange ||
+        logout
           ? "POST"
           : "GET";
       if (request.method !== expectedMethod) {
@@ -244,11 +271,17 @@ export default {
         }
         return json({ status: "ok", device_id: principal.principal_id });
       }
-      if (adminConfig || adminBankConnectStatus || adminBankConnectStart || revokeMatch || adminMenuCatalog || adminMenuRevision || adminTables || adminTableMatch || adminInventory || adminIngredientsDraft || adminIngredientDraftMatch || adminRecipeDraftMatch || adminPromotions || adminPromotionMatch || adminPayrollDrafts || adminPayrollDraftMatch || adminBackups || adminBackupDownloadMatch || adminBackupDetailMatch || adminRevenue || adminOrders || adminOrderMatch || adminLedgerReport || adminLedgerCsv || adminCostsSummary || adminCostsSync || adminIngredients || adminShifts || adminTimekeeping) {
+      if (logout) {
+        if (principal.role !== "ADMIN") return json({ error: { code: "FORBIDDEN", message: "Access denied" } }, 403);
+        return logoutAdmin(env.BREWPOS_DB, principal);
+      }
+      if (adminConfig || adminPassword || adminPasswordChange || adminBankConnectStatus || adminBankConnectStart || revokeMatch || adminMenuCatalog || adminMenuRevision || adminTables || adminTableMatch || adminInventory || adminIngredientsDraft || adminIngredientDraftMatch || adminRecipeDraftMatch || adminPromotions || adminPromotionMatch || adminPayrollDrafts || adminBackupDetailMatch || adminPayrollDraftMatch || adminBackups || adminBackupDownloadMatch || adminRevenue || adminOrders || adminOrderMatch || adminLedgerReport || adminLedgerCsv || adminCostsSummary || adminCostsSync || adminIngredients || adminShifts || adminShiftReviewMatch || adminTimekeeping) {
         if (principal.role !== "ADMIN") {
           return json({ error: { code: "FORBIDDEN", message: "Access denied" } }, 403);
         }
         if (adminConfig) return json({ mode: "development", cloud_sync_enabled: false });
+        if (adminPassword) return configureAdminPassword(request, env.BREWPOS_DB, principal);
+        if (adminPasswordChange) return changeAdminPassword(request, env.BREWPOS_DB, principal);
         if (adminBankConnectStatus) return getBankConnectStatus(url, env);
         if (adminBankConnectStart) return startBankConnect(request, env, principal.principal_id);
         if (adminMenuCatalog) return getAdminMenu(env.BREWPOS_DB);
@@ -282,12 +315,15 @@ export default {
         if (adminCostsSync) return syncDemoSheetSnapshot(env.BREWPOS_DB, env);
         if (adminIngredients) return getAdminIngredientsReport(env.BREWPOS_DB, env);
         if (adminShifts) return getAdminShifts(env.BREWPOS_DB);
+        if (adminShiftReviewMatch) return reviewAdminShift(request, env.BREWPOS_DB, principal, adminShiftReviewMatch[1]);
         if (adminTimekeeping) return getAdminTimekeeping(request, env.BREWPOS_DB);
         const revoked = await revokeDevice(env.BREWPOS_DB, principal.principal_id, revokeMatch![1]);
         return revoked
           ? json({ status: "revoked", device_id: revokeMatch![1] })
           : json({ error: { code: "DEVICE_NOT_ACTIVE", message: "Device not active" } }, 409);
       }
+      if (principal.role !== 'DEVICE')
+        return json({ error: { code: 'FORBIDDEN', message: 'Access denied' } }, 403);
       const newToken = await rotateToken(env.BREWPOS_DB, principal);
       return newToken
         ? json({ token: newToken, token_type: "Bearer", expires_in_seconds: 604800 })

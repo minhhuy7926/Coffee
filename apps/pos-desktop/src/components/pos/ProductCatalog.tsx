@@ -1,4 +1,4 @@
-import { PackageSearch, RotateCcw, SearchX } from 'lucide-react';
+import { ClipboardList, PackageSearch, RotateCcw, SearchX } from 'lucide-react';
 import { ALL_CATEGORY_ID, type MenuCategory, type MenuItem } from '../../data/menu';
 import type { SizeOption } from '../../domain/cart';
 import { Alert, Button, EmptyState, Skeleton } from '../ui';
@@ -23,6 +23,8 @@ export interface ProductCatalogProps {
   readonly status?: 'ready' | 'loading' | 'error';
   readonly errorMessage?: string;
   readonly onRetryLoad?: () => void;
+  readonly unpaidCount?: number;
+  readonly onOpenUnpaidOrders?: () => void;
 }
 
 export function ProductCatalog({
@@ -44,6 +46,8 @@ export function ProductCatalog({
   status = 'ready',
   errorMessage,
   onRetryLoad,
+  unpaidCount = 0,
+  onOpenUnpaidOrders,
 }: ProductCatalogProps) {
   const hasSearchQuery = searchQuery.trim().length > 0;
   const countLabel = hasSearchQuery ? `${items.length} món phù hợp` : `${items.length} món`;
@@ -58,9 +62,23 @@ export function ProductCatalog({
           </span>
         </div>
 
-        {feedbackMessage && (
-          <div className="pos-catalog__selection-banner" aria-live="polite">
-            <span>{feedbackMessage}</span>
+        {(feedbackMessage || onOpenUnpaidOrders) && (
+          <div className="pos-catalog__toolbar-actions">
+            {feedbackMessage && (
+              <div className="pos-catalog__selection-banner" aria-live="polite">
+                <span>{feedbackMessage}</span>
+              </div>
+            )}
+            {onOpenUnpaidOrders && (
+              <Button
+                variant="secondary"
+                size="sm"
+                leadingIcon={<ClipboardList size={16} strokeWidth={1.75} aria-hidden="true" />}
+                onClick={onOpenUnpaidOrders}
+              >
+                {`Đơn chờ (${unpaidCount})`}
+              </Button>
+            )}
           </div>
         )}
       </div>

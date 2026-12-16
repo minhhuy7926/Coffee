@@ -111,21 +111,6 @@ export function UnpaidOrdersDialog({
                       <Badge variant={order.status === 'OPEN' ? 'info' : 'neutral'}>
                         {order.status}
                       </Badge>
-                      <Badge
-                        variant={
-                          order.service_mode === 'DINE_IN'
-                            ? 'info'
-                            : order.service_mode === 'TAKEAWAY'
-                              ? 'neutral'
-                              : 'warning'
-                        }
-                      >
-                        {order.service_mode === 'DINE_IN'
-                          ? `Tại quán · ${order.table_name_snapshot?.trim() || 'Đã chọn bàn'}`
-                          : order.service_mode === 'TAKEAWAY'
-                            ? 'Mang đi'
-                            : 'Chưa rõ (đơn cũ)'}
-                      </Badge>
                       {isCurrent && <Badge variant="success">Đang mở</Badge>}
                     </div>
                     <div className="pos-unpaid-item__meta">

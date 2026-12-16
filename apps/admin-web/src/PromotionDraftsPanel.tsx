@@ -64,7 +64,7 @@ export function PromotionDraftsPanel({ demoMode = false }: { demoMode?: boolean 
   return <div className="admin-stack">
     <div className="admin-notice" role="status"><AlertTriangle size={18} aria-hidden="true" /><div>
       <strong>Ưu đãi chưa được áp dụng khi bán</strong>
-      <p>Chốt điều kiện, hạn mức giảm cho nhân viên và cách xử lý hoàn tiền trước khi bật. Tích điểm theo SĐT hiện chưa cấu hình.</p>
+      <p>Chốt điều kiện, hạn mức giảm cho nhân viên và cách xử lý hoàn tiền trước khi bật. Tích điểm theo số điện thoại nằm ở mục Khách hàng.</p>
     </div></div>
     <section className="admin-section" aria-labelledby="promotions-heading">
       <div className="admin-section-heading"><h2 id="promotions-heading"><Gift size={18} aria-hidden="true" /> Mã giảm giá nháp</h2>

@@ -5,7 +5,7 @@
   align-items: center;
   justify-content: center;
   padding: var(--space-5);
-  background-color: var(--color-bg-canvas);
+  background-color: var(--color-primary-subtle);
   color: var(--color-text-primary);
 }
 
@@ -31,33 +31,11 @@
   gap: var(--space-2);
 }
 
-.shift-gate-brand__mark {
-  width: 36px;
-  height: 36px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: var(--radius-md);
-  background-color: var(--color-bg-surface);
-  border: 1px solid var(--color-border-subtle);
-  color: var(--color-coffee-accent);
-}
-
 .shift-gate-brand__name {
   font-size: var(--font-size-lg);
   font-weight: var(--font-weight-bold);
   letter-spacing: -0.01em;
   color: var(--color-text-primary);
-}
-
-.shift-gate-brand__pill {
-  margin-left: var(--space-1);
-  padding: 2px var(--space-2);
-  border-radius: var(--radius-sm);
-  background-color: var(--color-coffee-accent);
-  color: var(--color-text-inverse);
-  font-size: var(--font-size-xs);
-  font-weight: var(--font-weight-bold);
 }
 
 .shift-gate-operator {
@@ -299,23 +277,21 @@
 }
 
 .shift-gate-review {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-  padding: var(--space-3) var(--space-4);
-  border-radius: var(--radius-md);
-  border: 1px solid var(--color-border-subtle);
-  background-color: var(--color-bg-subtle);
+  border-top: 1px solid var(--color-border-subtle);
 }
 
-.shift-gate-review__title {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  font-size: var(--font-size-xs);
+.shift-gate-review summary {
+  min-height: var(--size-touch-min);
+  align-content: center;
+  cursor: pointer;
+  touch-action: manipulation;
+  font-size: var(--font-size-sm);
   font-weight: var(--font-weight-semibold);
-  color: var(--color-text-secondary);
 }
+
+.shift-gate-review summary:hover { color: var(--color-brand-accent); }
+.shift-gate-review[open] .shift-gate-summary-grid { padding-bottom: var(--space-3); }
+.shift-gate-input-row { align-items: end; }
 
 .shift-gate-summary-grid {
   margin: 0;

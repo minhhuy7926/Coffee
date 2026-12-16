@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDownUp,
   Banknote,
+  LogOut,
   Calculator,
   CircleAlert,
   CircleCheck,
@@ -20,6 +21,9 @@ import {
   type ShiftTypeCode,
 } from '../../data/shifts';
 import { parseCashTenderInput } from '../../domain/checkout';
+import { exportDocumentPdf } from '../../data/printing/printService';
+import { loadStoreSettings, loadStoreSettingsFromSqlite } from '../../data/settings/storeSettings';
+import { buildShiftReportHtml, type ShiftReportData } from './shiftReportHtml';
 import { formatVnd } from '../../utils/formatMoney';
 import { Alert, Badge, Button, Dialog, Input } from '../ui';
 import './cashShiftClose.css';
@@ -30,6 +34,8 @@ export interface CashShiftDialogProps {
   readonly service?: CashShiftServicePort;
   readonly canManageCash?: boolean;
   readonly demoSummary?: ShiftSummaryDto | null;
+  /** Owner 16/12/2026: closing the shift ends the cashier's session so the next person signs in. */
+  readonly onLogoutAfterClose?: () => void;
 }
 
 const VND_DENOMINATIONS = [
@@ -73,6 +79,7 @@ export function CashShiftDialog({
   service = sqliteCashShiftService,
   canManageCash = true,
   demoSummary = null,
+  onLogoutAfterClose,
 }: CashShiftDialogProps) {
   const [summary, setSummary] = useState<ShiftSummaryDto | null>(demoSummary);
   const [closedShift, setClosedShift] = useState<CashShiftDto | null>(null);
@@ -81,6 +88,9 @@ export function CashShiftDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [printNotice, setPrintNotice] = useState<string | null>(null);
+  const [reportBusy, setReportBusy] = useState(false);
+  // Snapshot of the counting sheet taken when the shift is closed, for the final A4 report.
+  const [closedReport, setClosedReport] = useState<Omit<ShiftReportData, 'storeName'> | null>(null);
 
   // Open new shift fields (when no open shift exists)
   const [openingInput, setOpeningInput] = useState('');
@@ -88,11 +98,12 @@ export function CashShiftDialog({
   const [openingNote, setOpeningNote] = useState('');
 
   // Close shift 3-column fields
-  const [countedInput, setCountedInput] = useState('');
+  const [countedInput, setCountedInput] = useState('0');
   const [closeNote, setCloseNote] = useState('');
   const [handoverRecipient, setHandoverRecipient] = useState('');
   const [handoverMode, setHandoverMode] = useState<'actual' | 'expected'>('actual');
-  const [useDenominationCounter, setUseDenominationCounter] = useState(true);
+  // Owner 16/12/2026: cash must be counted note by note; the total cannot be typed.
+  const useDenominationCounter = true;
   const [denomCounts, setDenomCounts] = useState<DenominationCounts>(createEmptyCounts);
 
   // Cash in/out movement fields
@@ -125,6 +136,7 @@ export function CashShiftDialog({
   useEffect(() => {
     if (open) {
       setClosedShift(null);
+      setClosedReport(null);
       setPrintNotice(null);
       setActiveTab('close');
       setDenomCounts(createEmptyCounts());
@@ -253,6 +265,10 @@ export function CashShiftDialog({
       setError('Nhập tiền thực đếm là số nguyên VND không âm.');
       return;
     }
+    if (!handoverRecipient.trim()) {
+      setError('Vui lòng nhập người nhận bàn giao trước khi đóng ca.');
+      return;
+    }
     if (counted !== summary.expected_cash_vnd && !closeNote.trim()) {
       setError('Ca có chênh lệch tiền mặt. Hãy ghi chú trước khi chốt ca.');
       return;
@@ -266,6 +282,7 @@ export function CashShiftDialog({
         })`
       : baseNote;
     const shiftId = summary.shift.shift_id;
+    const reportSnapshot = buildReportBase(counted, composedNote);
     void runAction(async () => {
       const result = await service.closeShift({
         shift_id: shiftId,
@@ -275,22 +292,56 @@ export function CashShiftDialog({
       });
       closeKeyRef.current = createClientSaveKey();
       setClosedShift(result);
+      if (reportSnapshot) setClosedReport({ ...reportSnapshot, closedShift: result, note: result.close_note || composedNote });
       setSummary(null);
     });
   };
 
-  const handlePrintShiftSlip = () => {
-    if (!summary || typeof window === 'undefined') return;
-    setPrintNotice(
-      `Biên bản đóng ca ${summary.shift.shift_code || ''} đã sẵn sàng in (kỳ vọng ${formatVnd(
-        summary.expected_cash_vnd,
-      )}, thực đếm ${parsedCountedVnd !== null ? formatVnd(parsedCountedVnd) : 'chưa nhập'}).`,
-    );
+  function buildReportBase(
+    countedCashVnd: number,
+    note: string,
+  ): Omit<ShiftReportData, 'storeName'> | null {
+    if (!summary) return null;
+    return {
+      summary,
+      closedShift: null,
+      countedCashVnd,
+      denominations: VND_DENOMINATIONS.map((value) => ({ value, count: denomCounts[value] ?? 0 })).filter(
+        (d) => d.count > 0,
+      ),
+      handoverRecipient: handoverRecipient.trim(),
+      handoverByBook: handoverMode === 'expected',
+      note,
+    };
+  }
+
+  // No printer yet: the report is saved as an A4 PDF (Documents\\BrewPOS\\BienBanCa) and opened.
+  const printShiftReport = async (base: Omit<ShiftReportData, 'storeName'> | null) => {
+    if (!base || reportBusy) return;
+    setReportBusy(true);
+    setError(null);
+    setPrintNotice(null);
     try {
-      window.print();
-    } catch {
-      // Non-print test environment
+      const store = await loadStoreSettingsFromSqlite().catch(() => loadStoreSettings());
+      const html = buildShiftReportHtml({
+        ...base,
+        storeName: store.storeName,
+        storeAddress: store.storeAddress,
+        storePhone: store.storePhone,
+        printedAt: new Date(),
+      });
+      const code = (base.closedShift ?? base.summary.shift).shift_code || 'Ca';
+      const path = await exportDocumentPdf('shift-report', `BienBan-${code}`, html);
+      setPrintNotice(`Đã lưu biên bản PDF và mở file: ${path}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Không tạo được biên bản PDF.');
+    } finally {
+      setReportBusy(false);
     }
+  };
+
+  const handlePrintShiftSlip = () => {
+    void printShiftReport(buildReportBase(parsedCountedVnd ?? 0, closeNote.trim()));
   };
 
   const netShiftRevenueVnd = summary
@@ -300,7 +351,7 @@ export function CashShiftDialog({
   return (
     <Dialog
       open={open}
-      onClose={onClose}
+      onClose={closedShift && onLogoutAfterClose && !canManageCash ? onLogoutAfterClose : onClose}
       title="Ca tiền mặt"
       description={
         summary
@@ -335,17 +386,42 @@ export function CashShiftDialog({
               </p>
               {closedShift.close_note && <p>Ghi chú: {closedShift.close_note}</p>}
               <div className="pos-shift__closed-actions">
-                <Button
-                  variant="primary"
-                  size="sm"
-                  leadingIcon={<Banknote size={16} strokeWidth={1.75} aria-hidden="true" />}
-                  onClick={() => setClosedShift(null)}
-                >
-                  Mở ca mới
-                </Button>
-                <Button variant="secondary" size="sm" onClick={onClose}>
-                  Đóng
-                </Button>
+                {onLogoutAfterClose && (
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    leadingIcon={<LogOut size={16} strokeWidth={1.75} aria-hidden="true" />}
+                    onClick={onLogoutAfterClose}
+                  >
+                    Đăng xuất
+                  </Button>
+                )}
+                {closedReport && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    loading={reportBusy}
+                    leadingIcon={<Printer size={16} strokeWidth={1.75} aria-hidden="true" />}
+                    onClick={() => void printShiftReport(closedReport)}
+                  >
+                    In biên bản
+                  </Button>
+                )}
+                {(canManageCash || !onLogoutAfterClose) && (
+                  <Button
+                    variant={onLogoutAfterClose ? 'secondary' : 'primary'}
+                    size="sm"
+                    leadingIcon={<Banknote size={16} strokeWidth={1.75} aria-hidden="true" />}
+                    onClick={() => setClosedShift(null)}
+                  >
+                    Mở ca mới
+                  </Button>
+                )}
+                {(canManageCash || !onLogoutAfterClose) && (
+                  <Button variant="secondary" size="sm" onClick={onClose}>
+                    Đóng
+                  </Button>
+                )}
               </div>
             </div>
           </div>
@@ -588,13 +664,11 @@ export function CashShiftDialog({
                   <div className="pos-shift-close__form">
                     <Input
                       label="Tiền thực đếm (VND)"
-                      inputMode="numeric"
-                      placeholder="Nhập số tiền hoặc đếm ở bảng bên phải"
-                      value={countedInput}
-                      onChange={(event) => {
-                        setCountedInput(event.target.value);
-                        closeKeyRef.current = createClientSaveKey();
-                      }}
+                      readOnly
+                      aria-readonly="true"
+                      className="tabular-nums"
+                      helperText="Tự tính từ số tờ ở bảng đếm bên phải"
+                      value={formatVnd(parsedCountedVnd ?? 0)}
                     />
 
                     <div
@@ -643,10 +717,11 @@ export function CashShiftDialog({
                     </div>
 
                     <Input
-                      label="Người nhận bàn giao (tùy chọn)"
+                      label="Người nhận bàn giao"
                       placeholder="Ví dụ: Thu ngân ca sau / Chủ quán…"
                       value={handoverRecipient}
                       maxLength={80}
+                      required
                       onChange={(event) => setHandoverRecipient(event.target.value)}
                     />
 
@@ -666,14 +741,7 @@ export function CashShiftDialog({
                 {/* COLUMN 3: CHI TIẾT KIỂM ĐẾM MỆNH GIÁ */}
                 <section className="pos-shift-close__col" aria-label="Chi tiết kiểm đếm mệnh giá">
                   <div className="pos-shift-close__col-head">
-                    <label className="pos-shift-close__toggle">
-                      <input
-                        type="checkbox"
-                        checked={useDenominationCounter}
-                        onChange={(e) => setUseDenominationCounter(e.target.checked)}
-                      />
-                      <span>Chi tiết kiểm đếm</span>
-                    </label>
+                    <span className="pos-shift-close__toggle">Đếm số tờ</span>
                     <button
                       type="button"
                       className="pos-shift-close__reset-btn"
@@ -752,10 +820,11 @@ export function CashShiftDialog({
                 variant="secondary"
                 size="md"
                 disabled={busy}
+                loading={reportBusy}
                 leadingIcon={<Printer size={16} strokeWidth={1.75} aria-hidden="true" />}
                 onClick={handlePrintShiftSlip}
               >
-                In biên bản
+                In biên bản nháp
               </Button>
               <div className="pos-shift-close__footer-right">
                 <Button variant="secondary" size="md" disabled={busy} onClick={onClose}>

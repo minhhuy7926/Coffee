@@ -1,3 +1,4 @@
+import type { Principal } from "./auth";
 import { getSyncSummary } from "./revenue";
 
 function reply(body: unknown, status = 200): Response {
@@ -271,14 +272,16 @@ export async function getAdminShifts(db: D1Database): Promise<Response> {
   const [shiftsResult, sync] = await Promise.all([
     db
       .prepare(
-        `SELECT shift_id, device_id, shift_code, shift_type, planned_start_hm, planned_end_hm,
-                crosses_midnight, status, opened_by_staff_id, opened_by_name_snapshot,
-                current_staff_id, current_staff_name_snapshot, closed_by_staff_id, closed_by_name_snapshot,
-                opening_float_vnd, reference_handover_vnd, opening_variance_vnd, opening_note,
-                expected_cash_vnd, counted_cash_vnd, closing_variance_vnd, closing_note,
-                confirmed_qr_vnd, needs_admin_review, handovers_json, opened_at, closed_at, synced_at_epoch
-           FROM shift_summaries
-          ORDER BY opened_at DESC
+        `SELECT s.shift_id, s.device_id, s.shift_code, s.shift_type, s.planned_start_hm, s.planned_end_hm,
+                s.crosses_midnight, s.status, s.opened_by_staff_id, s.opened_by_name_snapshot,
+                s.current_staff_id, s.current_staff_name_snapshot, s.closed_by_staff_id, s.closed_by_name_snapshot,
+                s.opening_float_vnd, s.reference_handover_vnd, s.opening_variance_vnd, s.opening_note,
+                s.expected_cash_vnd, s.counted_cash_vnd, s.closing_variance_vnd, s.closing_note,
+                s.confirmed_qr_vnd, s.needs_admin_review, s.handovers_json, s.opened_at, s.closed_at, s.synced_at_epoch,
+                r.decision AS review_decision, r.review_note, r.reviewed_by, r.reviewed_at_epoch
+           FROM shift_summaries AS s
+           LEFT JOIN shift_admin_reviews AS r ON r.shift_id = s.shift_id
+          ORDER BY s.opened_at DESC
           LIMIT 100`,
       )
       .all<Record<string, unknown>>(),
@@ -292,11 +295,19 @@ export async function getAdminShifts(db: D1Database): Promise<Response> {
     } catch {
       handovers = [];
     }
+    const { review_decision, review_note, reviewed_by, reviewed_at_epoch, ...shiftRow } = row;
+    const approved = review_decision === "APPROVED";
+    const flaggedByPos = row.needs_admin_review === 1;
     return {
-      ...row,
+      ...shiftRow,
       status: String(row.status ?? ""),
       crosses_midnight: row.crosses_midnight === 1,
-      needs_admin_review: row.needs_admin_review === 1,
+      // An Admin approval (shift_admin_reviews) clears the POS review flag.
+      needs_admin_review: flaggedByPos && !approved,
+      review_status: approved ? "APPROVED" : flaggedByPos ? "PENDING" : null,
+      review_note: approved ? String(review_note ?? "") : null,
+      reviewed_at_epoch: approved ? Number(reviewed_at_epoch) : null,
+      reviewed_by: approved ? String(reviewed_by ?? "") : null,
       handovers,
     };
   });
@@ -312,4 +323,135 @@ export async function getAdminShifts(db: D1Database): Promise<Response> {
     role_boundary_note:
       "Tài khoản Quản trị Web Admin dùng Bearer Token quản trị riêng của Cloud API để xem toàn bộ cửa hàng; tài khoản Nhân viên tại quầy POS chỉ lưu cục bộ trong SQLite và không được phép xem lương của nhân viên khác.",
   });
+}
+
+const MAX_REVIEW_BODY_BYTES = 4_096;
+const MAX_REVIEW_NOTE_CHARS = 300;
+const IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9_-]{8,128}$/;
+
+interface ShiftReviewRow {
+  shift_id: string;
+  decision: string;
+  review_note: string;
+  reviewed_by: string;
+  reviewed_at_epoch: number;
+  idempotency_key: string;
+}
+
+function reviewBody(row: ShiftReviewRow, extra: Record<string, unknown> = {}) {
+  return {
+    shift_id: row.shift_id,
+    review_status: row.decision,
+    review_note: row.review_note,
+    reviewed_by: row.reviewed_by,
+    reviewed_at_epoch: row.reviewed_at_epoch,
+    ...extra,
+  };
+}
+
+/**
+ * POST /api/v1/admin/shifts/:shift_id/review — Admin approves a shift's cash variance.
+ * Idempotent by idempotency_key; the first decision for a shift is final.
+ */
+export async function reviewAdminShift(
+  request: Request,
+  db: D1Database,
+  principal: Principal,
+  shiftId: string,
+): Promise<Response> {
+  let raw: string;
+  try {
+    raw = await request.text();
+  } catch {
+    return reply({ error: "INVALID_BODY" }, 400);
+  }
+  if (utf8ByteLength(raw) > MAX_REVIEW_BODY_BYTES) {
+    return reply({ error: "BODY_TOO_LARGE", max_bytes: MAX_REVIEW_BODY_BYTES }, 413);
+  }
+  let body: Record<string, unknown>;
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return reply({ error: "INVALID_REVIEW_PAYLOAD" }, 400);
+    }
+    body = parsed as Record<string, unknown>;
+  } catch {
+    return reply({ error: "INVALID_JSON" }, 400);
+  }
+
+  if (body.decision !== "APPROVED") {
+    return reply({ error: "INVALID_DECISION", message: "decision phải là \"APPROVED\"." }, 400);
+  }
+  if (body.note !== undefined && body.note !== null && typeof body.note !== "string") {
+    return reply({ error: "INVALID_NOTE", message: "note phải là chuỗi." }, 400);
+  }
+  const note = typeof body.note === "string" ? body.note.trim() : "";
+  if ([...note].length > MAX_REVIEW_NOTE_CHARS) {
+    return reply(
+      { error: "NOTE_TOO_LONG", message: `Ghi chú tối đa ${MAX_REVIEW_NOTE_CHARS} ký tự.` },
+      400,
+    );
+  }
+  const idempotencyKey = typeof body.idempotency_key === "string" ? body.idempotency_key.trim() : "";
+  if (!IDEMPOTENCY_KEY_PATTERN.test(idempotencyKey)) {
+    return reply({ error: "INVALID_IDEMPOTENCY_KEY" }, 400);
+  }
+
+  const selectByKey = db.prepare(
+    "SELECT shift_id, decision, review_note, reviewed_by, reviewed_at_epoch, idempotency_key FROM shift_admin_reviews WHERE idempotency_key = ?1",
+  );
+  const replay = await selectByKey.bind(idempotencyKey).first<ShiftReviewRow>();
+  if (replay) {
+    if (replay.shift_id !== shiftId) {
+      return reply({ error: "IDEMPOTENCY_KEY_REUSED", message: "idempotency_key đã dùng cho ca khác." }, 409);
+    }
+    return reply(reviewBody(replay));
+  }
+
+  const shift = await db
+    .prepare("SELECT needs_admin_review FROM shift_summaries WHERE shift_id = ?1")
+    .bind(shiftId)
+    .first<{ needs_admin_review: number }>();
+  if (!shift) return reply({ error: "SHIFT_NOT_FOUND", shift_id: shiftId }, 404);
+
+  const selectByShift = db.prepare(
+    "SELECT shift_id, decision, review_note, reviewed_by, reviewed_at_epoch, idempotency_key FROM shift_admin_reviews WHERE shift_id = ?1",
+  );
+  const existing = await selectByShift.bind(shiftId).first<ShiftReviewRow>();
+  if (existing) return reply(reviewBody(existing, { already_reviewed: true }));
+
+  if (shift.needs_admin_review !== 1) {
+    return reply(
+      { error: "SHIFT_REVIEW_NOT_REQUIRED", message: "Ca này không có chênh lệch cần duyệt.", shift_id: shiftId },
+      409,
+    );
+  }
+
+  const now = Math.floor(Date.now() / 1000);
+  // Review row and audit row are written atomically; a concurrent approval of the same
+  // shift (different key) is absorbed by ON CONFLICT and reported as already reviewed.
+  const [insertResult] = await db.batch([
+    db
+      .prepare(
+        `INSERT INTO shift_admin_reviews (shift_id, decision, review_note, reviewed_by, reviewed_at_epoch, idempotency_key)
+         VALUES (?1, 'APPROVED', ?2, ?3, ?4, ?5)
+         ON CONFLICT DO NOTHING`,
+      )
+      .bind(shiftId, note, principal.principal_id, now, idempotencyKey),
+    db
+      .prepare(
+        `INSERT INTO shift_review_audit (audit_id, shift_id, actor_principal, action)
+         SELECT ?1, ?2, ?3, 'SHIFT_APPROVED'
+          WHERE EXISTS (SELECT 1 FROM shift_admin_reviews WHERE shift_id = ?2 AND idempotency_key = ?4)`,
+      )
+      .bind(crypto.randomUUID(), shiftId, principal.principal_id, idempotencyKey),
+  ]);
+
+  const stored = await selectByShift.bind(shiftId).first<ShiftReviewRow>();
+  if (!stored) {
+    // Nothing stored for this shift: the key was taken concurrently by another shift.
+    return reply({ error: "IDEMPOTENCY_KEY_REUSED", message: "idempotency_key đã dùng cho ca khác." }, 409);
+  }
+  const inserted = Number(insertResult.meta?.changes ?? 0) > 0 && stored.idempotency_key === idempotencyKey;
+  return reply(reviewBody(stored, inserted ? {} : { already_reviewed: true }));
 }

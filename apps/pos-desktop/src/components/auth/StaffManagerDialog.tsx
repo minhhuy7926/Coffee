@@ -1,7 +1,18 @@
 import { useCallback, useEffect, useState, type FormEvent, type KeyboardEvent } from 'react';
-import { Eye, EyeOff, KeyRound, Lock, Plus, RefreshCw, Unlock, UsersRound } from 'lucide-react';
+import {
+  Eye,
+  EyeOff,
+  KeyRound,
+  Lock,
+  Plus,
+  RefreshCw,
+  Trash2,
+  Unlock,
+  UsersRound,
+} from 'lucide-react';
 import {
   createStaffAccount,
+  deleteStaffAccount,
   isStrongPassword,
   listStaffAccounts,
   resetStaffPin,
@@ -29,6 +40,7 @@ export function StaffManagerDialog({ open, onClose }: StaffManagerDialogProps) {
 
   const [resetTargetId, setResetTargetId] = useState<string | null>(null);
   const [resetPasswordValue, setResetPasswordValue] = useState('');
+  const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
 
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -52,6 +64,7 @@ export function StaffManagerDialog({ open, onClose }: StaffManagerDialogProps) {
       setError(null);
       setResetTargetId(null);
       setResetPasswordValue('');
+      setDeleteTargetId(null);
       void refreshAccounts();
     }
   }, [open, refreshAccounts]);
@@ -145,12 +158,32 @@ export function StaffManagerDialog({ open, onClose }: StaffManagerDialogProps) {
       .finally(() => setBusy(false));
   };
 
+  const handleConfirmDelete = (acc: StaffAccountSummaryDto) => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    setMessage(null);
+    void deleteStaffAccount(acc.staff_id)
+      .then(async () => {
+        setMessage(`Đã xóa tài khoản "${acc.staff_id}" (${acc.display_name}).`);
+        setDeleteTargetId(null);
+        if (resetTargetId === acc.staff_id) {
+          setResetTargetId(null);
+          setResetPasswordValue('');
+        }
+        await refreshAccounts();
+      })
+      .catch((err) => setError(err instanceof Error ? err.message : 'Không thể xóa tài khoản.'))
+      .finally(() => setBusy(false));
+  };
+
   return (
     <Dialog
+      className="staff-manager-dialog"
       open={open}
       onClose={onClose}
       title="Quản lý tài khoản Admin & Nhân viên"
-      description="Tạo tài khoản riêng cho nhân viên thu ngân, đặt lại mật khẩu hoặc khóa/mở khóa tài khoản."
+      description="Tạo tài khoản riêng cho nhân viên thu ngân, đặt lại mật khẩu, khóa hoặc xóa tài khoản."
       busy={busy}
     >
       <div className="staff-manager-tabs" role="tablist" aria-label="Chế độ quản lý nhân viên">
@@ -243,6 +276,7 @@ export function StaffManagerDialog({ open, onClose }: StaffManagerDialogProps) {
                       onClick={() => {
                         setResetTargetId(acc.staff_id);
                         setResetPasswordValue('');
+                        setDeleteTargetId(null);
                         setError(null);
                       }}
                     >
@@ -263,8 +297,51 @@ export function StaffManagerDialog({ open, onClose }: StaffManagerDialogProps) {
                     >
                       {acc.is_active ? 'Khóa' : 'Mở khóa'}
                     </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      disabled={busy}
+                      leadingIcon={<Trash2 size={16} strokeWidth={1.75} aria-hidden="true" />}
+                      onClick={() => {
+                        setDeleteTargetId(acc.staff_id);
+                        setResetTargetId(null);
+                        setError(null);
+                      }}
+                    >
+                      Xóa
+                    </Button>
                   </div>
                 </div>
+
+                {deleteTargetId === acc.staff_id && (
+                  <div className="staff-manager-delete-confirm" role="alertdialog" aria-label={`Xác nhận xóa ${acc.staff_id}`}>
+                    <p>
+                      Xác nhận xóa tài khoản <strong>{acc.display_name}</strong> (<code>{acc.staff_id}</code>)? Tài khoản sẽ ngừng đăng nhập ngay, lịch sử ca &amp; hóa đơn cũ vẫn được giữ nguyên.
+                    </p>
+                    <div className="staff-manager-delete-confirm__actions">
+                      <Button
+                        type="button"
+                        variant="destructive"
+                        size="sm"
+                        disabled={busy}
+                        loading={busy}
+                        loadingText="Đang xóa…"
+                        onClick={() => handleConfirmDelete(acc)}
+                      >
+                        Xác nhận xóa
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        disabled={busy}
+                        onClick={() => setDeleteTargetId(null)}
+                      >
+                        Hủy
+                      </Button>
+                    </div>
+                  </div>
+                )}
 
                 {resetTargetId === acc.staff_id && (
                   <form

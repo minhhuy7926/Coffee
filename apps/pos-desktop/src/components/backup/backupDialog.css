@@ -1,5 +1,16 @@
-.backup-dialog__content { display: grid; gap: var(--space-4); }
-.backup-dialog__section { display: grid; gap: var(--space-3); padding-top: var(--space-4); border-top: 1px solid var(--color-border-subtle); }
+.bp-dialog.backup-dialog {
+  max-width: 56rem;
+  background-color: var(--color-brand-subtle);
+}
+.backup-dialog__content { display: grid; gap: var(--space-2); }
+.backup-dialog__section {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-md);
+  background-color: var(--color-bg-surface);
+}
 .backup-dialog__section h3 { margin: 0; color: var(--color-text-primary); font-size: var(--font-size-md); line-height: var(--line-height-normal); }
 .backup-dialog__section p { margin: 0; color: var(--color-text-secondary); font-size: var(--font-size-base); line-height: var(--line-height-normal); }
 .backup-dialog__heading { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
@@ -8,7 +19,81 @@
 .backup-dialog__facts dt { color: var(--color-text-secondary); }
 .backup-dialog__facts dd { min-width: 0; margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .backup-dialog__form { display: grid; gap: var(--space-3); }
+.backup-dialog__action-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.backup-dialog__field-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-2); }
+.backup-dialog__field-row > :first-child { flex: 1 1 240px; min-width: 0; }
+.backup-dialog__list-wrap { display: grid; gap: var(--space-2); }
+.backup-dialog__list-label {
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-secondary);
+}
+.backup-dialog__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-2);
+  max-height: 200px;
+  overflow-y: auto;
+}
+.backup-dialog__list-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border-subtle);
+  background-color: var(--color-bg-surface-muted);
+}
+.backup-dialog__list-meta {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.backup-dialog__list-meta strong {
+  font-size: var(--font-size-xs);
+  font-family: var(--font-mono);
+  color: var(--color-text-primary);
+}
+.backup-dialog__list-meta span {
+  font-size: var(--font-size-xs);
+  color: var(--color-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
 .backup-dialog__tech { margin-top: var(--space-2); font-size: var(--font-size-xs); color: var(--color-text-secondary); }
 .backup-dialog__tech summary { cursor: pointer; font-weight: var(--font-weight-semibold); color: var(--color-text-primary); }
 .backup-dialog__tech-body { margin-top: var(--space-1); display: grid; gap: var(--space-1); }
 .backup-dialog code { overflow-wrap: anywhere; font-family: var(--font-mono); font-size: var(--font-size-xs); }
+
+.backup-dialog__disclosure > button {
+  width: 100%;
+  min-height: var(--size-touch-min);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  background: var(--color-brand-subtle);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-md);
+  font: inherit;
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-primary);
+  text-align: start;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.backup-dialog__disclosure > button:hover { background: var(--color-bg-hover); }
+.backup-dialog__disclosure > button:active { background: var(--color-bg-active); }
+.backup-dialog__disclosure > button[aria-expanded="true"] svg { transform: rotate(180deg); }
+.backup-dialog__fields { display: grid; gap: var(--space-3); padding-block: var(--space-3); }
+
+.backup-dialog__local { display: grid; align-content: start; gap: var(--space-2); }
+.backup-dialog__cloud { align-content: start; }
+@media (min-width: 54rem) {
+  .backup-dialog__content { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+  .backup-dialog__content > :not(.backup-dialog__local, .backup-dialog__cloud) { grid-column: 1 / -1; }
+}

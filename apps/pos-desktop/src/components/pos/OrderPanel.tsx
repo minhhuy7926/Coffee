@@ -1,9 +1,23 @@
-import { ClipboardList, CreditCard, Lock, Plus, ReceiptText, Save, ShoppingBag, UtensilsCrossed } from 'lucide-react';
-import type { ActivePersistedOrderMeta, OrderServiceMode, OrderServiceSelection } from '../../data/orders';
-import type { DiningTableDto } from '../../data/tables/tableService';
+import {
+  ClipboardList,
+  CreditCard,
+  Lock,
+  Plus,
+  ReceiptText,
+  Save,
+  Sparkles,
+} from 'lucide-react';
+import type {
+  LoyaltyCustomerDto,
+  LoyaltyOrderSelectionDto,
+  LoyaltyRuleDto,
+} from '../../data/loyalty';
+import type { ActivePersistedOrderMeta } from '../../data/orders';
 import { calculateCartTotal, type CartLine, type CartState } from '../../domain/cart';
 import { formatVnd } from '../../utils/formatMoney';
 import { Alert, Badge, Button, Dialog, EmptyState } from '../ui';
+import { LoyaltyRedeemControl } from './LoyaltyRedeemControl';
+import { OrderLoyaltyPhone } from './OrderLoyaltyPhone';
 import { OrderItem } from './OrderItem';
 import { OrderSummary } from './OrderSummary';
 
@@ -15,10 +29,6 @@ export interface OrderSaveNotice {
 export interface OrderPanelProps {
   readonly cart: CartState;
   readonly activeOrder?: ActivePersistedOrderMeta | null;
-  readonly serviceSelection?: OrderServiceSelection;
-  readonly tables?: readonly DiningTableDto[];
-  readonly tablesStale?: boolean;
-  readonly onChangeServiceSelection?: (next: OrderServiceSelection) => void;
   readonly hasUnsavedChanges?: boolean;
   readonly unpaidCount?: number;
   readonly isSavingOrder?: boolean;
@@ -35,15 +45,25 @@ export interface OrderPanelProps {
   readonly onDecrementLine: (lineId: string) => void;
   readonly onEditLine: (line: CartLine) => void;
   readonly onRemoveLine: (lineId: string) => void;
+  readonly rulesNotice?: string | null;
+  readonly loyaltyRules?: LoyaltyRuleDto | null;
+  readonly loyaltyCustomer?: LoyaltyCustomerDto | null;
+  readonly loyaltySelection?: LoyaltyOrderSelectionDto | null;
+  readonly loyaltyBusy?: boolean;
+  readonly loyaltyError?: string | null;
+  readonly onOpenLoyaltyLookup?: () => void;
+  readonly onApplyLoyaltyRedeem?: (points: number) => Promise<void>;
+  readonly onClearLoyaltyRedeem?: () => Promise<void>;
+  readonly onOpenMemberCard?: (customerId: string) => void;
+  readonly onRemoveLoyaltyCustomer?: () => Promise<void>;
+  readonly onLookupLoyaltyCustomer?: (phone: string) => Promise<LoyaltyCustomerDto | null>;
+  readonly onCreateLoyaltyCustomer?: (phone: string, displayName?: string | null) => Promise<LoyaltyCustomerDto>;
+  readonly onAttachLoyaltyCustomer?: (customer: LoyaltyCustomerDto) => Promise<void>;
 }
 
 export function OrderPanel({
   cart,
   activeOrder = null,
-  serviceSelection = { serviceMode: 'TAKEAWAY', tableId: null, tableNameSnapshot: '' },
-  tables = [],
-  tablesStale = false,
-  onChangeServiceSelection,
   hasUnsavedChanges = false,
   unpaidCount = 0,
   isSavingOrder = false,
@@ -60,61 +80,42 @@ export function OrderPanel({
   onDecrementLine,
   onEditLine,
   onRemoveLine,
+  rulesNotice,
+  loyaltyRules = null,
+  loyaltyCustomer = null,
+  loyaltySelection = null,
+  loyaltyBusy = false,
+  loyaltyError = null,
+  onOpenLoyaltyLookup,
+  onApplyLoyaltyRedeem,
+  onClearLoyaltyRedeem,
+  onOpenMemberCard,
+  onRemoveLoyaltyCustomer,
+  onLookupLoyaltyCustomer,
+  onCreateLoyaltyCustomer,
+  onAttachLoyaltyCustomer,
 }: OrderPanelProps) {
   const totals = calculateCartTotal(cart.lines, cart.discount);
   const isEmpty = cart.lines.length === 0;
-  const activeTables = tables.filter((t) => t.is_active);
-  const preservedDisabledTable =
-    activeOrder?.serviceMode === 'DINE_IN' &&
-    activeOrder.tableId &&
-    activeOrder.tableId === serviceSelection.tableId &&
-    !activeTables.some((t) => t.table_id === activeOrder.tableId)
-      ? {
-          tableId: activeOrder.tableId,
-          label: activeOrder.tableNameSnapshot || serviceSelection.tableNameSnapshot || activeOrder.tableId,
-        }
-      : null;
-  const serviceSelectionIncomplete =
-    serviceSelection.serviceMode === 'UNKNOWN' ||
-    (serviceSelection.serviceMode === 'DINE_IN' && !serviceSelection.tableId);
+
+  const effectiveTotalVnd = loyaltySelection ? loyaltySelection.total_vnd : totals.totalVnd;
+  const isZeroTotalLoyalty = Boolean(
+    loyaltySelection &&
+      loyaltySelection.redeem_points > 0 &&
+      loyaltySelection.total_vnd === 0 &&
+      totals.subtotalVnd > 0,
+  );
   const canOpenCheckout =
     !isEmpty &&
-    !serviceSelectionIncomplete &&
-    Number.isSafeInteger(totals.totalVnd) &&
-    totals.totalVnd > 0;
+    Number.isSafeInteger(effectiveTotalVnd) &&
+    (effectiveTotalVnd > 0 || isZeroTotalLoyalty);
+
   const displayOrderCode = activeOrder ? activeOrder.orderCode : cart.orderCode;
   const canSaveOrder =
     !isEmpty &&
-    !serviceSelectionIncomplete &&
     !isSavingOrder &&
     (!activeOrder || hasUnsavedChanges) &&
     Boolean(onSaveOrder);
-
-  const handleSelectMode = (nextMode: OrderServiceMode) => {
-    if (!onChangeServiceSelection) return;
-    if (nextMode === 'TAKEAWAY') {
-      onChangeServiceSelection({
-        serviceMode: 'TAKEAWAY',
-        tableId: null,
-        tableNameSnapshot: '',
-      });
-      return;
-    }
-    const currentStillValid =
-      serviceSelection.tableId &&
-      (activeTables.some((t) => t.table_id === serviceSelection.tableId) ||
-        preservedDisabledTable?.tableId === serviceSelection.tableId);
-    const selectedTable = currentStillValid
-      ? activeTables.find((t) => t.table_id === serviceSelection.tableId)
-      : undefined;
-    onChangeServiceSelection({
-      serviceMode: 'DINE_IN',
-      tableId: currentStillValid ? serviceSelection.tableId : null,
-      tableNameSnapshot: currentStillValid
-        ? (serviceSelection.tableNameSnapshot || selectedTable?.name || '')
-        : '',
-    });
-  };
 
   const statusBadge = activeOrder ? (
     hasUnsavedChanges ? (
@@ -127,6 +128,12 @@ export function OrderPanel({
   ) : (
     <Badge variant="neutral">Đơn nháp</Badge>
   );
+
+  const showPhoneLoyalty =
+    !isEmpty && !loyaltyCustomer && Boolean(onLookupLoyaltyCustomer && onCreateLoyaltyCustomer && onAttachLoyaltyCustomer);
+
+  const showLoyaltySection =
+    !isEmpty && Boolean(onApplyLoyaltyRedeem && onClearLoyaltyRedeem) && Boolean(loyaltyCustomer);
 
   return (
     <aside className="pos-order-panel" aria-label="Giỏ hàng" data-tour="pos-order-panel">
@@ -200,96 +207,6 @@ export function OrderPanel({
           </div>
         )}
 
-        {onChangeServiceSelection && (
-          <div className="pos-service-selector" aria-label="Hình thức phục vụ và chọn bàn">
-            <div className="pos-service-selector__modes" role="group" aria-label="Hình thức phục vụ">
-              <button
-                type="button"
-                className={`pos-service-mode-btn ${serviceSelection.serviceMode === 'TAKEAWAY' ? 'is-selected' : ''}`}
-                aria-pressed={serviceSelection.serviceMode === 'TAKEAWAY'}
-                onClick={() => handleSelectMode('TAKEAWAY')}
-              >
-                <ShoppingBag size={14} strokeWidth={1.75} aria-hidden="true" />
-                <span>Mang đi</span>
-              </button>
-              <button
-                type="button"
-                className={`pos-service-mode-btn ${serviceSelection.serviceMode === 'DINE_IN' ? 'is-selected' : ''}`}
-                aria-pressed={serviceSelection.serviceMode === 'DINE_IN'}
-                onClick={() => handleSelectMode('DINE_IN')}
-              >
-                <UtensilsCrossed size={14} strokeWidth={1.75} aria-hidden="true" />
-                <span>Tại quán</span>
-              </button>
-            </div>
-
-            {serviceSelection.serviceMode === 'DINE_IN' && (
-              <div className="pos-service-selector__table">
-                <label htmlFor="pos-table-select" className="pos-service-selector__label">
-                  Bàn phục vụ {tablesStale ? '(đang dùng cache offline)' : ''}
-                </label>
-                <select
-                  id="pos-table-select"
-                  className="pos-service-selector__select"
-                  value={serviceSelection.tableId ?? ''}
-                  onChange={(event) => {
-                    const nextId = event.target.value;
-                    if (!nextId) {
-                      onChangeServiceSelection({
-                        serviceMode: 'DINE_IN',
-                        tableId: null,
-                        tableNameSnapshot: '',
-                      });
-                      return;
-                    }
-                    if (preservedDisabledTable && preservedDisabledTable.tableId === nextId) {
-                      onChangeServiceSelection({
-                        serviceMode: 'DINE_IN',
-                        tableId: preservedDisabledTable.tableId,
-                        tableNameSnapshot: preservedDisabledTable.label,
-                      });
-                      return;
-                    }
-                    const found = activeTables.find((t) => t.table_id === nextId);
-                    onChangeServiceSelection({
-                      serviceMode: 'DINE_IN',
-                      tableId: nextId,
-                      tableNameSnapshot: found?.name ?? '',
-                    });
-                  }}
-                >
-                  <option value="">— Chọn bàn đang bật —</option>
-                  {preservedDisabledTable && (
-                    <option value={preservedDisabledTable.tableId}>
-                      {preservedDisabledTable.label} (đã tắt · giữ đơn cũ)
-                    </option>
-                  )}
-                  {activeTables.map((table) => (
-                    <option key={table.table_id} value={table.table_id}>
-                      {table.name} ({table.table_code})
-                    </option>
-                  ))}
-                </select>
-                {activeTables.length === 0 && !preservedDisabledTable && (
-                  <p className="pos-service-selector__hint">
-                    Chưa có bàn nào đang bật từ Admin Web. Có thể chuyển sang Mang đi để bán ngay.
-                  </p>
-                )}
-                {serviceSelectionIncomplete && (
-                  <p className="pos-service-selector__error" role="status">
-                    Vui lòng chọn bàn đang bật trước khi lưu hoặc thanh toán đơn Tại quán.
-                  </p>
-                )}
-              </div>
-            )}
-            {serviceSelection.serviceMode === 'UNKNOWN' && (
-              <p className="pos-service-selector__error" role="status">
-                Đơn cũ trước cập nhật — chưa ghi nhận hình thức phục vụ. Vui lòng chọn Mang đi hoặc Tại quán trước khi lưu.
-              </p>
-            )}
-          </div>
-        )}
-
         {saveNotice && (
           <div className="pos-order-panel__save-notice">
             <Alert
@@ -323,7 +240,48 @@ export function OrderPanel({
       </div>
 
       <div className="pos-order-panel__footer">
-        <OrderSummary totals={totals} />
+        {showPhoneLoyalty && onLookupLoyaltyCustomer && onCreateLoyaltyCustomer && onAttachLoyaltyCustomer && (
+          <OrderLoyaltyPhone
+            enabled={loyaltyRules !== null}
+            disabledReason={rulesNotice}
+            busy={loyaltyBusy}
+            onLookupCustomer={onLookupLoyaltyCustomer}
+            onCreateCustomer={onCreateLoyaltyCustomer}
+            onAttachCustomer={onAttachLoyaltyCustomer}
+          />
+        )}
+        {!isEmpty && rulesNotice && !(showPhoneLoyalty && loyaltyRules === null) && (
+          <p role="status" className="pos-order-panel__cta-hint">{rulesNotice}</p>
+        )}
+        {showLoyaltySection && onApplyLoyaltyRedeem && onClearLoyaltyRedeem && (
+          <LoyaltyRedeemControl
+            variant="rail"
+            rules={loyaltyRules}
+            customer={loyaltyCustomer}
+            selection={loyaltySelection}
+            busy={loyaltyBusy}
+            error={loyaltyError}
+            onOpenLookup={onOpenLoyaltyLookup}
+            onApplyRedeem={onApplyLoyaltyRedeem}
+            onClearRedeem={onClearLoyaltyRedeem}
+            onOpenMemberCard={onOpenMemberCard}
+            onRemoveCustomer={onRemoveLoyaltyCustomer}
+          />
+        )}
+
+        <OrderSummary
+          totals={totals}
+          loyaltyRedeem={
+            loyaltySelection && loyaltySelection.redeem_points > 0
+              ? {
+                  points: loyaltySelection.redeem_points,
+                  valueVnd: loyaltySelection.redeem_value_vnd,
+                  label: loyaltySelection.discount_label,
+                }
+              : null
+          }
+          effectiveTotalVnd={effectiveTotalVnd}
+        />
 
         <Button
           variant="primary"
@@ -331,7 +289,11 @@ export function OrderPanel({
           disabled={!canOpenCheckout}
           leadingIcon={
             canOpenCheckout ? (
-              <CreditCard size={17} strokeWidth={1.75} />
+              isZeroTotalLoyalty ? (
+                <Sparkles size={17} strokeWidth={1.75} />
+              ) : (
+                <CreditCard size={17} strokeWidth={1.75} />
+              )
             ) : (
               <Lock size={16} strokeWidth={1.75} />
             )
@@ -339,7 +301,9 @@ export function OrderPanel({
           className="pos-order-panel__cta"
           title={
             canOpenCheckout
-              ? 'Mở thanh toán tiền mặt'
+              ? isZeroTotalLoyalty
+                ? 'Chốt đơn 0 ₫ (trả bằng điểm)'
+                : 'Mở thanh toán'
               : 'Thêm món vào đơn để mở thanh toán'
           }
           onClick={() => {
@@ -349,11 +313,15 @@ export function OrderPanel({
           }}
         >
           {canOpenCheckout
-            ? `Thanh toán (${formatVnd(totals.totalVnd)})`
+            ? isZeroTotalLoyalty
+              ? 'Chốt đơn 0 ₫ (trả bằng điểm)'
+              : `Thanh toán (${formatVnd(effectiveTotalVnd)})`
             : 'Thanh toán'}
         </Button>
         <p className="pos-order-panel__cta-hint">
-          Lưu đơn &amp; ghi nhận doanh thu trên máy
+          {isZeroTotalLoyalty
+            ? 'Trả toàn bộ bằng điểm · Chốt tiền mặt 0 ₫ trên SQLite'
+            : 'Lưu đơn & ghi nhận doanh thu trên máy'}
         </p>
       </div>
 

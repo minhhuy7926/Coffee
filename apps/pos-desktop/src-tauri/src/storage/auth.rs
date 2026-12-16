@@ -74,6 +74,11 @@ pub struct ResetStaffPinInput {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+pub struct DeleteStaffInput {
+    pub staff_id: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
 pub struct SetStaffActiveInput {
     pub staff_id: String,
     pub is_active: bool,
@@ -379,6 +384,116 @@ impl StorageManager {
         Ok(())
     }
 
+    pub fn delete_staff_account(
+        &self,
+        session_token: &str,
+        input: DeleteStaffInput,
+    ) -> Result<(), StorageError> {
+        let actor_id = self.require_role(session_token, "ADMIN")?;
+        let target_id = input.staff_id.trim();
+        validate_staff_id(target_id)?;
+        if target_id == actor_id {
+            return Err(StorageError::ValidationFailed(
+                "Không thể xóa tài khoản quản trị đang đăng nhập.".into(),
+            ));
+        }
+        let deleted_key = format!("staff_deleted_{target_id}");
+        let mut conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|err| map_rusqlite_error(err, "Begin delete staff"))?;
+        let row: Option<(String, i64, Option<String>)> = tx
+            .query_row(
+                "SELECT s.role, s.is_active,
+                        (SELECT m.meta_value FROM app_metadata m WHERE m.meta_key = ?2)
+                 FROM staff_accounts s
+                 WHERE s.staff_id = ?1",
+                params![target_id, deleted_key],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()
+            .map_err(|err| map_rusqlite_error(err, "Read staff for deletion"))?;
+        let Some((role, is_active, deleted_flag)) = row else {
+            return Err(StorageError::NotFound(
+                "Không tìm thấy tài khoản nhân viên.".into(),
+            ));
+        };
+        if deleted_flag.as_deref() == Some("1") {
+            return Err(StorageError::NotFound(
+                "Tài khoản này đã được xóa trước đó.".into(),
+            ));
+        }
+        if role == "ADMIN" && is_active == 1 {
+            let other_admins: i64 = tx
+                .query_row(
+                    "SELECT COUNT(*)
+                     FROM staff_accounts s
+                     WHERE s.role = 'ADMIN'
+                       AND s.is_active = 1
+                       AND s.staff_id != ?1
+                       AND NOT EXISTS (
+                           SELECT 1 FROM app_metadata m
+                           WHERE m.meta_key = 'staff_deleted_' || s.staff_id
+                             AND m.meta_value = '1'
+                       )",
+                    [target_id],
+                    |row| row.get(0),
+                )
+                .map_err(|err| map_rusqlite_error(err, "Count remaining admins"))?;
+            if other_admins == 0 {
+                return Err(StorageError::ValidationFailed(
+                    "Cần giữ lại ít nhất một tài khoản quản trị đang hoạt động.".into(),
+                ));
+            }
+        }
+        let holding_open_shift: i64 = tx
+            .query_row(
+                "SELECT COUNT(*)
+                 FROM cash_shifts
+                 WHERE status = 'SHIFT_OPEN'
+                   AND (opened_by_staff_id = ?1 OR current_staff_id = ?1)",
+                [target_id],
+                |row| row.get(0),
+            )
+            .map_err(|err| map_rusqlite_error(err, "Check staff open cash shift"))?;
+        if holding_open_shift > 0 {
+            return Err(StorageError::ValidationFailed(
+                "Nhân viên đang giữ ca tiền mặt đang mở. Hãy đóng ca trước khi xóa tài khoản."
+                    .into(),
+            ));
+        }
+        tx.execute(
+            "UPDATE staff_accounts
+             SET is_active = 0, pin_hash = '!DELETED!', failed_attempts = 0, locked_until = 0
+             WHERE staff_id = ?1",
+            [target_id],
+        )
+        .map_err(|err| map_rusqlite_error(err, "Soft delete staff account"))?;
+        tx.execute(
+            "INSERT INTO app_metadata (meta_key, meta_value, updated_at)
+             VALUES (?1, '1', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+             ON CONFLICT(meta_key) DO UPDATE
+               SET meta_value = excluded.meta_value,
+                   updated_at = excluded.updated_at",
+            [deleted_key],
+        )
+        .map_err(|err| map_rusqlite_error(err, "Persist staff deletion marker"))?;
+        let detail = format!("DELETE_STAFF by {actor_id}");
+        tx.execute(
+            "INSERT INTO staff_auth_audit (audit_id, staff_id, event_type, detail)
+             VALUES (?1, ?2, 'CREATE_STAFF', ?3)",
+            params![Uuid::new_v4().to_string(), target_id, detail],
+        )
+        .map_err(|err| map_rusqlite_error(err, "Audit staff deletion"))?;
+        tx.commit()
+            .map_err(|err| map_rusqlite_error(err, "Commit staff deletion"))?;
+        drop(conn);
+        if let Ok(mut sessions) = self.sessions.lock() {
+            sessions.retain(|_, s| s.staff_id != target_id);
+        }
+        Ok(())
+    }
+
     pub fn list_login_accounts(&self) -> Result<Vec<StaffAccountSummary>, StorageError> {
         let now = now_unix()?;
         let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
@@ -387,6 +502,11 @@ impl StorageManager {
                 "SELECT staff_id, display_name, role, is_active, locked_until
                  FROM staff_accounts
                  WHERE is_active = 1
+                   AND NOT EXISTS (
+                       SELECT 1 FROM app_metadata
+                       WHERE meta_key = 'staff_deleted_' || staff_accounts.staff_id
+                         AND meta_value = '1'
+                   )
                  ORDER BY CASE role WHEN 'ADMIN' THEN 0 ELSE 1 END, staff_id ASC",
             )
             .map_err(|err| map_rusqlite_error(err, "Prepare login accounts"))?;
@@ -420,6 +540,11 @@ impl StorageManager {
             .prepare(
                 "SELECT staff_id, display_name, role, is_active, locked_until
                  FROM staff_accounts
+                 WHERE NOT EXISTS (
+                     SELECT 1 FROM app_metadata
+                     WHERE meta_key = 'staff_deleted_' || staff_accounts.staff_id
+                       AND meta_value = '1'
+                 )
                  ORDER BY CASE role WHEN 'ADMIN' THEN 0 ELSE 1 END, staff_id ASC",
             )
             .map_err(|err| map_rusqlite_error(err, "Prepare staff accounts"))?;

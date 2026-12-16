@@ -1,6 +1,14 @@
-import { useCallback, useEffect, useState } from 'react';
-import { AlertTriangle, Clock, RefreshCw, ShieldCheck, Users } from 'lucide-react';
-import { loadAdminShifts, type AdminShiftsResponse, type AdminShiftSummary } from './api';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { AlertTriangle, CheckCircle2, ChevronRight, RefreshCw } from 'lucide-react';
+import {
+  approveAdminShift,
+  loadAdminShifts,
+  ShiftReviewError,
+  type AdminShiftReviewResult,
+  type AdminShiftsResponse,
+  type AdminShiftSummary,
+} from './api';
+import { BottomSheet } from './components/BottomSheet';
 import { SYNTHETIC_SHIFTS } from './demoFixtures';
 import { TimekeepingPanel } from './TimekeepingPanel';
 
@@ -24,27 +32,113 @@ function formatDateTimeVn(iso: string | null): string {
   }).format(parsed);
 }
 
-export function ShiftsAndStaffPanel({ demoMode = false }: { demoMode?: boolean }) {
-  const [data, setData] = useState<AdminShiftsResponse | null>(demoMode ? SYNTHETIC_SHIFTS : null);
-  const [selected, setSelected] = useState<AdminShiftSummary | null>(
-    demoMode ? SYNTHETIC_SHIFTS.shifts[0] ?? null : null,
+function formatEpochVn(epoch: number | null | undefined): string {
+  if (typeof epoch !== 'number' || !Number.isFinite(epoch)) return '—';
+  return new Intl.DateTimeFormat('vi-VN', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+    dateStyle: 'short',
+    timeStyle: 'short',
+  }).format(new Date(epoch * 1000));
+}
+
+const canReview = (shift: AdminShiftSummary) =>
+  shift.needs_admin_review && shift.review_status !== 'APPROVED';
+
+function signedMoney(value: number) {
+  return (value > 0 ? '+' : '') + money(value).replace('-', '−');
+}
+
+function renderShiftRow(shift: AdminShiftSummary, onSelect: (shift: AdminShiftSummary) => void) {
+  const variance = shift.closing_variance_vnd ?? shift.opening_variance_vnd;
+  const staff =
+    (shift.opened_by_name_snapshot || '—') +
+    (shift.current_staff_name_snapshot && shift.current_staff_name_snapshot !== shift.opened_by_name_snapshot
+      ? ` → ${shift.current_staff_name_snapshot}`
+      : '');
+  const schedule =
+    shift.planned_start_hm && shift.planned_end_hm
+      ? `${shift.planned_start_hm}–${shift.planned_end_hm}${shift.crosses_midnight ? ' (qua đêm)' : ''}`
+      : formatDateTimeVn(shift.opened_at);
+  return (
+    <button
+      key={shift.shift_id}
+      type="button"
+      className="admin-ios-row"
+      onClick={() => onSelect(shift)}
+    >
+      <span className="admin-ios-row__main">
+        <span className="admin-ios-row__title-line">
+          <strong>
+            {shift.shift_code || shift.shift_id.slice(0, 8)} · {SHIFT_TYPE_LABELS[shift.shift_type]}
+          </strong>
+          <span
+            className={
+              canReview(shift)
+                ? 'admin-state-warning'
+                : shift.review_status === 'APPROVED' || shift.status === 'SHIFT_OPEN'
+                  ? 'admin-state-active'
+                  : 'admin-state-hidden'
+            }
+          >
+            {canReview(shift)
+              ? 'Cần duyệt'
+              : shift.review_status === 'APPROVED'
+                ? 'Đã duyệt'
+                : shift.status === 'SHIFT_OPEN'
+                  ? 'Đang mở'
+                  : 'Đã chốt'}
+          </span>
+        </span>
+        <span className="admin-ios-row__sub admin-ios-row__sub--block">
+          <span>{staff}</span>
+          <span className="tabular-nums">
+            {schedule} · Quỹ {money(shift.opening_float_vnd)}
+          </span>
+        </span>
+      </span>
+      <span className="admin-ios-row__aside">
+        <strong className={`tabular-nums ${variance < 0 ? 'admin-text-danger' : variance > 0 ? 'admin-text-warning' : ''}`}>
+          {shift.closing_variance_vnd !== null && shift.opening_variance_vnd !== 0
+            ? <>Đầu {signedMoney(shift.opening_variance_vnd)}<br />Cuối {signedMoney(shift.closing_variance_vnd)}</>
+            : variance === 0 ? 'Khớp két' : signedMoney(variance)}
+        </strong>
+        <span className="admin-ios-row__chevron">
+          <span>Xem</span>
+          <ChevronRight size={16} strokeWidth={1.75} aria-hidden="true" />
+        </span>
+      </span>
+    </button>
   );
+}
+
+export function ShiftsAndStaffPanel({
+  initialTab = 'all',
+  demoMode = false,
+}: {
+  initialTab?: 'review' | 'all' | 'timekeeping';
+  demoMode?: boolean;
+}) {
+  const [tab, setTab] = useState<'review' | 'all' | 'timekeeping'>(initialTab);
+  const [data, setData] = useState<AdminShiftsResponse | null>(demoMode ? SYNTHETIC_SHIFTS : null);
+  const [selected, setSelected] = useState<AdminShiftSummary | null>(null);
   const [loading, setLoading] = useState(!demoMode);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+
+  useEffect(() => {
+    setTab(initialTab);
+  }, [initialTab]);
 
   const refresh = useCallback(async () => {
     if (demoMode) {
       setData(SYNTHETIC_SHIFTS);
-      setSelected(SYNTHETIC_SHIFTS.shifts[0] ?? null);
       setLoading(false);
       return;
     }
     setLoading(true);
     setError('');
     try {
-      const loaded = await loadAdminShifts();
-      setData(loaded);
-      setSelected((prev) => loaded.shifts.find((s) => s.shift_id === prev?.shift_id) ?? loaded.shifts[0] ?? null);
+      setData(await loadAdminShifts());
     } catch (failure) {
       setData(null);
       setError(failure instanceof Error ? failure.message : 'Không thể tải dữ liệu ca.');
@@ -57,286 +151,434 @@ export function ShiftsAndStaffPanel({ demoMode = false }: { demoMode?: boolean }
     void refresh();
   }, [refresh]);
 
+  const openShift = data?.open_shift ?? null;
+  const pendingShifts = data
+    ? data.shifts.filter(canReview)
+    : [];
+  if (
+    openShift &&
+    canReview(openShift) &&
+    !pendingShifts.some((shift) => shift.shift_id === openShift.shift_id)
+  ) {
+    pendingShifts.unshift(openShift);
+  }
+  const reviewCount = data ? Math.max(data.review_pending_count, pendingShifts.length) : 0;
+
   return (
     <div className="admin-stack">
-      <div className="admin-toolbar-row">
-        <p className="admin-revenue-caption">
-          Nguồn: Dữ liệu ca đồng bộ từ máy POS. Tên người mở/đóng được lưu nguyên trạng tại thời điểm thao tác.
-        </p>
-        <button className="admin-secondary-button" type="button" onClick={() => void refresh()} disabled={loading}>
-          <RefreshCw size={16} strokeWidth={1.75} aria-hidden="true" /> Làm mới
-        </button>
+      <div className="admin-menu-toolbar">
+        <div className="admin-menu-tabs" role="group" aria-label="Chế độ xem ca làm">
+          <button type="button" aria-pressed={tab === 'review'} onClick={() => setTab('review')}>
+            <span>Cần duyệt</span>
+            {reviewCount > 0 && <span className="admin-tab-count tabular-nums">{reviewCount}</span>}
+          </button>
+          <button type="button" aria-pressed={tab === 'all'} onClick={() => setTab('all')}>
+            Tất cả ca
+          </button>
+          <button type="button" aria-pressed={tab === 'timekeeping'} onClick={() => setTab('timekeeping')}>
+            Chấm công
+          </button>
+        </div>
+        {tab !== 'timekeeping' && (
+          <button
+            className="admin-secondary-button admin-icon-button"
+            type="button"
+            aria-label="Làm mới ca làm"
+            onClick={() => {
+              setNotice('');
+              void refresh();
+            }}
+            disabled={loading}
+          >
+            <RefreshCw size={17} strokeWidth={1.75} className={loading ? 'admin-spin' : undefined} aria-hidden="true" />
+          </button>
+        )}
       </div>
 
-      {loading && <p className="admin-table-state" role="status" aria-busy="true">Đang tải lịch sử ca và bàn giao…</p>}
-      {error && (
-        <div className="admin-inline-error" role="alert">
-          <AlertTriangle size={18} strokeWidth={1.75} aria-hidden="true" />
-          {error}
-        </div>
+      {notice && (
+        <p className="admin-inline-success" role="status" aria-live="polite">
+          {notice}
+        </p>
       )}
 
-      {data && !loading && (
+      {tab === 'timekeeping' ? (
+        <TimekeepingPanel demoMode={demoMode} />
+      ) : (
         <>
-          {data.review_pending_count > 0 && (
-            <div className="admin-notice" role="status">
-              <AlertTriangle size={20} strokeWidth={1.75} aria-hidden="true" />
-              <div>
-                <strong>Có {data.review_pending_count} ca gắn cờ CẦN ADMIN DUYỆT</strong>
-                <p>Phát sinh chênh lệch tiền mặt lúc mở ca hoặc bàn giao. Vui lòng đối chiếu lý do ghi nhận trên từng ca bên dưới.</p>
-              </div>
+          {loading && <p className="admin-table-state" role="status" aria-busy="true">Đang tải ca làm…</p>}
+          {error && (
+            <div className="admin-inline-error" role="alert">
+              <AlertTriangle size={18} strokeWidth={1.75} aria-hidden="true" />
+              <span>{error}</span>
             </div>
           )}
 
-          {data.sync.stale && (
-            <div className="admin-notice" role="status">
-              <AlertTriangle size={20} strokeWidth={1.75} aria-hidden="true" />
-              <div>
-                <strong>Trạng thái ca từ POS có thể chưa cập nhật mới nhất</strong>
-                <p>Thiết bị bán hàng đang có dữ liệu chờ đồng bộ hoặc quá {data.sync.stale_after_seconds} giây chưa báo trạng thái.</p>
-              </div>
-            </div>
-          )}
-
-          <div className="admin-revenue-cards">
-            <section className="admin-revenue-card">
-              <h2>Ca đang mở hiện tại</h2>
-              <strong>{data.open_shift ? `${data.open_shift.shift_code || 'CA'} · ${SHIFT_TYPE_LABELS[data.open_shift.shift_type]}` : 'Không có ca mở'}</strong>
-              <p>
-                {data.open_shift
-                  ? `Đang trực: ${data.open_shift.current_staff_name_snapshot || 'Chưa ghi nhận'} · Mở lúc ${formatDateTimeVn(data.open_shift.opened_at)}`
-                  : 'POS chưa gửi trạng thái ca đang mở nào lên Cloud.'}
-              </p>
-            </section>
-            <section className="admin-revenue-card">
-              <h2>Tiền mặt kỳ vọng trong két</h2>
-              <strong>{data.open_shift ? money(data.open_shift.expected_cash_vnd) : '0\u00a0₫'}</strong>
-              <p>
-                {data.open_shift
-                  ? `Quỹ đầu ca ${money(data.open_shift.opening_float_vnd)} · Chuyển khoản QR ngoài két ${money(data.open_shift.confirmed_qr_vnd)}`
-                  : 'Chỉ tính tiền mặt thuộc ca đang mở.'}
-              </p>
-            </section>
-            <section className="admin-revenue-card">
-              <h2>Chênh lệch đầu ca hiện tại</h2>
-              <strong>
-                {data.open_shift
-                  ? `${data.open_shift.opening_variance_vnd > 0 ? '+' : ''}${money(data.open_shift.opening_variance_vnd)}`
-                  : '0\u00a0₫'}
-              </strong>
-              <p>{data.open_shift?.opening_note || 'Khớp mốc chốt ca trước hoặc chưa có ghi chú.'}</p>
-            </section>
-            <section className="admin-revenue-card">
-              <h2>Ca cần Admin duyệt</h2>
-              <strong>{data.review_pending_count}</strong>
-              <p>Tổng {data.shifts.length} ca đã đồng bộ gần nhất từ thiết bị POS.</p>
-            </section>
-          </div>
-
-          <div className="admin-split-layout">
-            <section className="admin-section" aria-labelledby="shifts-table-heading">
-              <div className="admin-section-heading">
-                <h2 id="shifts-table-heading">Lịch sử ca & chênh lệch két</h2>
-                <span className="tabular-nums">{data.shifts.length} ca</span>
-              </div>
-
-              {data.shifts.length === 0 ? (
-                <p className="admin-table-state">
-                  Chưa có ca nào được POS đồng bộ lên Cloud. Ca mở và chốt trên máy POS sẽ xuất hiện tại đây sau khi đồng bộ xong.
-                </p>
-              ) : (
-                <div className="admin-table-scroll">
-                  <table className="admin-menu-table">
-                    <thead>
-                      <tr>
-                        <th scope="col">Ca làm</th>
-                        <th scope="col">Người mở / Đang trực</th>
-                        <th scope="col" className="admin-col-num">Đầu ca</th>
-                        <th scope="col" className="admin-col-num">Chênh lệch</th>
-                        <th scope="col">Trạng thái</th>
-                        <th scope="col">Chi tiết</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {data.shifts.map((shift) => {
-                        const variance = shift.closing_variance_vnd ?? shift.opening_variance_vnd;
-                        const isSelected = selected?.shift_id === shift.shift_id;
-                        return (
-                          <tr key={shift.shift_id} className={isSelected ? 'admin-row-selected' : undefined}>
-                            <td>
-                              <strong>
-                                {shift.shift_code || shift.shift_id.slice(0, 8)} · {SHIFT_TYPE_LABELS[shift.shift_type]}
-                              </strong>
-                              <code>
-                                {shift.planned_start_hm && shift.planned_end_hm
-                                  ? `${shift.planned_start_hm}–${shift.planned_end_hm}${shift.crosses_midnight ? ' (qua đêm)' : ''}`
-                                  : formatDateTimeVn(shift.opened_at)}
-                              </code>
-                            </td>
-                            <td data-label="Người trực">
-                              {shift.opened_by_name_snapshot || 'Ca cũ'}
-                              {shift.current_staff_name_snapshot &&
-                              shift.current_staff_name_snapshot !== shift.opened_by_name_snapshot
-                                ? ` → ${shift.current_staff_name_snapshot}`
-                                : ''}
-                            </td>
-                            <td data-label="Đầu ca" className="admin-col-num">
-                              {money(shift.opening_float_vnd)}
-                            </td>
-                            <td data-label="Chênh lệch" className="admin-col-num">
-                              {variance > 0 ? '+' : ''}
-                              {money(variance)}
-                            </td>
-                            <td data-label="Trạng thái">
-                              <span
-                                className={
-                                  shift.needs_admin_review
-                                    ? 'admin-state-warning'
-                                    : shift.status === 'SHIFT_OPEN'
-                                      ? 'admin-state-active'
-                                      : 'admin-state-hidden'
-                                }
-                              >
-                                {shift.needs_admin_review
-                                  ? 'Cần duyệt'
-                                  : shift.status === 'SHIFT_OPEN'
-                                    ? 'Đang mở'
-                                    : 'Đã chốt'}
-                              </span>
-                            </td>
-                            <td data-label="Chi tiết">
-                              <button
-                                className="admin-table-action"
-                                type="button"
-                                aria-pressed={isSelected}
-                                onClick={() => setSelected(shift)}
-                              >
-                                Xem
-                              </button>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
+          {data && !loading && (
+            <>
+              {reviewCount > 0 && (
+                <div className="admin-notice admin-notice--compact" role="status">
+                  <AlertTriangle size={18} strokeWidth={1.75} aria-hidden="true" />
+                  <div>
+                    <strong>Có {reviewCount} ca cần Admin duyệt</strong>
+                    <p>Phát sinh chênh lệch tiền mặt. Bấm vào ca để đối chiếu lý do.</p>
+                  </div>
                 </div>
               )}
-            </section>
 
-            <section className="admin-section admin-side-detail" aria-labelledby="shift-detail-heading">
-              <div className="admin-section-heading">
-                <h2 id="shift-detail-heading">
-                  <Clock size={18} strokeWidth={1.75} aria-hidden="true" /> Chi tiết ca
-                </h2>
-                {selected?.needs_admin_review && <span className="admin-state-warning">Cần Admin duyệt</span>}
-              </div>
+              {data.sync.stale && (
+                <div className="admin-notice admin-notice--compact" role="status">
+                  <AlertTriangle size={18} strokeWidth={1.75} aria-hidden="true" />
+                  <div>
+                    <strong>Dữ liệu ca chưa đồng bộ mới nhất</strong>
+                  </div>
+                </div>
+              )}
 
-              {!selected ? (
-                <p className="admin-table-state">Chọn một ca bên trái để xem chi tiết quỹ tiền mặt, lý do chênh lệch và nhật ký bàn giao.</p>
-              ) : (
-                <div className="admin-order-detail">
-                  <dl className="admin-detail-list">
-                    <div>
-                      <dt>Mã ca & loại ca</dt>
-                      <dd>{selected.shift_code || selected.shift_id} · {SHIFT_TYPE_LABELS[selected.shift_type]}</dd>
+              {tab === 'review' ? (
+                <section className="admin-section" aria-labelledby="shifts-review-heading">
+                  <div className="admin-section-heading">
+                    <h2 id="shifts-review-heading">Ca chờ duyệt</h2>
+                    <span className="tabular-nums">{pendingShifts.length} ca</span>
+                  </div>
+                  {pendingShifts.length === 0 ? (
+                    <div className="admin-empty-state">
+                      <CheckCircle2 size={28} strokeWidth={1.75} aria-hidden="true" />
+                      <strong>Không có ca nào cần duyệt</strong>
+                      <p>Các ca đã đồng bộ hiện không còn yêu cầu duyệt.</p>
                     </div>
-                    <div>
-                      <dt>Người mở ca</dt>
-                      <dd>{selected.opened_by_name_snapshot || 'Không ghi nhận (ca cũ)'}</dd>
-                    </div>
-                    <div>
-                      <dt>Người trực hiện tại / Chốt ca</dt>
-                      <dd>{selected.closed_by_name_snapshot || selected.current_staff_name_snapshot || '—'}</dd>
-                    </div>
-                    <div>
-                      <dt>Giờ mở thực tế (POS)</dt>
-                      <dd className="tabular-nums">{formatDateTimeVn(selected.opened_at)}</dd>
-                    </div>
-                    <div>
-                      <dt>Giờ chốt ca</dt>
-                      <dd className="tabular-nums">{formatDateTimeVn(selected.closed_at)}</dd>
-                    </div>
-                    <div>
-                      <dt>Mốc tham khảo ca trước</dt>
-                      <dd className="tabular-nums">
-                        {selected.reference_handover_vnd === null ? 'Không có' : money(selected.reference_handover_vnd)}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>Tiền quỹ đầu ca thực đếm</dt>
-                      <dd className="tabular-nums">{money(selected.opening_float_vnd)}</dd>
-                    </div>
-                    <div>
-                      <dt>Chênh lệch đầu ca</dt>
-                      <dd className="tabular-nums">
-                        {selected.opening_variance_vnd > 0 ? '+' : ''}
-                        {money(selected.opening_variance_vnd)}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>Lý do / Ghi chú mở ca</dt>
-                      <dd>{selected.opening_note || 'Không có'}</dd>
-                    </div>
-                    <div>
-                      <dt>Tiền mặt kỳ vọng / Thực đếm cuối ca</dt>
-                      <dd className="tabular-nums">
-                        {money(selected.expected_cash_vnd)} /{' '}
-                        {selected.counted_cash_vnd === null ? 'Chưa chốt' : money(selected.counted_cash_vnd)}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>Chuyển khoản QR (ngoài két)</dt>
-                      <dd className="tabular-nums">{money(selected.confirmed_qr_vnd)}</dd>
-                    </div>
-                  </dl>
-
-                  <h3>Nhật ký bàn giao ca ({selected.handovers.length})</h3>
-                  {selected.handovers.length === 0 ? (
-                    <p className="admin-revenue-caption">Không có lượt bàn giao giữa ca.</p>
                   ) : (
-                    <ul>
-                      {selected.handovers.map((h, idx) => (
-                        <li key={h.handover_id ?? idx}>
-                          <strong>
-                            {h.from_staff_name_snapshot || 'Ca cũ'} → {h.to_staff_name_snapshot || 'Nhân viên'}
-                          </strong>{' '}
-                          ({formatDateTimeVn(h.handed_over_at ?? null)}) · Thực đếm{' '}
-                          <span className="tabular-nums">{money(h.counted_cash_vnd ?? 0)}</span>
-                          {h.note ? ` · "${h.note}"` : ''}
-                        </li>
-                      ))}
-                    </ul>
+                    <div className="admin-ios-list">
+                      {pendingShifts.map((shift) => renderShiftRow(shift, setSelected))}
+                    </div>
                   )}
-                </div>
+                </section>
+              ) : (
+                <>
+                  <div className="admin-compact-stats">
+                    <section className="admin-revenue-card">
+                      <h2>Ca đang mở</h2>
+                      <strong>
+                        {openShift
+                          ? `${openShift.shift_code || 'CA'} · ${SHIFT_TYPE_LABELS[openShift.shift_type]}`
+                          : 'Không có ca mở'}
+                      </strong>
+                      <p>
+                        {openShift
+                          ? `${openShift.current_staff_name_snapshot || 'Đang trực'} · Két ${money(openShift.expected_cash_vnd)}`
+                          : 'Chưa có ca hoạt động'}
+                      </p>
+                    </section>
+                    <button
+                      type="button"
+                      className="admin-revenue-card admin-revenue-card--action"
+                      onClick={() => setTab('review')}
+                    >
+                      <h2>Cần duyệt</h2>
+                      <strong>{reviewCount} ca</strong>
+                      <p>
+                        {openShift && canReview(openShift) && openShift.opening_variance_vnd !== 0
+                          ? `Lệch đầu ca ${openShift.opening_variance_vnd > 0 ? '+' : ''}${money(openShift.opening_variance_vnd)}`
+                          : `${data.shifts.length} ca gần nhất`}
+                      </p>
+                    </button>
+                  </div>
+
+                  <section className="admin-section" aria-labelledby="shifts-table-heading">
+                    <div className="admin-section-heading">
+                      <h2 id="shifts-table-heading">Lịch sử ca</h2>
+                      <span className="tabular-nums">{data.shifts.length} ca</span>
+                    </div>
+
+                    {data.shifts.length === 0 ? (
+                      <div className="admin-empty-state">
+                        <CheckCircle2 size={28} strokeWidth={1.75} aria-hidden="true" />
+                        <strong>Chưa có ca nào được đồng bộ</strong>
+                        <p>Dữ liệu ca từ POS sẽ hiển thị tại đây sau khi đồng bộ.</p>
+                      </div>
+                    ) : (
+                      <div className="admin-ios-list">
+                        {data.shifts.map((shift) => renderShiftRow(shift, setSelected))}
+                      </div>
+                    )}
+                  </section>
+                </>
               )}
-            </section>
-          </div>
-
-          <TimekeepingPanel demoMode={demoMode} />
-
-          <section className="admin-section" aria-labelledby="rbac-boundary-heading">
-            <div className="admin-section-heading">
-              <h2 id="rbac-boundary-heading">
-                <Users size={18} strokeWidth={1.75} aria-hidden="true" /> Tài khoản, phân quyền & bảo mật lương
-              </h2>
-              <span className="admin-status-tag">
-                <ShieldCheck size={14} strokeWidth={1.75} aria-hidden="true" /> Quyền truy cập được bảo vệ
-              </span>
-            </div>
-            <p className="admin-revenue-caption">{data.role_boundary_note}</p>
-            <dl className="admin-detail-list">
-              <div>
-                <dt>Quản lý tài khoản nhân viên POS, đổi mật khẩu / mở khóa</dt>
-                <dd>Thực hiện trực tiếp trên máy POS bằng tài khoản Quản trị viên (lưu trên máy & ghi nhật ký kiểm tra)</dd>
-              </div>
-              <div>
-                <dt>Quyền xem bảng lương & chi phí cửa hàng</dt>
-                <dd>Chỉ Quản trị viên được xem bảng lương và chi phí cửa hàng.</dd>
-              </div>
-            </dl>
-          </section>
+            </>
+          )}
         </>
       )}
+
+      <ShiftDetailSheet
+        selected={selected}
+        onClose={() => setSelected(null)}
+        demoMode={demoMode}
+        onReload={async () => setData(await loadAdminShifts())}
+        onApproved={async (result) => {
+          const code = selected?.shift_code || result.shift_id.slice(0, 8);
+          setSelected(null);
+          setNotice(result.already_reviewed ? 'Ca ' + code + ' đã được duyệt trước đó.' : 'Đã duyệt ca ' + code + '.');
+          await refresh();
+        }}
+      />
     </div>
+  );
+}
+
+type ShiftDetailProps = {
+  selected: AdminShiftSummary;
+  onClose: () => void;
+  onApproved: (result: AdminShiftReviewResult) => void | Promise<void>;
+  onReload: () => Promise<void>;
+  demoMode: boolean;
+};
+
+export function ShiftDetailSheet({ selected, ...props }: Omit<ShiftDetailProps, 'selected'> & {
+  selected: AdminShiftSummary | null;
+}) {
+  return selected ? <ShiftDetails key={selected.shift_id} selected={selected} {...props} /> : null;
+}
+
+function ShiftDetails({ selected, onClose, onApproved, onReload, demoMode }: ShiftDetailProps) {
+  const [note, setNote] = useState('');
+  const [mode, setMode] = useState<'detail' | 'confirm' | 'draft'>('detail');
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<ShiftReviewError | null>(null);
+  const [reloadFailed, setReloadFailed] = useState(false);
+  const busy = useRef(false);
+  const key = useRef<string | null>(null);
+  const startButton = useRef<HTMLButtonElement>(null);
+  const cancelButton = useRef<HTMLButtonElement>(null);
+  const code = selected.shift_code || selected.shift_id.slice(0, 8);
+  const confirming = mode !== 'detail';
+  const notRequired = error?.error === 'SHIFT_REVIEW_NOT_REQUIRED';
+  const approved = selected.review_status === 'APPROVED';
+
+  function begin(next: 'confirm' | 'draft') {
+    if (confirming || busy.current) return;
+    key.current = crypto.randomUUID();
+    setMode(next);
+  }
+
+  useEffect(() => {
+    if (mode === 'confirm') cancelButton.current?.focus({ preventScroll: true });
+  }, [mode]);
+
+  function dismiss() {
+    if (busy.current) return;
+    if (!confirming || notRequired) {
+      onClose();
+      return;
+    }
+    key.current = null;
+    setMode('detail');
+    setNote('');
+    setError(null);
+    requestAnimationFrame(() => startButton.current?.focus({ preventScroll: true }));
+  }
+
+  async function handleApprove(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy.current || demoMode || !confirming || !key.current || !canReview(selected) || notRequired) return;
+    busy.current = true;
+    setSubmitting(true);
+    setError(null);
+    let result: AdminShiftReviewResult;
+    try {
+      result = await approveAdminShift(selected.shift_id, note, key.current);
+    } catch (failure) {
+      const reason = failure instanceof ShiftReviewError
+        ? failure : new ShiftReviewError('NETWORK_ERROR', 'Không thể duyệt ca. Kiểm tra mạng rồi thử lại.');
+      setError(reason);
+      if (reason.error === 'IDEMPOTENCY_KEY_REUSED') key.current = crypto.randomUUID();
+      if (reason.error === 'SHIFT_REVIEW_NOT_REQUIRED') {
+        try {
+          await onReload();
+        } catch {
+          setReloadFailed(true);
+        }
+      }
+      busy.current = false;
+      setSubmitting(false);
+      return;
+    }
+    // The POST succeeded. Never turn a failed list refresh into another approval.
+    await onApproved(result);
+  }
+
+  return (
+    <BottomSheet
+      open
+      dismissible={!submitting}
+      title={(confirming ? 'Duyệt ca ' : 'Chi tiết ') + code}
+      subtitle={SHIFT_TYPE_LABELS[selected.shift_type] + ' · ' + formatDateTimeVn(selected.opened_at)}
+      onClose={dismiss}
+    >
+      <div className="admin-order-detail">
+        {approved ? (
+          <section className="admin-review-approved" aria-label="Trạng thái duyệt ca">
+            <div className="admin-review-approved__head">
+              <CheckCircle2 size={20} strokeWidth={1.75} aria-hidden="true" />
+              <strong>Đã duyệt bởi {selected.reviewed_by || '—'} lúc {formatEpochVn(selected.reviewed_at_epoch)}</strong>
+            </div>
+            <dl className="admin-detail-list">
+              <div><dt>Ghi chú duyệt</dt><dd>{selected.review_note || 'Không có ghi chú'}</dd></div>
+            </dl>
+          </section>
+        ) : canReview(selected) && (
+          <section className="admin-review-box" aria-label="Đối chiếu duyệt ca">
+            <div className="admin-review-box__head">
+              <AlertTriangle size={20} strokeWidth={1.75} aria-hidden="true" />
+              <strong>{confirming ? 'Đối chiếu duyệt ca' : 'Cần Admin duyệt'}</strong>
+              {!confirming && (
+                <button type="button" className="admin-primary-button admin-review-start"
+                  ref={startButton} onClick={() => begin('confirm')}>
+                  <CheckCircle2 size={20} strokeWidth={1.75} aria-hidden="true" />
+                  Duyệt
+                </button>
+              )}
+            </div>
+            {!confirming && <h3 className="admin-review-heading">Đối chiếu duyệt ca</h3>}
+            <dl className="admin-detail-list">
+              <div>
+                <dt>Mốc ca trước</dt>
+                <dd className="tabular-nums">
+                  {selected.reference_handover_vnd === null ? '—' : money(selected.reference_handover_vnd)}
+                </dd>
+              </div>
+              <div>
+                <dt>Quỹ đầu ca</dt>
+                <dd className="tabular-nums">{money(selected.opening_float_vnd)}</dd>
+              </div>
+            </dl>
+            <div className="admin-review-reasons">
+              <div><strong>Chênh lệch đầu ca</strong>
+                <b className="tabular-nums">{signedMoney(selected.opening_variance_vnd)}</b></div>
+              <p>{selected.opening_note || 'Chưa ghi lý do đầu ca.'}</p>
+              {selected.closing_variance_vnd !== null && (
+                <>
+                  <div><strong>Chênh lệch cuối ca</strong>
+                    <b className="tabular-nums">{signedMoney(selected.closing_variance_vnd)}</b></div>
+                  <p>{selected.closing_note || 'Chưa ghi lý do cuối ca.'}</p>
+                </>
+              )}
+            </div>
+            <form className="admin-review-form" onSubmit={handleApprove} aria-busy={submitting}>
+              <div className="admin-review-label">
+                <label htmlFor="shift-review-note">Ghi chú duyệt (tùy chọn)</label>
+                <span className="tabular-nums" id="shift-review-count">{note.length}/300</span>
+              </div>
+              <textarea
+                id="shift-review-note" name="shiftReviewNote" autoComplete="off"
+                maxLength={300} rows={2} aria-describedby="shift-review-count"
+                placeholder="Nhập kết quả đối chiếu…" value={note}
+                onChange={event => {
+                  // A note started from the detail view opens the same confirmation step.
+                  if (!confirming) begin('draft');
+                  setNote(event.target.value.slice(0, 300));
+                }}
+                disabled={submitting || notRequired || demoMode}
+                readOnly={error?.error === 'NETWORK_ERROR' || error?.error === 'INVALID_RESPONSE'}
+              />
+              {error && (
+                <div className="admin-inline-error" role="alert">
+                  <AlertTriangle size={16} strokeWidth={1.75} aria-hidden="true" />
+                  <span>{error.message}{reloadFailed && ' Tải lại thất bại. Hãy đóng và làm mới danh sách.'}</span>
+                </div>
+              )}
+              {confirming && (
+                <>
+                  {!notRequired && <p className="admin-review-box__note">
+                    {demoMode ? 'Dữ liệu mẫu. Không thể gửi duyệt.' : 'Sau khi xác nhận, bạn không thể hủy quyết định duyệt ca.'}
+                  </p>}
+                  <div className="admin-review-actions">
+                    <button className="admin-secondary-button" type="button" ref={cancelButton}
+                      disabled={submitting} onClick={dismiss}>{notRequired ? 'Đóng' : 'Hủy'}</button>
+                    {!notRequired && (
+                      <button type="submit" className="admin-primary-button"
+                        disabled={submitting || demoMode} aria-busy={submitting}>
+                        {submitting ? 'Đang gửi duyệt…' : error ? 'Thử lại'
+                          : mode === 'draft' ? 'Xác nhận duyệt ca' : 'Xác nhận duyệt'}
+                      </button>
+                    )}
+                  </div>
+                </>
+              )}
+            </form>
+          </section>
+        )}
+        {!confirming && <>
+          <dl className="admin-detail-list">
+            <div>
+              <dt>Người mở ca</dt>
+              <dd>{selected.opened_by_name_snapshot || '—'}</dd>
+            </div>
+            <div>
+              <dt>Đang trực / Chốt ca</dt>
+              <dd>{selected.closed_by_name_snapshot || selected.current_staff_name_snapshot || '—'}</dd>
+            </div>
+            <div>
+              <dt>Mở lúc</dt>
+              <dd className="tabular-nums">{formatDateTimeVn(selected.opened_at)}</dd>
+            </div>
+            <div>
+              <dt>Chốt lúc</dt>
+              <dd className="tabular-nums">{formatDateTimeVn(selected.closed_at)}</dd>
+            </div>
+            <div>
+              <dt>Quỹ đầu ca</dt>
+              <dd className="tabular-nums">{money(selected.opening_float_vnd)}</dd>
+            </div>
+            <div>
+              <dt>Chênh lệch đầu ca</dt>
+              <dd className="tabular-nums">
+                {selected.opening_variance_vnd > 0 ? '+' : ''}
+                {money(selected.opening_variance_vnd)}
+              </dd>
+            </div>
+            <div>
+              <dt>Kỳ vọng / Thực đếm</dt>
+              <dd className="tabular-nums">
+                {money(selected.expected_cash_vnd)} /{' '}
+                {selected.counted_cash_vnd === null ? 'Chưa chốt' : money(selected.counted_cash_vnd)}
+              </dd>
+            </div>
+            <div>
+              <dt>QR ngoài két</dt>
+              <dd className="tabular-nums">{money(selected.confirmed_qr_vnd)}</dd>
+            </div>
+            {selected.opening_note && (
+              <div>
+                <dt>Ghi chú mở ca</dt>
+                <dd>{selected.opening_note}</dd>
+              </div>
+            )}
+            {selected.closing_note && (
+              <div>
+                <dt>Ghi chú chốt ca</dt>
+                <dd>{selected.closing_note}</dd>
+              </div>
+            )}
+          </dl>
+
+          {selected.handovers.length > 0 && (
+            <>
+              <h3>Bàn giao ({selected.handovers.length})</h3>
+              <ul>
+                {selected.handovers.map((h, idx) => (
+                  <li key={h.handover_id ?? idx}>
+                    <strong>
+                      {h.from_staff_name_snapshot || 'Ca trước'} → {h.to_staff_name_snapshot || 'Nhân viên'}
+                    </strong>{' '}
+                    ({formatDateTimeVn(h.handed_over_at ?? null)}) ·{' '}
+                    <span className="tabular-nums">{money(h.counted_cash_vnd ?? 0)}</span>
+                    {h.note ? ` · "${h.note}"` : ''}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+        </>}
+      </div>
+    </BottomSheet>
   );
 }

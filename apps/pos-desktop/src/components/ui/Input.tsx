@@ -16,6 +16,7 @@ export interface InputProps extends Omit<InputHTMLAttributes<HTMLInputElement>, 
   helperText?: string;
   error?: string;
   leadingIcon?: ReactNode;
+  trailingAction?: ReactNode;
   onEnterSafe?: (value: string) => void;
 }
 
@@ -26,6 +27,7 @@ export function Input({
   helperText,
   error,
   leadingIcon,
+  trailingAction,
   required,
   disabled = false,
   className = '',
@@ -113,6 +115,7 @@ export function Input({
           onKeyDown={handleKeyDown}
           {...rest}
         />
+        {trailingAction}
       </div>
 
       {error && (

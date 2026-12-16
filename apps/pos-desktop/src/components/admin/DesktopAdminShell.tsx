@@ -6,11 +6,12 @@ import {
   BookOpen,
   CheckCircle2,
   Clock,
-  Coffee,
   DatabaseBackup,
   FileSpreadsheet,
   HelpCircle,
   LayoutDashboard,
+  ContactRound,
+  Gift,
   LogOut,
   Menu,
   Package,
@@ -21,7 +22,6 @@ import {
   Settings,
   ShoppingBag,
   Store,
-  TrendingUp,
   Users,
   Wallet,
   X,
@@ -41,6 +41,8 @@ import {
 import { loadCatalogFromSqlite, photodataMenu, type LoadedCatalog } from '../../data/menu';
 import { AdminExpensesPanel } from './AdminExpensesPanel';
 import { AdminInventoryPanel } from './AdminInventoryPanel';
+import { AdminLoyaltyCustomersPanel } from './AdminLoyaltyCustomersPanel';
+import { AdminLoyaltyRulesPanel } from './AdminLoyaltyRulesPanel';
 import { CloudSyncPanel } from './CloudSyncPanel';
 import {
   getOrderDetailFromSqlite,
@@ -54,14 +56,22 @@ import {
   sqliteCashShiftService,
   type ShiftOpeningContextDto,
 } from '../../data/shifts';
+import { approveShiftReview } from '../../data/shifts/shiftService';
 import { formatVnd } from '../../utils/formatMoney';
+import {
+  CategoryShowcaseCard,
+  HourlySalesBarChart,
+  PaymentDonutChart,
+  RevenueAreaChart,
+} from './AdminCharts';
 import { CashShiftDialog } from '../pos/CashShiftDialog';
+import { LaunchAtStartupCard } from '../pos/LaunchAtStartupCard';
 import { MenuManagerDialog } from '../pos/MenuManagerDialog';
 import { PrintQueueDialog } from '../pos/PrintQueueDialog';
 import { SalesHistoryDialog } from '../pos/SalesHistoryDialog';
 import { StoreSettingsDialog } from '../pos/StoreSettingsDialog';
 import { ADMIN_TOUR_STEPS, ProductTour } from '../tour/ProductTour';
-import { Alert, Badge, Button } from '../ui';
+import { Alert, Badge, BrewPosLogo, Button } from '../ui';
 import './desktopAdmin.css';
 
 export type DesktopAdminSection =
@@ -69,6 +79,8 @@ export type DesktopAdminSection =
   | 'orders'
   | 'shifts'
   | 'menu'
+  | 'loyalty'
+  | 'loyalty-customers'
   | 'inventory'
   | 'costs'
   | 'settings';
@@ -91,6 +103,8 @@ const NAV_ITEMS: readonly {
   { id: 'orders', label: 'Đơn hàng', icon: ReceiptText },
   { id: 'shifts', label: 'Ca & nhân viên', icon: Users },
   { id: 'menu', label: 'Thực đơn', icon: BookOpen },
+  { id: 'loyalty', label: 'Tích điểm', icon: Gift },
+  { id: 'loyalty-customers', label: 'Khách tích điểm', icon: ContactRound },
   { id: 'inventory', label: 'Kho nguyên liệu', icon: Package },
   { id: 'costs', label: 'Chi phí & Lợi nhuận', icon: Wallet },
   { id: 'settings', label: 'Cài đặt & Sao lưu', icon: Settings },
@@ -265,89 +279,6 @@ function buildDailyTrend(orders: readonly PaidOrderRecordDto[]): TrendPoint[] {
     .map(([, v]) => v);
 }
 
-function SalesTrendChart({ points }: { points: readonly TrendPoint[] }) {
-  if (points.length === 0) {
-    return (
-      <div className="dadmin-chart-empty">
-        <TrendingUp size={24} strokeWidth={1.75} aria-hidden="true" />
-        <p>Chưa có giao dịch đã thanh toán để vẽ biểu đồ xu hướng.</p>
-      </div>
-    );
-  }
-
-  const width = 620;
-  const height = 220;
-  const padLeft = 64;
-  const padRight = 24;
-  const padTop = 20;
-  const padBottom = 34;
-  const innerW = width - padLeft - padRight;
-  const innerH = height - padTop - padBottom;
-  const maxVal = Math.max(100_000, ...points.map((p) => p.netVnd));
-
-  const coords = points.map((p, idx) => {
-    const x =
-      points.length === 1
-        ? padLeft + innerW / 2
-        : padLeft + (idx / (points.length - 1)) * innerW;
-    const y = padTop + innerH - (p.netVnd / maxVal) * innerH;
-    return { ...p, x, y };
-  });
-
-  const linePath = coords.map((c, i) => `${i === 0 ? 'M' : 'L'} ${c.x} ${c.y}`).join(' ');
-  const areaPath =
-    coords.length > 1
-      ? `${linePath} L ${coords[coords.length - 1].x} ${padTop + innerH} L ${coords[0].x} ${padTop + innerH} Z`
-      : '';
-
-  const ticks = [0, 0.5, 1];
-  const shortVnd = (v: number) =>
-    v >= 1_000_000 ? `${(v / 1_000_000).toFixed(1)}tr` : v >= 1000 ? `${Math.round(v / 1000)}k` : `${v}`;
-
-  return (
-    <div className="dadmin-chart-wrap">
-      <svg
-        viewBox={`0 0 ${width} ${height}`}
-        className="dadmin-chart-svg"
-        role="img"
-        aria-label="Biểu đồ xu hướng doanh thu thuần theo ngày"
-      >
-        {ticks.map((t) => {
-          const y = padTop + innerH - t * innerH;
-          return (
-            <g key={t}>
-              <line
-                x1={padLeft}
-                y1={y}
-                x2={width - padRight}
-                y2={y}
-                className="dadmin-chart-grid"
-              />
-              <text x={padLeft - 10} y={y + 4} textAnchor="end" className="dadmin-chart-axis">
-                {shortVnd(Math.round(maxVal * t))}
-              </text>
-            </g>
-          );
-        })}
-
-        {areaPath && <path d={areaPath} className="dadmin-chart-area" />}
-        {coords.length > 1 && <path d={linePath} className="dadmin-chart-line" />}
-
-        {coords.map((c) => (
-          <g key={c.label}>
-            <circle cx={c.x} cy={c.y} r={5} className="dadmin-chart-dot">
-              <title>{`${c.label}: ${formatVnd(c.netVnd)} (${c.orders} đơn)`}</title>
-            </circle>
-            <text x={c.x} y={height - 10} textAnchor="middle" className="dadmin-chart-axis">
-              {c.label}
-            </text>
-          </g>
-        ))}
-      </svg>
-    </div>
-  );
-}
-
 export function DesktopAdminShell({
   session,
   onSwitchToPos,
@@ -388,6 +319,8 @@ export function DesktopAdminShell({
   const [settingsDialogOpen, setSettingsDialogOpen] = useState(false);
   const [printDialogOpen, setPrintDialogOpen] = useState(false);
   const [refundDialogOpen, setRefundDialogOpen] = useState(false);
+  const [approvingShiftId, setApprovingShiftId] = useState<string | null>(null);
+  const [shiftReviewError, setShiftReviewError] = useState<string | null>(null);
   const [tourOpen, setTourOpen] = useState(() => {
     if (!import.meta.env.DEV || typeof window === 'undefined') return false;
     return new URLSearchParams(window.location.search).get('demoTour') === 'admin';
@@ -486,6 +419,28 @@ export function DesktopAdminShell({
     }
   };
 
+  const handleApproveShift = async (shiftId: string) => {
+    setApprovingShiftId(shiftId);
+    setShiftReviewError(null);
+    try {
+      const reviewed = await approveShiftReview(shiftId);
+      setShiftCtx((prev) =>
+        prev
+          ? {
+              ...prev,
+              recent_shifts: prev.recent_shifts.map((s) =>
+                s.shift_id === reviewed.shift_id ? reviewed : s,
+              ),
+            }
+          : prev,
+      );
+    } catch (err) {
+      setShiftReviewError(err instanceof Error ? err.message : 'Không duyệt được ca.');
+    } finally {
+      setApprovingShiftId(null);
+    }
+  };
+
   const activeShift = shiftCtx?.active_shift ?? null;
   const shiftsNeedingReview = (shiftCtx?.recent_shifts ?? []).filter(
     (s) => s.needs_admin_review,
@@ -547,7 +502,7 @@ export function DesktopAdminShell({
       >
         <div className="dadmin-brand">
           <span className="dadmin-brand__mark" aria-hidden="true">
-            <Coffee size={20} strokeWidth={1.75} />
+            <BrewPosLogo size={40} />
           </span>
           <div className="dadmin-brand__text">
             <strong translate="no">BrewPOS</strong>
@@ -714,7 +669,7 @@ export function DesktopAdminShell({
                   onClick={() => setSection('orders')}
                 >
                   <div className="dadmin-kpi-card__top">
-                    <span className="dadmin-kpi-icon">
+                    <span className="dadmin-kpi-icon dadmin-kpi-icon--sage">
                       <Wallet size={20} strokeWidth={1.75} aria-hidden="true" />
                     </span>
                     <ArrowUpRight size={16} strokeWidth={1.75} aria-hidden="true" />
@@ -735,13 +690,21 @@ export function DesktopAdminShell({
                   onClick={() => setSection('orders')}
                 >
                   <div className="dadmin-kpi-card__top">
-                    <span className="dadmin-kpi-icon">
+                    <span className="dadmin-kpi-icon dadmin-kpi-icon--butter">
                       <ShoppingBag size={20} strokeWidth={1.75} aria-hidden="true" />
                     </span>
                     <ArrowUpRight size={16} strokeWidth={1.75} aria-hidden="true" />
                   </div>
                   <strong className="tabular-nums">{sales?.today_order_count ?? 0} đơn</strong>
-                  <span className="dadmin-kpi-card__title">Đơn hoàn thành hôm nay</span>
+                  <span className="dadmin-kpi-card__title">
+                    Đơn hoàn thành · TB{' '}
+                    {formatVnd(
+                      sales && sales.today_order_count > 0
+                        ? Math.round(sales.today_net_sales_vnd / sales.today_order_count)
+                        : 0,
+                    )}
+                    /đơn
+                  </span>
                   <small>
                     Tổng doanh thu tích lũy: {formatVnd(sales?.all_time_net_sales_vnd ?? 0)}
                   </small>
@@ -753,7 +716,7 @@ export function DesktopAdminShell({
                   onClick={() => setSection('shifts')}
                 >
                   <div className="dadmin-kpi-card__top">
-                    <span className="dadmin-kpi-icon">
+                    <span className="dadmin-kpi-icon dadmin-kpi-icon--lavender">
                       <Clock size={20} strokeWidth={1.75} aria-hidden="true" />
                     </span>
                     <Badge variant={activeShift ? 'success' : 'warning'}>
@@ -781,7 +744,7 @@ export function DesktopAdminShell({
                   onClick={() => setSection('costs')}
                 >
                   <div className="dadmin-kpi-card__top">
-                    <span className="dadmin-kpi-icon">
+                    <span className="dadmin-kpi-icon dadmin-kpi-icon--coffee">
                       <FileSpreadsheet size={20} strokeWidth={1.75} aria-hidden="true" />
                     </span>
                     <Badge variant="warning">Tạm tính</Badge>
@@ -794,7 +757,7 @@ export function DesktopAdminShell({
                 </button>
               </div>
 
-              {/* CHART + ALERTS ROW */}
+              {/* COFFEE CRUSH BENTO ROW 1: TREND + PAYMENT DONUT */}
               <div className="dadmin-two-col">
                 <section className="dadmin-card" aria-labelledby="trend-heading">
                   <div className="dadmin-card__head">
@@ -803,75 +766,115 @@ export function DesktopAdminShell({
                       <p>Tính từ đơn đã thanh toán đã trừ hoàn tiền</p>
                     </div>
                   </div>
-                  <SalesTrendChart points={trendPoints} />
+                  <RevenueAreaChart points={trendPoints} />
                 </section>
 
-                <section className="dadmin-card" aria-labelledby="alerts-heading">
+                <section className="dadmin-card" aria-labelledby="payment-split-heading">
                   <div className="dadmin-card__head">
                     <div>
-                      <h2 id="alerts-heading">Cảnh báo vận hành</h2>
-                      <p>Kiểm tra nhanh ca két, sao lưu và nguyên liệu</p>
+                      <h2 id="payment-split-heading">Tỷ trọng thanh toán</h2>
+                      <p>Tiền mặt và Chuyển khoản QR từ dữ liệu thật</p>
                     </div>
                   </div>
-
-                  <div className="dadmin-alert-list">
-                    <div className="dadmin-alert-item">
-                      <AlertTriangle size={18} strokeWidth={1.75} aria-hidden="true" />
-                      <div>
-                        <strong>
-                          {shiftsNeedingReview > 0
-                            ? `${shiftsNeedingReview} ca có chênh lệch chờ duyệt`
-                            : activeShift
-                              ? `Ca ${activeShift.shift.shift_code || 'hiện tại'} đang hoạt động`
-                              : 'Chưa mở ca bán hàng'}
-                        </strong>
-                        <p>
-                          {activeShift
-                            ? `Quỹ đầu ca ${formatVnd(activeShift.shift.opening_float_vnd)} · Bấm Đóng ca để kiểm đếm 9 mệnh giá VND.`
-                            : 'Mở ca tiền mặt trước khi thu tiền tại quầy.'}
-                        </p>
-                      </div>
-                      <Button variant="secondary" size="sm" onClick={() => setShiftDialogOpen(true)}>
-                        {activeShift ? 'Đóng ca' : 'Mở ca'}
-                      </Button>
-                    </div>
-
-                    <div className="dadmin-alert-item">
-                      <DatabaseBackup size={18} strokeWidth={1.75} aria-hidden="true" />
-                      <div>
-                        <strong>
-                          {backupNeedsAttention ? 'Cần kiểm tra sao lưu dữ liệu' : 'Sao lưu dữ liệu trên máy'}
-                        </strong>
-                        <p>
-                          {backupHealth?.destination
-                            ? `Đích: ${backupHealth.destination}`
-                            : 'Nên cấu hình thư mục sao lưu sang ổ đĩa/USB riêng để an toàn.'}
-                        </p>
-                      </div>
-                      <Button variant="secondary" size="sm" onClick={onOpenBackup}>
-                        Sao lưu
-                      </Button>
-                    </div>
-
-                    <div className="dadmin-alert-item">
-                      <Package size={18} strokeWidth={1.75} aria-hidden="true" />
-                      <div>
-                        <strong>
-                          {lowStockCount > 0
-                            ? `${lowStockCount} nguyên liệu sắp hết tồn kho`
-                            : 'Kho nguyên liệu đang đủ tồn'}
-                        </strong>
-                        <p>
-                          Theo dõi tồn tối thiểu, lập phiếu nhập/xuất dùng và tự ghi sang sổ chi phí.
-                        </p>
-                      </div>
-                      <Button variant="secondary" size="sm" onClick={() => setSection('inventory')}>
-                        Nhập kho
-                      </Button>
-                    </div>
-                  </div>
+                  <PaymentDonutChart cashVnd={paymentSplit.cash} qrVnd={paymentSplit.qr} />
                 </section>
               </div>
+
+              {/* COFFEE CRUSH BENTO ROW 2: HOURLY SALES + CATEGORY MIX + ALERTS */}
+              <div className="dadmin-two-col">
+                <section className="dadmin-card" aria-labelledby="hourly-heading">
+                  <div className="dadmin-card__head">
+                    <div>
+                      <h2 id="hourly-heading">Doanh thu theo khung giờ</h2>
+                      <p>Phân bổ khung giờ cao điểm (07:00 – 22:00)</p>
+                    </div>
+                  </div>
+                  <HourlySalesBarChart orders={recentOrders} />
+                </section>
+
+                <section className="dadmin-card" aria-labelledby="category-mix-heading">
+                  <div className="dadmin-card__head">
+                    <div>
+                      <h2 id="category-mix-heading">Nhóm thực đơn nổi bật</h2>
+                      <p>Số lượng món đang bán trên {catalog?.categories.length ?? 0} danh mục</p>
+                    </div>
+                    <Button variant="secondary" size="sm" onClick={() => setSection('menu')}>
+                      Xem thực đơn
+                    </Button>
+                  </div>
+                  <CategoryShowcaseCard
+                    categories={catalog?.categories ?? []}
+                    items={catalog?.items ?? []}
+                  />
+                </section>
+              </div>
+
+              {/* OPERATIONAL ALERTS ROW */}
+              <section className="dadmin-card" aria-labelledby="alerts-heading">
+                <div className="dadmin-card__head">
+                  <div>
+                    <h2 id="alerts-heading">Cảnh báo vận hành</h2>
+                    <p>Kiểm tra nhanh ca két, sao lưu và nguyên liệu</p>
+                  </div>
+                </div>
+
+                <div className="dadmin-alert-list">
+                  <div className="dadmin-alert-item">
+                    <AlertTriangle size={18} strokeWidth={1.75} aria-hidden="true" />
+                    <div>
+                      <strong>
+                        {shiftsNeedingReview > 0
+                          ? `${shiftsNeedingReview} ca có chênh lệch chờ duyệt`
+                          : activeShift
+                            ? `Ca ${activeShift.shift.shift_code || 'hiện tại'} đang hoạt động`
+                            : 'Chưa mở ca bán hàng'}
+                      </strong>
+                      <p>
+                        {activeShift
+                          ? `Quỹ đầu ca ${formatVnd(activeShift.shift.opening_float_vnd)} · Bấm Đóng ca để kiểm đếm 9 mệnh giá VND.`
+                          : 'Mở ca tiền mặt trước khi thu tiền tại quầy.'}
+                      </p>
+                    </div>
+                    <Button variant="secondary" size="sm" onClick={() => setShiftDialogOpen(true)}>
+                      {activeShift ? 'Đóng ca' : 'Mở ca'}
+                    </Button>
+                  </div>
+
+                  <div className="dadmin-alert-item">
+                    <DatabaseBackup size={18} strokeWidth={1.75} aria-hidden="true" />
+                    <div>
+                      <strong>
+                        {backupNeedsAttention ? 'Cần kiểm tra sao lưu dữ liệu' : 'Sao lưu dữ liệu trên máy'}
+                      </strong>
+                      <p>
+                        {backupHealth?.destination
+                          ? `Đích: ${backupHealth.destination}`
+                          : 'Nên cấu hình thư mục sao lưu sang ổ đĩa/USB riêng để an toàn.'}
+                      </p>
+                    </div>
+                    <Button variant="secondary" size="sm" onClick={onOpenBackup}>
+                      Sao lưu
+                    </Button>
+                  </div>
+
+                  <div className="dadmin-alert-item">
+                    <Package size={18} strokeWidth={1.75} aria-hidden="true" />
+                    <div>
+                      <strong>
+                        {lowStockCount > 0
+                          ? `${lowStockCount} nguyên liệu sắp hết tồn kho`
+                          : 'Kho nguyên liệu đang đủ tồn'}
+                      </strong>
+                      <p>
+                        Theo dõi tồn tối thiểu, lập phiếu nhập/xuất dùng và tự ghi sang sổ chi phí.
+                      </p>
+                    </div>
+                    <Button variant="secondary" size="sm" onClick={() => setSection('inventory')}>
+                      Nhập kho
+                    </Button>
+                  </div>
+                </div>
+              </section>
 
               {/* RECENT ORDERS ROW */}
               <section className="dadmin-card" aria-labelledby="recent-orders-heading">
@@ -905,6 +908,9 @@ export function DesktopAdminShell({
                   <p className="dadmin-empty-text">Chưa có đơn hàng phù hợp.</p>
                 ) : (
                   <>
+                    {shiftReviewError && (
+                      <Alert variant="error" title="Chưa duyệt được ca" message={shiftReviewError} />
+                    )}
                     <p className="dadmin-table-hint">Kéo ngang để xem đầy đủ các cột</p>
                     <div
                       className="dadmin-table-wrap"
@@ -1147,6 +1153,7 @@ export function DesktopAdminShell({
                               {formatVnd(s.variance_vnd ?? s.opening_variance_vnd ?? 0)}
                             </td>
                             <td>
+                              <div className="dadmin-shift-status">
                               <Badge
                                 variant={
                                   s.needs_admin_review
@@ -1158,10 +1165,29 @@ export function DesktopAdminShell({
                               >
                                 {s.needs_admin_review
                                   ? 'Cần Admin duyệt'
-                                  : s.status === 'SHIFT_OPEN'
-                                    ? 'Đang mở'
-                                    : 'Đã chốt'}
+                                  : s.reviewed_at
+                                    ? 'Đã duyệt'
+                                    : s.status === 'SHIFT_OPEN'
+                                      ? 'Đang mở'
+                                      : 'Đã chốt'}
                               </Badge>
+                              {s.needs_admin_review && (
+                                <Button
+                                  size="sm"
+                                  variant="primary"
+                                  loading={approvingShiftId === s.shift_id}
+                                  disabled={approvingShiftId !== null}
+                                  onClick={() => void handleApproveShift(s.shift_id)}
+                                  aria-label={`Duyệt chênh lệch ca ${s.shift_code || s.shift_id.slice(0, 8)}`}
+                                  leadingIcon={<CheckCircle2 size={16} strokeWidth={1.75} aria-hidden="true" />}
+                                >
+                                  Duyệt
+                                </Button>
+                              )}
+                              {s.reviewed_by_name && (
+                                <span className="dadmin-shift-status__by">bởi {s.reviewed_by_name}</span>
+                              )}
+                              </div>
                             </td>
                           </tr>
                         ))}
@@ -1265,6 +1291,9 @@ export function DesktopAdminShell({
             </div>
           )}
 
+          {section === 'loyalty' && <AdminLoyaltyRulesPanel />}
+          {section === 'loyalty-customers' && <AdminLoyaltyCustomersPanel key={session.staff_id} />}
+
           {section === 'inventory' && (
             <AdminInventoryPanel
               items={inventoryItems}
@@ -1300,6 +1329,7 @@ export function DesktopAdminShell({
                   <h1>Cài đặt & Sao lưu</h1>
                 </div>
               </div>
+              <LaunchAtStartupCard variant="admin" idPrefix="admin" />
               <CloudSyncPanel />
               <div className="dadmin-settings-grid">
                 <section className="dadmin-card">

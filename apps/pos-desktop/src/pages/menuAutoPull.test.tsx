@@ -265,16 +265,16 @@ describe('POSShellPage auto-pull menu refresh (Slice 1B)', () => {
       />,
     );
 
-    // 1. Product WITHOUT Cloud variants shows explicit unapproved local fallback badge
+    // 1. Product WITHOUT Cloud variants uses the owner-approved size prices (16/12/2026): no "Cỡ tạm" label.
     fireEvent.click(await screen.findByRole('button', { name: /Trà sữa truyền thống/i }));
-    expect(await screen.findByText('Cỡ tạm (chưa chốt bảng giá)')).toBeInTheDocument();
+    expect(await screen.findByRole('group', { name: 'Chọn kích cỡ ly' })).toBeInTheDocument();
+    expect(screen.queryByText('Cỡ tạm (chưa chốt bảng giá)')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Hủy' }));
 
-    // 2. Product WITH Cloud variants shows Cloud badge, zero duplicate sizes (exactly 3 pills),
+    // 2. Product WITH Cloud variants shows zero duplicate sizes (exactly 3 pills),
     // and adds Size L (+5.000 ₫ -> 35.000 ₫) to the open cart
     fireEvent.click(screen.getByRole('button', { name: /Đen đá/i }));
-    expect(await screen.findByText('Biến thể từ Cloud')).toBeInTheDocument();
-    const sizeGroup1 = screen.getByRole('group', { name: 'Chọn kích cỡ ly' });
+    const sizeGroup1 = await screen.findByRole('group', { name: 'Chọn kích cỡ ly' });
     expect(within(sizeGroup1).getAllByRole('button')).toHaveLength(3);
     fireEvent.click(within(sizeGroup1).getByRole('button', { name: /Size L \(\+5\.000\s*₫\)/i }));
     fireEvent.click(screen.getByRole('button', { name: /Thêm vào đơn/i }));

@@ -38,6 +38,146 @@ struct ServerSyncResult {
 const RETRY_DELAYS_MS: [i64; 5] = [5_000, 15_000, 45_000, 120_000, 300_000];
 
 impl StorageManager {
+    pub async fn sync_zero_total_once(
+        &self,
+        endpoint: &str,
+        bearer_token: &str,
+        now_ms: i64,
+    ) -> Result<SyncRunResult, StorageError> {
+        let url = reqwest::Url::parse(endpoint)
+            .map_err(|_| StorageError::ValidationFailed("Invalid sync endpoint".into()))?;
+        let local_http =
+            url.scheme() == "http" && matches!(url.host_str(), Some("127.0.0.1" | "localhost"));
+        if !(url.scheme() == "https" || local_http)
+            || url.path() != "/api/v1/sync/events"
+            || url.username() != ""
+            || url.password().is_some()
+            || url.query().is_some()
+            || url.fragment().is_some()
+            || bearer_token.len() != 43
+            || !bearer_token
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        {
+            return Err(StorageError::ValidationFailed(
+                "Unsafe zero-total sync endpoint or token".into(),
+            ));
+        }
+        let events: Vec<OutboxEvent> = {
+            let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+            let mut stmt=conn.prepare("SELECT event_id,idempotency_key,payload_hash,payload_json,date(created_at,'+7 hours') FROM zero_total_sales WHERE status IN ('PENDING_SYNC','FAILED_SYNC') AND next_retry_at_ms<=?1 ORDER BY created_at,event_id LIMIT 20")
+                .map_err(|e|map_rusqlite_error(e,"Read zero-total queue"))?;
+            let rows = stmt
+                .query_map([now_ms], |r| {
+                    Ok(OutboxEvent {
+                        event_id: r.get(0)?,
+                        idempotency_key: r.get(1)?,
+                        payload_hash: r.get(2)?,
+                        payload_json: r.get(3)?,
+                        business_date: r.get(4)?,
+                    })
+                })
+                .map_err(|e| map_rusqlite_error(e, "Query zero-total queue"))?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|e| map_rusqlite_error(e, "Collect zero-total queue"))?;
+            rows
+        };
+        let mut outcome = SyncRunResult {
+            attempted: events.len(),
+            acknowledged: 0,
+            conflicts: 0,
+            retry_scheduled: 0,
+            http_status: None,
+        };
+        if events.is_empty() {
+            return Ok(outcome);
+        }
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(10))
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(|e| StorageError::QueryFailed(format!("Zero-total HTTP client: {e}")))?;
+        let response = client
+            .post(url)
+            .bearer_auth(bearer_token)
+            .json(&serde_json::json!({"events":events}))
+            .send()
+            .await;
+        let response = match response {
+            Ok(value) => value,
+            Err(_) => {
+                for event in &events {
+                    self.mark_zero_total_failure(&event.event_id, "NETWORK_ERROR", now_ms)?;
+                    outcome.retry_scheduled += 1;
+                }
+                return Ok(outcome);
+            }
+        };
+        outcome.http_status = Some(response.status().as_u16());
+        if response.status() != reqwest::StatusCode::OK
+            && response.status() != reqwest::StatusCode::CONFLICT
+        {
+            let reason = format!("HTTP_{}", response.status().as_u16());
+            for event in &events {
+                self.mark_zero_total_failure(&event.event_id, &reason, now_ms)?;
+                outcome.retry_scheduled += 1;
+            }
+            return Ok(outcome);
+        }
+        let mut results = response
+            .json::<ServerSyncResponse>()
+            .await
+            .map(|v| v.results)
+            .unwrap_or_default();
+        for event in &events {
+            let matching: Vec<_> = results
+                .iter()
+                .enumerate()
+                .filter(|(_, r)| r.event_id == event.event_id)
+                .map(|(i, _)| i)
+                .collect();
+            if matching.len() != 1 {
+                self.mark_zero_total_failure(&event.event_id, "INVALID_ACK_SET", now_ms)?;
+                outcome.retry_scheduled += 1;
+                continue;
+            }
+            let result = results.remove(matching[0]);
+            match result.status.as_str() {
+                "ACK_NEW" | "ACK_DUPLICATE"
+                    if result.payload_hash.as_deref() == Some(&event.payload_hash) =>
+                {
+                    let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+                    conn.execute("UPDATE zero_total_sales SET status='CLOUD_ACKNOWLEDGED',ack_payload_hash=?2,last_error='',updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE event_id=?1 AND payload_hash=?2 AND status IN ('PENDING_SYNC','FAILED_SYNC')",params![event.event_id,event.payload_hash])
+                        .map_err(|e|map_rusqlite_error(e,"ACK zero-total sale"))?;
+                    outcome.acknowledged += 1;
+                }
+                "NEEDS_RECONCILIATION" => {
+                    let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+                    conn.execute("UPDATE zero_total_sales SET status='NEEDS_RECONCILIATION',last_error='REMOTE_CONFLICT',updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE event_id=?1",[event.event_id.as_str()])
+                        .map_err(|e|map_rusqlite_error(e,"Flag zero-total conflict"))?;
+                    outcome.conflicts += 1;
+                }
+                _ => {
+                    self.mark_zero_total_failure(&event.event_id, "INVALID_ACK", now_ms)?;
+                    outcome.retry_scheduled += 1;
+                }
+            }
+        }
+        Ok(outcome)
+    }
+
+    fn mark_zero_total_failure(
+        &self,
+        event_id: &str,
+        reason: &str,
+        now_ms: i64,
+    ) -> Result<(), StorageError> {
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        conn.execute("UPDATE zero_total_sales SET status='FAILED_SYNC',attempt_count=attempt_count+1,next_retry_at_ms=?2+MIN(300000,5000*(1<<MIN(attempt_count,6))),last_error=?3,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE event_id=?1 AND status IN ('PENDING_SYNC','FAILED_SYNC')",
+            params![event_id,now_ms,reason]).map_err(|e|map_rusqlite_error(e,"Retry zero-total sale"))?;
+        Ok(())
+    }
+
     pub async fn sync_once(
         &self,
         endpoint: &str,
@@ -83,19 +223,21 @@ impl StorageManager {
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(|_| StorageError::QueryFailed("Create sync HTTP client".into()))?;
-        let mut request = client
+        let request = client
             .post(url)
             .bearer_auth(bearer_token)
             .json(&serde_json::json!({ "events": events }));
         #[cfg(debug_assertions)]
-        if std::env::var("BREWPOS_BP18_DROP_ACK").as_deref() == Ok("1")
+        let request = if std::env::var("BREWPOS_BP18_DROP_ACK").as_deref() == Ok("1")
             && std::env::var(crate::storage::TEST_DB_PATH_ENV)
                 .ok()
                 .as_deref()
                 == Some(self.db_path().to_string_lossy().as_ref())
         {
-            request = request.header("x-brewpos-test-drop-ack", "1");
-        }
+            request.header("x-brewpos-test-drop-ack", "1")
+        } else {
+            request
+        };
         let response = request.send().await;
         let response = match response {
             Ok(response) => response,
@@ -158,10 +300,13 @@ impl StorageManager {
         let counts = {
             let Ok(conn) = self.conn.lock() else { return };
             conn.query_row(
-                "SELECT COUNT(*) FILTER (WHERE status IN ('PENDING_SYNC','FAILED_SYNC') AND manual_resolution_required=0),
-                        COUNT(*) FILTER (WHERE status='FAILED_SYNC' AND manual_resolution_required=0),
-                        COUNT(*) FILTER (WHERE manual_resolution_required=1)
-                   FROM sync_outbox",
+                "SELECT
+                    (SELECT COUNT(*) FROM sync_outbox WHERE status IN ('PENDING_SYNC','FAILED_SYNC') AND manual_resolution_required=0)
+                    +(SELECT COUNT(*) FROM zero_total_sales WHERE status IN ('PENDING_SYNC','FAILED_SYNC')),
+                    (SELECT COUNT(*) FROM sync_outbox WHERE status='FAILED_SYNC' AND manual_resolution_required=0)
+                    +(SELECT COUNT(*) FROM zero_total_sales WHERE status='FAILED_SYNC'),
+                    (SELECT COUNT(*) FROM sync_outbox WHERE manual_resolution_required=1)
+                    +(SELECT COUNT(*) FROM zero_total_sales WHERE status='NEEDS_RECONCILIATION')",
                 [],
                 |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?, row.get::<_, i64>(2)?)),
             ).ok()

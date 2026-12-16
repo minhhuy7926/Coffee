@@ -14,3 +14,4 @@ export {
 export { Skeleton, type SkeletonProps } from './Skeleton';
 export { EmptyState, type EmptyStateProps } from './EmptyState';
 export { MoneyDisplay, type MoneyDisplayProps } from './MoneyDisplay';
+export { BrewPosLogo, type BrewPosLogoProps } from './BrewPosLogo';

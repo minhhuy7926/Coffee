@@ -375,6 +375,16 @@ impl StorageManager {
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
             )
             .map_err(|err| map_rusqlite_error(err, "Read sync_outbox counts"))?;
+        let zero_counts: (i64, i64, i64, i64) = conn
+            .query_row(
+                "SELECT COUNT(*) FILTER(WHERE status IN ('PENDING_SYNC','FAILED_SYNC')),
+                    COUNT(*) FILTER(WHERE status='CLOUD_ACKNOWLEDGED'),
+                    COUNT(*) FILTER(WHERE status='FAILED_SYNC'),
+                    COUNT(*) FILTER(WHERE status='NEEDS_RECONCILIATION') FROM zero_total_sales",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .map_err(|err| map_rusqlite_error(err, "Read zero-total sync counts"))?;
 
         let pending_shift_count = Self::compute_pending_shift_count_locked(conn)?;
 
@@ -385,11 +395,11 @@ impl StorageManager {
             in_flight: self.sync_in_flight.load(Ordering::Acquire),
             base_url,
             token_hint: mask_token(&token),
-            pending_count,
+            pending_count: pending_count + zero_counts.0,
             pending_shift_count,
-            synced_count,
-            failed_count,
-            conflict_count,
+            synced_count: synced_count + zero_counts.1,
+            failed_count: failed_count + zero_counts.2,
+            conflict_count: conflict_count + zero_counts.3,
             last_sync_at,
             last_shift_sync_at,
             last_error,
@@ -803,10 +813,27 @@ impl StorageManager {
                     break;
                 }
             }
+            let zero_step = self
+                .sync_zero_total_once(&events_endpoint, token.trim(), now_ms)
+                .await?;
+            pass_run.attempted += zero_step.attempted;
+            pass_run.acknowledged += zero_step.acknowledged;
+            pass_run.conflicts += zero_step.conflicts;
+            pass_run.retry_scheduled += zero_step.retry_scheduled;
+            if zero_step.http_status.is_some() {
+                pass_run.http_status = zero_step.http_status;
+            }
 
             let (pass_shifts, shift_err) = self
                 .push_shift_summaries(&shifts_endpoint, token.trim())
                 .await?;
+            // Loyalty events follow financial ACKs; unresolved items stay in their own durable queue.
+            if let Err(err) = self
+                .sync_loyalty_after_finance(trimmed_base, token.trim())
+                .await
+            {
+                eprintln!("[BrewPOS] Loyalty sync deferred: {err}");
+            }
 
             combined_run.attempted += pass_run.attempted;
             combined_run.acknowledged += pass_run.acknowledged;
@@ -859,6 +886,12 @@ impl StorageManager {
                         |row| Ok((row.get(0)?, row.get(1)?)),
                     )
                     .map_err(|err| map_rusqlite_error(err, "Check remaining sync failures"))?;
+                let (zero_failed,zero_conflicts):(i64,i64)=conn.query_row(
+                    "SELECT COUNT(*) FILTER(WHERE status='FAILED_SYNC'),COUNT(*) FILTER(WHERE status='NEEDS_RECONCILIATION') FROM zero_total_sales",
+                    [],|r|Ok((r.get(0)?,r.get(1)?)),
+                ).map_err(|err|map_rusqlite_error(err,"Check zero-total sync failures"))?;
+                let remaining_failed = remaining_failed + zero_failed;
+                let remaining_conflicts = remaining_conflicts + zero_conflicts;
 
                 let did_verified_sync = pass_run.acknowledged > 0 || pass_shifts.synced > 0;
                 let has_new_error = !err_note.is_empty();

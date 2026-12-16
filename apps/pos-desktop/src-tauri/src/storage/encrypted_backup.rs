@@ -8,8 +8,9 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use uuid::Uuid;
+use zeroize::Zeroizing;
 
 const MAGIC: &[u8; 15] = b"BREWPOS-ENC-v1\0";
 const SALT_LEN: usize = 16;
@@ -350,5 +351,254 @@ pub fn check_backup_passphrase(encrypted: &Path, passphrase: &str) -> Result<(),
             &mut first_chunk,
         )
         .map_err(|_| invalid("Mật khẩu không mở được bản sao mã hóa gần nhất."))?;
+    Ok(())
+}
+
+const PERSISTED_PASSPHRASE_FILE: &str = "backup-passphrase.dpapi";
+
+pub(crate) fn persisted_passphrase_path(db_path: &Path) -> Option<PathBuf> {
+    db_path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .map(|dir| dir.join(PERSISTED_PASSPHRASE_FILE))
+}
+
+#[cfg(windows)]
+mod dpapi {
+    use super::{invalid, io};
+    use crate::storage::error::StorageError;
+    use std::ptr;
+    use zeroize::Zeroizing;
+
+    const CRYPTPROTECT_UI_FORBIDDEN: u32 = 0x1;
+    const ENTROPY: &[u8] = b"brewpos-backup-passphrase-v1";
+
+    #[repr(C)]
+    struct CryptoApiBlob {
+        cb_data: u32,
+        pb_data: *mut u8,
+    }
+
+    #[link(name = "crypt32")]
+    extern "system" {
+        fn CryptProtectData(
+            p_data_in: *const CryptoApiBlob,
+            sz_data_descr: *const u16,
+            p_optional_entropy: *const CryptoApiBlob,
+            pv_reserved: *mut core::ffi::c_void,
+            p_prompt_struct: *mut core::ffi::c_void,
+            dw_flags: u32,
+            p_data_out: *mut CryptoApiBlob,
+        ) -> i32;
+        fn CryptUnprotectData(
+            p_data_in: *const CryptoApiBlob,
+            ppsz_data_descr: *mut *mut u16,
+            p_optional_entropy: *const CryptoApiBlob,
+            pv_reserved: *mut core::ffi::c_void,
+            p_prompt_struct: *mut core::ffi::c_void,
+            dw_flags: u32,
+            p_data_out: *mut CryptoApiBlob,
+        ) -> i32;
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn LocalFree(hmem: *mut core::ffi::c_void) -> *mut core::ffi::c_void;
+    }
+
+    pub(super) fn protect(secret: &[u8]) -> Result<Vec<u8>, StorageError> {
+        let len = u32::try_from(secret.len())
+            .map_err(|_| invalid("Mật khẩu khôi phục vượt quá giới hạn DPAPI."))?;
+        let entropy_len = u32::try_from(ENTROPY.len())
+            .map_err(|_| invalid("Entropy DPAPI vượt quá giới hạn."))?;
+        let data_in = CryptoApiBlob {
+            cb_data: len,
+            pb_data: secret.as_ptr().cast_mut(),
+        };
+        let entropy = CryptoApiBlob {
+            cb_data: entropy_len,
+            pb_data: ENTROPY.as_ptr().cast_mut(),
+        };
+        let mut data_out = CryptoApiBlob {
+            cb_data: 0,
+            pb_data: ptr::null_mut(),
+        };
+        // Safety: blobs point to live memory for the duration of CryptProtectData;
+        // on success Windows allocates data_out.pb_data via LocalAlloc which we free with LocalFree.
+        let ok = unsafe {
+            CryptProtectData(
+                &data_in,
+                ptr::null(),
+                &entropy,
+                ptr::null_mut(),
+                ptr::null_mut(),
+                CRYPTPROTECT_UI_FORBIDDEN,
+                &mut data_out,
+            )
+        };
+        if ok == 0 || data_out.pb_data.is_null() {
+            return Err(io(
+                "Protect backup passphrase with Windows DPAPI",
+                std::io::Error::last_os_error(),
+            ));
+        }
+        let result = unsafe {
+            let slice = std::slice::from_raw_parts(data_out.pb_data, data_out.cb_data as usize);
+            let out = slice.to_vec();
+            LocalFree(data_out.pb_data.cast());
+            out
+        };
+        Ok(result)
+    }
+
+    pub(super) fn unprotect(protected: &[u8]) -> Result<Zeroizing<Vec<u8>>, StorageError> {
+        let len = u32::try_from(protected.len())
+            .map_err(|_| invalid("Dữ liệu mật khẩu DPAPI không hợp lệ."))?;
+        let entropy_len = u32::try_from(ENTROPY.len())
+            .map_err(|_| invalid("Entropy DPAPI vượt quá giới hạn."))?;
+        let data_in = CryptoApiBlob {
+            cb_data: len,
+            pb_data: protected.as_ptr().cast_mut(),
+        };
+        let entropy = CryptoApiBlob {
+            cb_data: entropy_len,
+            pb_data: ENTROPY.as_ptr().cast_mut(),
+        };
+        let mut data_out = CryptoApiBlob {
+            cb_data: 0,
+            pb_data: ptr::null_mut(),
+        };
+        let ok = unsafe {
+            CryptUnprotectData(
+                &data_in,
+                ptr::null_mut(),
+                &entropy,
+                ptr::null_mut(),
+                ptr::null_mut(),
+                CRYPTPROTECT_UI_FORBIDDEN,
+                &mut data_out,
+            )
+        };
+        if ok == 0 || data_out.pb_data.is_null() {
+            return Err(io(
+                "Unprotect backup passphrase with Windows DPAPI",
+                std::io::Error::last_os_error(),
+            ));
+        }
+        // Safety: zero the Win32 heap buffer with volatile writes before freeing it.
+        let result = unsafe {
+            let out_len = data_out.cb_data as usize;
+            let mut copy = Zeroizing::new(vec![0_u8; out_len]);
+            ptr::copy_nonoverlapping(data_out.pb_data, copy.as_mut_ptr(), out_len);
+            for offset in 0..out_len {
+                ptr::write_volatile(data_out.pb_data.add(offset), 0);
+            }
+            LocalFree(data_out.pb_data.cast());
+            copy
+        };
+        Ok(result)
+    }
+}
+
+pub(crate) fn has_persisted_passphrase(db_path: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        persisted_passphrase_path(db_path).is_some_and(|path| path.is_file())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = db_path;
+        false
+    }
+}
+
+pub(crate) fn save_persisted_passphrase(
+    db_path: &Path,
+    passphrase: &str,
+) -> Result<bool, StorageError> {
+    validate_passphrase(passphrase)?;
+    #[cfg(windows)]
+    {
+        let Some(target) = persisted_passphrase_path(db_path) else {
+            return Err(invalid("Không xác định được thư mục lưu khóa DPAPI."));
+        };
+        let parent = target
+            .parent()
+            .ok_or_else(|| invalid("Không xác định được thư mục lưu khóa DPAPI."))?;
+        if !parent.is_dir() {
+            fs::create_dir_all(parent).map_err(|error| io("Create DPAPI directory", error))?;
+        }
+        let protected = dpapi::protect(passphrase.as_bytes())?;
+        let partial = parent.join(format!(
+            ".{PERSISTED_PASSPHRASE_FILE}.{}.partial",
+            Uuid::new_v4()
+        ));
+        let write_result = (|| -> Result<(), StorageError> {
+            let mut file = private_file(&partial)?;
+            file.write_all(&protected)
+                .map_err(|error| io("Write protected backup passphrase", error))?;
+            file.sync_all()
+                .map_err(|error| io("Sync protected backup passphrase", error))?;
+            drop(file);
+            fs::rename(&partial, &target)
+                .map_err(|error| io("Publish protected backup passphrase", error))?;
+            Ok(())
+        })();
+        if write_result.is_err() {
+            let _ = fs::remove_file(&partial);
+        }
+        write_result?;
+        Ok(true)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = db_path;
+        Ok(false)
+    }
+}
+
+pub(crate) fn load_persisted_passphrase(
+    db_path: &Path,
+) -> Result<Option<Zeroizing<String>>, StorageError> {
+    #[cfg(windows)]
+    {
+        let Some(target) = persisted_passphrase_path(db_path) else {
+            return Ok(None);
+        };
+        if !target.is_file() {
+            return Ok(None);
+        }
+        let protected =
+            fs::read(&target).map_err(|error| io("Read protected backup passphrase", error))?;
+        let mut raw = dpapi::unprotect(&protected)?;
+        let decoded = Zeroizing::new(
+            String::from_utf8(std::mem::take(&mut *raw))
+                .map_err(|_| invalid("Mật khẩu khôi phục đã lưu không đúng định dạng UTF-8."))?,
+        );
+        validate_passphrase(&decoded)?;
+        Ok(Some(decoded))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = db_path;
+        Ok(None)
+    }
+}
+
+pub(crate) fn clear_persisted_passphrase(db_path: &Path) -> Result<(), StorageError> {
+    #[cfg(windows)]
+    {
+        if let Some(target) = persisted_passphrase_path(db_path) {
+            match fs::remove_file(&target) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(io("Remove protected backup passphrase", error)),
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = db_path;
+    }
     Ok(())
 }

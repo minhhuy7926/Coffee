@@ -1,0 +1,34 @@
+/* "Quản lý bàn" panel in the POS admin (Claude, 2026-12-16). Tokens only; layout comes from desktopAdmin.css. */
+.dadmin-tables-login {
+  max-width: 760px;
+}
+
+.dadmin-tables-check {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 44px;
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-normal);
+  color: var(--color-text-primary);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.dadmin-tables-check input {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--color-text-primary);
+  cursor: pointer;
+}
+
+.dadmin-tables-check input:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 2px;
+}
+
+.dadmin-tables-check input:disabled,
+.dadmin-tables-check input:disabled + span {
+  cursor: not-allowed;
+  opacity: 0.6;
+}

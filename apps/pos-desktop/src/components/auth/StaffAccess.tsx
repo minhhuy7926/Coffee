@@ -7,7 +7,6 @@ import {
   type KeyboardEvent,
 } from 'react';
 import {
-  Coffee,
   Eye,
   EyeOff,
   LockKeyhole,
@@ -16,7 +15,7 @@ import {
   UserRound,
   UsersRound,
 } from 'lucide-react';
-import { Alert, Button, Input, Skeleton } from '../ui';
+import { Alert, BrewPosLogo, Button, Input, Skeleton } from '../ui';
 import {
   bootstrapAdmin,
   createStaffAccount,
@@ -59,7 +58,7 @@ export function StaffAccess({
     if (demoMode === 'login' || demoMode === 'locked') return 'login';
     return 'loading';
   });
-  const [roleTab, setRoleTab] = useState<RoleTab>('ADMIN');
+  const [roleTab, setRoleTab] = useState<RoleTab>('STAFF');
   const [staffId, setStaffId] = useState('');
   const [adminStaffId, setAdminStaffId] = useState('admin123');
   const [displayName, setDisplayName] = useState('');
@@ -131,7 +130,12 @@ export function StaffAccess({
     void loadAccountState();
   }, [loadAccountState]);
 
+  useEffect(() => {
+    if (mode === 'login') staffIdRef.current?.focus();
+  }, [mode]);
+
   const handleSwitchRoleTab = (nextRole: RoleTab, focusTab = false) => {
+    if (roleTab === nextRole) return;
     setRoleTab(nextRole);
     setError(null);
     setFieldErrors({});
@@ -209,7 +213,7 @@ export function StaffAccess({
 
     if (Object.values(nextFieldErrors).some(Boolean)) {
       setFieldErrors(nextFieldErrors);
-      setError('Kiểm tra lại thông tin được đánh dấu bên dưới rồi thử lại.');
+      setError(null);
       if (nextFieldErrors.adminStaffId) adminStaffIdRef.current?.focus();
       else if (nextFieldErrors.displayName) displayNameRef.current?.focus();
       else if (nextFieldErrors.staffId) staffIdRef.current?.focus();
@@ -246,6 +250,7 @@ export function StaffAccess({
               });
             } catch (staffErr) {
               await logoutStaff().catch(() => {});
+              setRoleTab('ADMIN');
               setMode('login');
               setPassword('');
               setInitialStaffPassword('');
@@ -279,6 +284,7 @@ export function StaffAccess({
       } catch (err) {
         if (!isMountedRef.current) return;
         setPassword('');
+        setShowPassword(false);
         setError(err instanceof Error ? err.message : 'Đăng nhập thất bại. Vui lòng thử lại.');
         requestAnimationFrame(() => {
           passwordRef.current?.focus();
@@ -297,32 +303,26 @@ export function StaffAccess({
   return (
     <main className="staff-access">
       <div className="staff-access__center">
-        <div className="staff-access__brand" translate="no">
-          <span className="staff-access__brand-icon" aria-hidden="true">
-            <Coffee size={24} strokeWidth={1.75} />
-          </span>
-          <span className="staff-access__brand-wordmark">
-            Brew<span className="staff-access__brand-badge">POS</span>
-          </span>
+        <div className="staff-access__brand">
+          <div className="staff-access__wordmark" translate="no">
+            <BrewPosLogo size={36} />
+            <span>BrewPOS</span>
+          </div>
         </div>
 
         <section className="staff-access__card" aria-labelledby="staff-access-title">
           <div className="staff-access__header">
             <h1 id="staff-access-title">
-              {mode === 'bootstrap' ? 'Thiết lập tài khoản BrewPOS' : 'Đăng nhập BrewPOS'}
+              {mode === 'bootstrap' ? 'Thiết lập tài khoản BrewPOS' : 'Đăng nhập tại quầy'}
             </h1>
-            <p className="staff-access__subtitle">
-              {mode === 'bootstrap'
-                ? 'Tạo tài khoản Quản trị viên (chủ quán) với mật khẩu bảo mật cho lần sử dụng đầu tiên.'
-                : 'Chọn vai trò, nhập tên đăng nhập và mật khẩu để bắt đầu ca.'}
-            </p>
+            {mode === 'bootstrap' && <p className="staff-access__subtitle">Tạo tài khoản chủ quán cho lần sử dụng đầu tiên.</p>}
           </div>
 
           {activeNotice && !error && (
             <Alert variant="info" title="Phiên làm việc đã khóa" message={activeNotice} />
           )}
 
-          {error && <Alert variant="error" title="Không thể tiếp tục" message={error} />}
+          {error && mode !== 'login' && <Alert variant="error" title="Không thể tiếp tục" message={error} />}
 
           {mode === 'loading' ? (
             <div className="staff-access__loading" role="status" aria-live="polite" aria-busy="true">
@@ -355,30 +355,6 @@ export function StaffAccess({
                   aria-label="Chọn vai trò đăng nhập"
                 >
                   <button
-                    ref={adminTabRef}
-                    id="staff-access-tab-admin"
-                    type="button"
-                    role="tab"
-                    aria-selected={roleTab === 'ADMIN'}
-                    aria-controls={activePanelId}
-                    tabIndex={roleTab === 'ADMIN' ? 0 : -1}
-                    disabled={busy}
-                    className={`staff-access__role-tab ${roleTab === 'ADMIN' ? 'is-active' : ''}`}
-                    onClick={() => handleSwitchRoleTab('ADMIN')}
-                    onKeyDown={(event) => {
-                      if (event.key === 'ArrowRight' || event.key === 'End') {
-                        event.preventDefault();
-                        handleSwitchRoleTab('STAFF', true);
-                      }
-                    }}
-                  >
-                    <ShieldCheck size={20} strokeWidth={1.75} aria-hidden="true" />
-                    <span>
-                      <strong>Quản trị viên</strong>
-                      <small>Quản lý cửa hàng</small>
-                    </span>
-                  </button>
-                  <button
                     ref={staffTabRef}
                     id="staff-access-tab-staff"
                     type="button"
@@ -390,17 +366,35 @@ export function StaffAccess({
                     className={`staff-access__role-tab ${roleTab === 'STAFF' ? 'is-active' : ''}`}
                     onClick={() => handleSwitchRoleTab('STAFF')}
                     onKeyDown={(event) => {
-                      if (event.key === 'ArrowLeft' || event.key === 'Home') {
+                      if (event.key === 'ArrowLeft' || event.key === 'ArrowRight' || event.key === 'End') {
                         event.preventDefault();
                         handleSwitchRoleTab('ADMIN', true);
                       }
                     }}
                   >
                     <UsersRound size={20} strokeWidth={1.75} aria-hidden="true" />
-                    <span>
-                      <strong>Nhân viên</strong>
-                      <small>Bán hàng tại quầy</small>
-                    </span>
+                    <span>Nhân viên</span>
+                  </button>
+                  <button
+                    ref={adminTabRef}
+                    id="staff-access-tab-admin"
+                    type="button"
+                    role="tab"
+                    aria-selected={roleTab === 'ADMIN'}
+                    aria-controls={activePanelId}
+                    tabIndex={roleTab === 'ADMIN' ? 0 : -1}
+                    disabled={busy}
+                    className={`staff-access__role-tab ${roleTab === 'ADMIN' ? 'is-active' : ''}`}
+                    onClick={() => handleSwitchRoleTab('ADMIN')}
+                    onKeyDown={(event) => {
+                      if (event.key === 'ArrowRight' || event.key === 'ArrowLeft' || event.key === 'Home') {
+                        event.preventDefault();
+                        handleSwitchRoleTab('STAFF', true);
+                      }
+                    }}
+                  >
+                    <ShieldCheck size={20} strokeWidth={1.75} aria-hidden="true" />
+                    <span>Quản trị viên</span>
                   </button>
                 </div>
               )}
@@ -460,11 +454,6 @@ export function StaffAccess({
                       inputRef={staffIdRef}
                       label="Tên đăng nhập"
                       leadingIcon={<UserRound size={16} strokeWidth={1.75} />}
-                      placeholder={
-                        roleTab === 'ADMIN'
-                          ? 'Nhập tên đăng nhập Admin…'
-                          : 'Nhập tên đăng nhập nhân viên…'
-                      }
                       value={staffId}
                       error={fieldErrors.staffId}
                       disabled={busy}
@@ -481,14 +470,30 @@ export function StaffAccess({
                     />
                   )}
 
-                  <div className="staff-access__pin-row">
                     <Input
+                      trailingAction={
+                        <button
+                          type="button"
+                          className="staff-access__pin-toggle"
+                          disabled={busy}
+                          aria-label={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                          aria-pressed={showPassword}
+                          title={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                          onClick={() => setShowPassword((v) => !v)}
+                        >
+                          {showPassword ? (
+                            <EyeOff size={18} strokeWidth={1.75} aria-hidden="true" />
+                          ) : (
+                            <Eye size={18} strokeWidth={1.75} aria-hidden="true" />
+                          )}
+                        </button>
+                      }
                       inputRef={passwordRef}
                       label={mode === 'bootstrap' ? 'Mật khẩu Quản trị viên' : 'Mật khẩu'}
                       leadingIcon={<LockKeyhole size={16} strokeWidth={1.75} />}
-                      placeholder="Nhập mật khẩu…"
+                      placeholder={mode === 'bootstrap' ? 'Nhập mật khẩu…' : undefined}
                       helperText={
-                        fieldErrors.password
+                        (fieldErrors.password || mode !== 'bootstrap')
                           ? undefined
                           : 'Yêu cầu chữ hoa, chữ thường, số và ký tự đặc biệt.'
                       }
@@ -505,22 +510,6 @@ export function StaffAccess({
                       maxLength={64}
                       required
                     />
-                    <button
-                      type="button"
-                      className="staff-access__pin-toggle"
-                      disabled={busy}
-                      aria-label={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
-                      aria-pressed={showPassword}
-                      title={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
-                      onClick={() => setShowPassword((v) => !v)}
-                    >
-                      {showPassword ? (
-                        <EyeOff size={18} strokeWidth={1.75} aria-hidden="true" />
-                      ) : (
-                        <Eye size={18} strokeWidth={1.75} aria-hidden="true" />
-                      )}
-                    </button>
-                  </div>
 
                   {mode === 'bootstrap' && (
                     <div className="staff-access__bootstrap-extra">
@@ -583,7 +572,7 @@ export function StaffAccess({
                             inputRef={initialStaffPasswordRef}
                             label="Mật khẩu nhân viên"
                             name="initialStaffPassword"
-                            placeholder="Ví dụ: Staff@123…"
+                            placeholder="Nhập mật khẩu nhân viên…"
                             type={showPassword ? 'text' : 'password'}
                             value={initialStaffPassword}
                             error={fieldErrors.initialStaffPassword}
@@ -607,6 +596,9 @@ export function StaffAccess({
                     </div>
                   )}
 
+                  {mode === 'login' && error && (
+                    <Alert variant="error" title="Chưa đăng nhập được" message={error} />
+                  )}
                   <Button
                     type="submit"
                     variant="primary"
@@ -615,13 +607,6 @@ export function StaffAccess({
                     disabled={busy}
                     loading={busy}
                     loadingText="Đang xác thực…"
-                    leadingIcon={
-                      mode === 'bootstrap' || roleTab === 'ADMIN' ? (
-                        <ShieldCheck size={18} strokeWidth={1.75} aria-hidden="true" />
-                      ) : (
-                        <UsersRound size={18} strokeWidth={1.75} aria-hidden="true" />
-                      )
-                    }
                   >
                     {mode === 'bootstrap' ? 'Tạo tài khoản và đăng nhập' : 'Đăng nhập'}
                   </Button>
@@ -630,20 +615,16 @@ export function StaffAccess({
             </>
           )}
 
-          <div className="staff-access__help">
-            <strong>Quên mật khẩu?</strong>
+          {mode === 'login' && <details className="staff-access__help">
+            <summary>Quên mật khẩu?</summary>
             <span>
-              {roleTab === 'STAFF' && mode === 'login'
+              {roleTab === 'STAFF'
                 ? 'Nhờ Quản trị viên đăng nhập và đặt lại mật khẩu trong mục Nhân viên.'
                 : 'Quản trị viên khác có thể đặt lại mật khẩu trong mục Nhân viên, hoặc liên hệ người thiết lập hệ thống.'}
             </span>
-          </div>
+          </details>}
         </section>
       </div>
-
-      <footer className="staff-access__footer">
-        <span translate="no">BrewPOS</span> · Hệ thống bán hàng tại quầy
-      </footer>
     </main>
   );
 }

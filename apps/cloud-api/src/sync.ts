@@ -61,7 +61,11 @@ async function validateEvent(value: unknown, deviceId: string): Promise<Validate
     || payload.currency !== "VND"
     || typeof payload.event_type !== "string" || !allowedTypes.has(payload.event_type)
     || typeof payload.amount_vnd !== "number" || !Number.isSafeInteger(payload.amount_vnd)
-    || payload.amount_vnd <= 0 || payload.amount_vnd > 1000000000) return null;
+    || payload.amount_vnd < 0 || payload.amount_vnd > 1000000000) return null;
+  // 0 ₫ is only a cash sale whose itemised snapshot is fully discounted (bill paid with loyalty points).
+  // QR sales, refunds and cash movements must still carry money.
+  const zeroTotal = payload.amount_vnd === 0;
+  if (zeroTotal && (payload.event_type !== "CASH_SALE" || payload.order_snapshot === undefined)) return null;
   let orderId: string | undefined;
   let orderCode: string | undefined;
   let snapshotJson: string | undefined;
@@ -105,6 +109,14 @@ async function validateEvent(value: unknown, deviceId: string): Promise<Validate
         sum += Number(line.line_total_vnd);
       }
       if (sum !== snapshot.subtotal_vnd) return null;
+      // loyalty_redeem_vnd (owner decision 2026-12-16) is the part of discount_vnd paid with points.
+      // Optional on paid orders (0 ≤ value ≤ discount); required on a 0 ₫ order, where points must pay
+      // the whole bill: a promotion plus points reaching 0 ₫ is refused.
+      if (snapshot.loyalty_redeem_vnd !== undefined
+        && (!Number.isSafeInteger(snapshot.loyalty_redeem_vnd) || Number(snapshot.loyalty_redeem_vnd) < 0
+          || Number(snapshot.loyalty_redeem_vnd) > Number(snapshot.discount_vnd))) return null;
+      if (zeroTotal && (Number(snapshot.subtotal_vnd) <= 0 || snapshot.discount_vnd !== snapshot.subtotal_vnd
+        || snapshot.loyalty_redeem_vnd !== snapshot.subtotal_vnd)) return null;
       if (snapshot.service_mode !== undefined) {
         if (snapshot.service_mode !== "DINE_IN" && snapshot.service_mode !== "TAKEAWAY" && snapshot.service_mode !== "UNKNOWN") return null;
         serviceMode = snapshot.service_mode;
@@ -174,10 +186,13 @@ async function storeOne(db: D1Database, event: ValidatedEvent, deviceId: string)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)`,
       ).bind(event.event_id, deviceId, event.idempotency_key, event.payload_hash, event.payload_json,
         event.event_type, event.amount_vnd, event.business_date),
-      db.prepare(
-        "INSERT INTO financial_ledger_entries (event_id, event_type, amount_vnd) VALUES (?1, ?2, ?3)",
-      ).bind(event.event_id, event.event_type, event.amount_vnd),
     ];
+    // A 0 ₫ order moves no money: it is recorded as an order, never as a ledger (revenue) entry.
+    if (event.amount_vnd > 0) {
+      statements.push(db.prepare(
+        "INSERT INTO financial_ledger_entries (event_id, event_type, amount_vnd) VALUES (?1, ?2, ?3)",
+      ).bind(event.event_id, event.event_type, event.amount_vnd));
+    }
     if (event.order_id && !isRefund) {
       statements.push(db.prepare(
         `INSERT INTO synced_orders (order_id, order_code, event_id, device_id, business_date, status,

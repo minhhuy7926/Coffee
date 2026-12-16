@@ -81,6 +81,36 @@ pub fn is_safe_relative_image_path(raw_path: &str) -> bool {
     folder_ok && file_ok
 }
 
+pub const MAX_CUSTOM_IMAGE_DATA_URL_LEN: usize = 350_000;
+
+/// Allows either bundled relative photodata paths (`images/<cat>/<file>.jpg`)
+/// or bounded offline raster image data URLs (`jpeg`, `png`, `webp`) uploaded by staff.
+pub fn is_safe_product_image_path(raw_path: &str) -> bool {
+    is_safe_relative_image_path(raw_path) || is_safe_custom_image_data_url(raw_path)
+}
+
+fn is_safe_custom_image_data_url(raw_path: &str) -> bool {
+    let trimmed = raw_path.trim();
+    if trimmed.len() > MAX_CUSTOM_IMAGE_DATA_URL_LEN {
+        return false;
+    }
+    let payload = trimmed
+        .strip_prefix("data:image/jpeg;base64,")
+        .or_else(|| trimmed.strip_prefix("data:image/jpg;base64,"))
+        .or_else(|| trimmed.strip_prefix("data:image/png;base64,"))
+        .or_else(|| trimmed.strip_prefix("data:image/webp;base64,"));
+    let Some(base64_body) = payload else {
+        return false;
+    };
+    !base64_body.is_empty()
+        && base64_body.bytes().all(|b| {
+            matches!(
+                b,
+                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'+' | b'/' | b'='
+            )
+        })
+}
+
 pub fn ensure_initial_catalog_seeded(conn: &mut Connection) -> Result<SeedOutcome, StorageError> {
     seed_catalog_from_json(conn, PHOTODATA_MANIFEST_JSON)
 }
@@ -317,4 +347,38 @@ fn validate_manifest_seed(manifest: &ManifestSeed) -> Result<(), StorageError> {
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn product_image_path_accepts_photodata_and_safe_raster_data_urls() {
+        assert!(is_safe_product_image_path("images/coffee/den_da.jpg"));
+        assert!(is_safe_product_image_path(
+            "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQ=="
+        ));
+        assert!(is_safe_product_image_path(
+            "data:image/png;base64,iVBORw0KGgoAAAANSUhEUg=="
+        ));
+        assert!(is_safe_product_image_path(
+            "data:image/webp;base64,UklGRh4AAABXRUJQVlA4"
+        ));
+    }
+
+    #[test]
+    fn product_image_path_rejects_svg_remote_urls_and_oversized_data_urls() {
+        assert!(!is_safe_product_image_path(
+            "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4="
+        ));
+        assert!(!is_safe_product_image_path("https://example.com/a.jpg"));
+        assert!(!is_safe_product_image_path("../secret.jpg"));
+        assert!(!is_safe_product_image_path("data:image/jpeg;base64,"));
+        let oversized = format!(
+            "data:image/jpeg;base64,{}",
+            "A".repeat(MAX_CUSTOM_IMAGE_DATA_URL_LEN)
+        );
+        assert!(!is_safe_product_image_path(&oversized));
+    }
 }

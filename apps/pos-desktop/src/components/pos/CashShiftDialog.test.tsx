@@ -31,9 +31,17 @@ describe('BP-12 cash shift reconciliation UI', () => {
     render(<CashShiftDialog open onClose={() => {}} service={service} />);
     const dialog = screen.getByRole('dialog', { name: 'Ca tiền mặt' });
     expect(await within(dialog).findByText('Tiền mặt kỳ vọng')).toBeInTheDocument();
-    expect(within(dialog).getByText(/270\.000/)).toBeInTheDocument();
+    expect(within(dialog).getByText('Tiền mặt kỳ vọng').closest('div')).toHaveTextContent(/270\.000/);
     expect(within(dialog).getByText('Chuyển khoản đã xác nhận (ngoài két)')).toBeInTheDocument();
-    fireEvent.change(within(dialog).getByLabelText('Tiền thực đếm (VND)'), { target: { value: '260000' } });
+    // Owner 16/12/2026: counted cash comes only from the note count (1×200.000 + 1×50.000 + 1×10.000 = 260.000).
+    expect(within(dialog).getByLabelText('Tiền thực đếm (VND)')).toHaveAttribute('readonly');
+    fireEvent.change(within(dialog).getByLabelText('Số tờ mệnh giá 200.000 đồng'), { target: { value: '1' } });
+    fireEvent.change(within(dialog).getByLabelText('Số tờ mệnh giá 50.000 đồng'), { target: { value: '1' } });
+    fireEvent.change(within(dialog).getByLabelText('Số tờ mệnh giá 10.000 đồng'), { target: { value: '1' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Đóng ca & lưu kết quả' }));
+    expect(within(dialog).getByText(/Vui lòng nhập người nhận bàn giao/)).toBeInTheDocument();
+    expect(closeShift).not.toHaveBeenCalled();
+    fireEvent.change(within(dialog).getByLabelText(/Người nhận bàn giao/), { target: { value: 'Chủ quán' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Đóng ca & lưu kết quả' }));
     expect(within(dialog).getByText(/Hãy ghi chú trước khi chốt ca/)).toBeInTheDocument();
     expect(closeShift).not.toHaveBeenCalled();
@@ -42,7 +50,9 @@ describe('BP-12 cash shift reconciliation UI', () => {
     expect(await within(dialog).findByText('Đã chốt ca')).toBeInTheDocument();
     expect(within(dialog).getByText(/Chênh lệch: -10\.000/)).toBeInTheDocument();
     expect(closeShift).toHaveBeenCalledWith(expect.objectContaining({
-      shift_id: 'shift-test', counted_cash_vnd: 260000, note: 'Thiếu 10.000đ',
+      shift_id: 'shift-test',
+      counted_cash_vnd: 260000,
+      note: 'Thiếu 10.000đ · Người nhận bàn giao: Chủ quán (thực tế trong két)',
     }));
   });
 
@@ -58,7 +68,8 @@ describe('BP-12 cash shift reconciliation UI', () => {
       recordMovement: vi.fn(async () => 'event-test'),
       closeShift,
     };
-    render(<CashShiftDialog open onClose={() => {}} service={service} canManageCash={false} />);
+    const onLogout = vi.fn();
+    render(<CashShiftDialog open onClose={() => {}} service={service} canManageCash={false} onLogoutAfterClose={onLogout} />);
     const dialog = screen.getByRole('dialog', { name: 'Ca tiền mặt' });
     await within(dialog).findByText('Tiền mặt kỳ vọng');
 
@@ -67,11 +78,16 @@ describe('BP-12 cash shift reconciliation UI', () => {
     fireEvent.change(within(dialog).getByLabelText('Số tờ mệnh giá 50.000 đồng'), { target: { value: '1' } });
     fireEvent.change(within(dialog).getByLabelText('Số tờ mệnh giá 20.000 đồng'), { target: { value: '1' } });
 
-    expect(within(dialog).getByLabelText('Tiền thực đếm (VND)')).toHaveValue('270000');
+    expect((within(dialog).getByLabelText('Tiền thực đếm (VND)') as HTMLInputElement).value).toMatch(/^270\.000/);
+    fireEvent.change(within(dialog).getByLabelText(/Người nhận bàn giao/), { target: { value: 'Thu ngân ca tối' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Đóng ca & lưu kết quả' }));
     expect(await within(dialog).findByText('Đã chốt ca')).toBeInTheDocument();
     expect(closeShift).toHaveBeenCalledWith(expect.objectContaining({
       shift_id: 'shift-test', counted_cash_vnd: 270000,
     }));
+    // Staff cannot reopen from here: the only way on is to sign out for the next cashier.
+    expect(within(dialog).queryByRole('button', { name: 'Mở ca mới' })).not.toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Đăng xuất' }));
+    expect(onLogout).toHaveBeenCalledTimes(1);
   });
 });

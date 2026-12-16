@@ -3,6 +3,7 @@ import {
   CategorySidebar,
   CashShiftDialog,
   LabelQueueDialog,
+  MemberCardDialog,
   MenuManagerDialog,
   PrintQueueDialog,
   SalesHistoryDialog,
@@ -14,10 +15,12 @@ import {
   ProductCatalog,
   ProductCustomizeDialog,
   UnpaidOrdersDialog,
+  type CheckoutFlowStep,
   type CheckoutSuccessResult,
   type CustomizeResult,
   type OrderSaveNotice,
   type PreparedQrOrder,
+  type ReceiptLinePreview,
   type SepayCheckoutCheckResult,
 } from '../components/pos';
 import {
@@ -28,6 +31,7 @@ import {
   isTauriRuntime,
   loadCatalogFromSqlite,
   loadMenuCacheStatus,
+  photodataMenu,
   subscribeMenuCacheUpdates,
   type DemoAvailabilityStatus,
   type LoadedCatalog,
@@ -35,6 +39,16 @@ import {
   type MenuCategory,
   type MenuItem,
 } from '../data/menu';
+import {
+  createDemoLoyaltyService,
+  loyaltyRuleNotice,
+  sqliteLoyaltyService,
+  type LoyaltyCustomerDto,
+  type LoyaltyOrderSelectionDto,
+  type LoyaltyRuleDto,
+  type LoyaltyServicePort,
+  type LoyaltySyncStatusDto,
+} from '../data/loyalty';
 import {
   confirmCashPaymentInSqlite,
   confirmQrPaymentInSqlite,
@@ -51,26 +65,11 @@ import {
   type OrderDetailDto,
   type OrderServiceSelection,
   type OrderSummaryDto,
+  type SalesHistorySummaryDto,
   type SaveOrderInputDto,
 } from '../data/orders';
-import {
-  EMPTY_TABLE_CACHE_STATUS,
-  loadTableCacheStatus,
-  subscribeTableCacheUpdates,
-  type TableCacheStatusDto,
-} from '../data/tables/tableService';
+import type { TableCacheStatusDto } from '../data/tables/tableService';
 import type { LabelPrintJobDto } from '../data/printing/labelService';
-import {
-  createPayosQrLink as createPayosQrLinkViaTauri,
-  EMPTY_PAYOS_STATUS,
-  getPayosStatus,
-  verifyPayosQrPayment as verifyPayosQrPaymentViaTauri,
-  type CreatePayosQrInputDto,
-  type PayosConfigStatusDto,
-  type PayosQrPaymentLinkDto,
-  type VerifyPayosQrInputDto,
-  type VerifyPayosQrResultDto,
-} from '../data/payments/payosService';
 import {
   EMPTY_SEPAY_STATUS,
   getSepayStatus,
@@ -92,6 +91,7 @@ import {
 import {
   addCartItem,
   calculateCartTotal,
+  calculateLineTotal,
   CartDomainError,
   clearCart,
   createEmptyCart,
@@ -124,12 +124,6 @@ export interface OrderServicePort {
   readonly verifySepayQrPayment?: (
     input: VerifySepayQrInputDto,
   ) => Promise<VerifySepayQrResultDto>;
-  readonly createPayosQrLink?: (
-    input: CreatePayosQrInputDto,
-  ) => Promise<PayosQrPaymentLinkDto>;
-  readonly verifyPayosQrPayment?: (
-    input: VerifyPayosQrInputDto,
-  ) => Promise<VerifyPayosQrResultDto>;
 }
 
 const DEFAULT_ORDER_SERVICE: OrderServicePort = {
@@ -139,21 +133,46 @@ const DEFAULT_ORDER_SERVICE: OrderServicePort = {
   confirmCashPayment: confirmCashPaymentInSqlite,
   confirmQrPayment: confirmQrPaymentInSqlite,
   verifySepayQrPayment: verifySepayQrPaymentViaTauri,
-  createPayosQrLink: createPayosQrLinkViaTauri,
-  verifyPayosQrPayment: verifyPayosQrPaymentViaTauri,
 };
 
 const BACKUP_PREVIEW_SERVICE: BackupServicePort = {
-  getHealth: async () => ({ status: 'NOT_CONFIGURED', destination: null, last_backup_id: null,
-    last_backup_at: null, last_backup_at_epoch: null, last_error: null, same_volume: null,
-    physical_drive_verified: false }),
-  configure: async () => { throw new Error('Bản xem trước không thể cấu hình sao lưu.'); },
-  run: async () => { throw new Error('Bản xem trước không thể sao lưu.'); },
-  restorePreview: async () => { throw new Error('Bản xem trước không thể phục hồi.'); },
-  getEncryptionStatus: async () => ({ armed_for_this_launch: false, status: 'PASSPHRASE_REQUIRED',
-    last_encrypted_backup_id: null, last_error: null, cloud_status: 'R2_NOT_CONFIGURED',
-    cloud_last_uploaded_id: null, cloud_last_error: null }),
-  armEncryption: async () => { throw new Error('Bản xem trước không thể bật mã hóa.'); },
+  getHealth: async () => ({
+    status: 'NOT_CONFIGURED',
+    destination: null,
+    last_backup_id: null,
+    last_backup_at: null,
+    last_backup_at_epoch: null,
+    last_error: null,
+    same_volume: null,
+    physical_drive_verified: false,
+  }),
+  configure: async () => {
+    throw new Error('Bản xem trước không thể cấu hình sao lưu.');
+  },
+  run: async () => {
+    throw new Error('Bản xem trước không thể sao lưu.');
+  },
+  restorePreview: async () => {
+    throw new Error('Bản xem trước không thể phục hồi.');
+  },
+  getEncryptionStatus: async () => ({
+    armed_for_this_launch: false,
+    status: 'PASSPHRASE_REQUIRED',
+    last_encrypted_backup_id: null,
+    last_error: null,
+    cloud_status: 'R2_NOT_CONFIGURED',
+    cloud_last_uploaded_id: null,
+    cloud_last_error: null,
+  }),
+  armEncryption: async () => {
+    throw new Error('Bản xem trước không thể bật mã hóa.');
+  },
+};
+
+const UNIFIED_SERVICE_SELECTION: OrderServiceSelection = {
+  serviceMode: 'TAKEAWAY',
+  tableId: null,
+  tableNameSnapshot: '',
 };
 
 export interface POSShellPageProps {
@@ -175,21 +194,68 @@ export interface POSShellPageProps {
   readonly labelMarkPreviewedFn?: (labelJobId: string) => Promise<LabelPrintJobDto>;
   readonly orderService?: OrderServicePort;
   readonly shiftService?: CashShiftServicePort;
+  readonly loyaltyService?: LoyaltyServicePort;
+  readonly loyaltyRulesOverride?: LoyaltyRuleDto | null;
+  readonly loyaltySyncOverride?: LoyaltySyncStatusDto | null;
+  readonly salesHistoryLoader?: () => Promise<SalesHistorySummaryDto>;
+  readonly orderDetailLoader?: (orderId: string) => Promise<OrderDetailDto>;
   readonly operatorName?: string;
   readonly onLock?: () => void;
   readonly onOpenAdminHome?: () => void;
   readonly onManageStaff?: () => void;
   readonly onOpenBackup?: () => void;
   readonly operatorRole?: 'STAFF' | 'ADMIN';
-  readonly payosStatusOverride?: PayosConfigStatusDto;
   readonly sepayStatusOverride?: SepayConfigStatusDto;
 }
+
+type DemoLoyaltyMode =
+  | 'prompt'
+  | 'lookup'
+  | 'zero'
+  | 'receipt'
+  | 'member'
+  | 'no-rules'
+  | 'offline';
 
 function readUrlOption(param: string): string | null {
   if (!import.meta.env.DEV || typeof window === 'undefined') {
     return null;
   }
   return new URLSearchParams(window.location.search).get(param);
+}
+
+function readDemoLoyaltyMode(): DemoLoyaltyMode | null {
+  const raw = readUrlOption('demoLoyalty');
+  if (
+    raw === 'prompt' ||
+    raw === 'lookup' ||
+    raw === 'zero' ||
+    raw === 'receipt' ||
+    raw === 'member' ||
+    raw === 'no-rules' ||
+    raw === 'offline'
+  ) {
+    return raw;
+  }
+  return null;
+}
+
+function createSampleZeroCart(): CartState {
+  const sampleItem =
+    photodataMenu.items.find((item) => item.id === 'coffee_01') ?? photodataMenu.items[0];
+  let cart = createEmptyCart('ORD-0030');
+  if (sampleItem) {
+    cart = addCartItem(cart, {
+      productId: sampleItem.id,
+      productName: sampleItem.name,
+      imageSrc: sampleItem.imageSrc,
+      basePriceVnd: 30000,
+      quantity: 1,
+      size: null,
+      soldOutDemo: false,
+    });
+  }
+  return cart;
 }
 
 function resolveInitialCategory(
@@ -210,7 +276,13 @@ function resolveInitialSearch(requested: string | undefined): string {
   return requested ?? readUrlOption('q') ?? '';
 }
 
-function resolveInitialCart(requestedSeed?: DemoCartSeedPreset): CartState {
+function resolveInitialCart(
+  requestedSeed?: DemoCartSeedPreset,
+  demoLoyalty?: DemoLoyaltyMode | null,
+): CartState {
+  if (demoLoyalty) {
+    return createSampleZeroCart();
+  }
   const seed = requestedSeed ?? readUrlOption('demoCart');
   if (seed === 'single' || seed === 'many' || seed === 'tc07') {
     return createSeededDemoCart(seed);
@@ -229,8 +301,36 @@ function resolveInitialClearDialogOpen(cart: CartState): boolean {
   return readUrlOption('demoDialog') === 'clear' && cart.lines.length > 0;
 }
 
-function resolveInitialCheckoutDialogOpen(cart: CartState): boolean {
+function resolveInitialCheckoutDialogOpen(
+  cart: CartState,
+  demoLoyalty?: DemoLoyaltyMode | null,
+): boolean {
+  if (
+    demoLoyalty === 'prompt' ||
+    demoLoyalty === 'lookup' ||
+    demoLoyalty === 'zero' ||
+    demoLoyalty === 'receipt' ||
+    demoLoyalty === 'no-rules'
+  ) {
+    return true;
+  }
   return readUrlOption('demoDialog') === 'checkout' && cart.lines.length > 0;
+}
+
+function mapCartLinesToReceiptPreview(lines: readonly CartLine[]): ReceiptLinePreview[] {
+  return lines.map((line) => ({
+    lineId: line.lineId,
+    productName: line.productName,
+    quantity: line.quantity,
+    lineTotalVnd: calculateLineTotal(
+      line.basePriceVnd,
+      line.quantity,
+      line.size,
+      line.modifiers,
+    ),
+    sizeLabel: line.size?.label ?? null,
+    modifierNames: line.modifiers.map((m) => ((m.quantity ?? 1) > 1 ? `${m.name} ×${m.quantity}` : m.name)),
+  }));
 }
 
 export function POSShellPage({
@@ -246,21 +346,82 @@ export function POSShellPage({
   menuCacheLoader = loadMenuCacheStatus,
   menuCachePollMs = 15_000,
   menuCacheStatusOverride,
-  tableCacheLoader = loadTableCacheStatus,
-  tableCacheStatusOverride,
   labelJobsLoader,
   labelMarkPreviewedFn,
   orderService = DEFAULT_ORDER_SERVICE,
   shiftService = sqliteCashShiftService,
+  loyaltyService,
+  loyaltyRulesOverride,
+  loyaltySyncOverride,
+  salesHistoryLoader,
+  orderDetailLoader,
   operatorName,
   onLock,
   onOpenAdminHome,
   onManageStaff,
   onOpenBackup,
   operatorRole,
-  payosStatusOverride,
   sepayStatusOverride,
 }: POSShellPageProps) {
+  const demoLoyaltyMode = useMemo(() => (isTauriRuntime() ? null : readDemoLoyaltyMode()), []);
+
+  const demoOrderService = useMemo<OrderServicePort | null>(() => {
+    if (!demoLoyaltyMode || orderService !== DEFAULT_ORDER_SERVICE) return null;
+    return {
+      saveOrder: async (input) => ({
+        order_id: input.order_id ?? 'ord-demo-0030',
+        order_code: 'ORD-0030',
+        status: 'OPEN',
+        revision: (input.expected_revision ?? 0) + 1,
+        currency: 'VND',
+        line_count: input.lines.length,
+        total_quantity: input.lines.reduce((sum, l) => sum + l.quantity, 0),
+        subtotal_vnd: 30000,
+        discount_vnd: input.discount_vnd,
+        total_vnd: 30000 - input.discount_vnd,
+        note: input.note,
+        service_mode: input.service_mode ?? 'TAKEAWAY',
+        table_id: input.table_id ?? null,
+        table_name_snapshot: '',
+        client_save_key: input.client_save_key,
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+        lines: [],
+      }),
+      listUnpaidOrders: async () => [],
+      getOrderDetail: async () => {
+        throw new Error('Không dùng trong chế độ xem trước.');
+      },
+      confirmCashPayment: async (input) => ({
+        payment_id: 'pay-demo-0030',
+        order_id: input.order_id,
+        order_revision: input.expected_revision + 1,
+        amount_vnd: input.tendered_vnd === 0 ? 0 : 30000,
+        tendered_vnd: input.tendered_vnd,
+        change_vnd: 0,
+        ledger_event_id: 'evt-demo-0030',
+        outbox_status: 'PENDING_SYNC',
+      }),
+    };
+  }, [demoLoyaltyMode, orderService]);
+
+  const effectiveOrderService = demoOrderService ?? orderService;
+
+  const effectiveLoyaltyService = useMemo<LoyaltyServicePort | null>(() => {
+    if (loyaltyService) return loyaltyService;
+    if (isTauriRuntime()) return sqliteLoyaltyService;
+    if (demoLoyaltyMode) {
+      return createDemoLoyaltyService(
+        demoLoyaltyMode === 'no-rules'
+          ? 'no-rules'
+          : demoLoyaltyMode === 'offline'
+            ? 'offline'
+            : 'standard',
+      );
+    }
+    return null;
+  }, [demoLoyaltyMode, loyaltyService]);
+
   const hasExplicitSource =
     categoriesOverride !== undefined ||
     itemsOverride !== undefined ||
@@ -273,7 +434,23 @@ export function POSShellPage({
   );
   const [sqliteError, setSqliteError] = useState<string | undefined>(errorMessage);
   const [reloadNonce, setReloadNonce] = useState<number>(0);
-  const [cloudSyncIndicator, setCloudSyncIndicator] = useState<CloudSyncIndicatorDto | null>(null);
+  const [cloudSyncIndicator, setCloudSyncIndicator] = useState<CloudSyncIndicatorDto | null>(() =>
+    demoLoyaltyMode === 'offline'
+      ? {
+          configured: true,
+          autoSyncEnabled: true,
+          inFlight: false,
+          pendingCount: 2,
+          pendingShiftCount: 0,
+          syncedCount: 3,
+          failedCount: 0,
+          conflictCount: 0,
+          lastSyncAt: null,
+          lastShiftSyncAt: null,
+          lastError: 'Mất kết nối Cloud · Đang lưu trên SQLite cục bộ',
+        }
+      : null,
+  );
   const [menuCacheStatus, setMenuCacheStatus] = useState<MenuCacheStatusDto | null>(() =>
     !isTauriRuntime() && readUrlOption('demoMenuStale') === '1'
       ? {
@@ -285,10 +462,81 @@ export function POSShellPage({
       : null,
   );
 
+  const [loyaltyRules, setLoyaltyRules] = useState<LoyaltyRuleDto | null>(() => {
+    if (loyaltyRulesOverride !== undefined) return loyaltyRulesOverride;
+    if (
+      demoLoyaltyMode === 'prompt' ||
+      demoLoyaltyMode === 'lookup' ||
+      demoLoyaltyMode === 'zero' ||
+      demoLoyaltyMode === 'receipt' ||
+      demoLoyaltyMode === 'member' ||
+      demoLoyaltyMode === 'offline'
+    ) {
+      return {
+        rule_version: 1,
+        earn_unit_vnd: 10000,
+        point_value_vnd: 500,
+        min_redeem_points: 20,
+        max_redeem_percent: 100,
+        expiry_months: 12,
+      };
+    }
+    return null;
+  });
+  const [rulesNotice, setRulesNotice] = useState<string | null>(
+    () =>
+      loyaltyRulesOverride === null || demoLoyaltyMode === 'no-rules'
+        ? loyaltyRuleNotice({ status: 'not_configured', rule: null })
+        : null,
+  );
+  const [loyaltySyncStatus, setLoyaltySyncStatus] = useState<LoyaltySyncStatusDto | null>(() => {
+    if (loyaltySyncOverride !== undefined) return loyaltySyncOverride;
+    if (demoLoyaltyMode === 'offline') {
+      return {
+        pending: 2,
+        acknowledged: 3,
+        rejected: 0,
+        needs_reconciliation: 0,
+        rules_configured: true,
+      };
+    }
+    return null;
+  });
+
+  const latestRulesRequest = useRef(0);
+  const refreshLoyaltyConfigAndSync = useCallback(async () => {
+    if (!effectiveLoyaltyService) return;
+    const request = ++latestRulesRequest.current;
+    if (loyaltyRulesOverride === undefined) {
+      try {
+        const state = await effectiveLoyaltyService.getRules();
+        if (request !== latestRulesRequest.current) return;
+        setLoyaltyRules(state.rule);
+        setRulesNotice(loyaltyRuleNotice(state));
+      } catch {
+        if (request !== latestRulesRequest.current) return;
+        setLoyaltyRules(null);
+        setRulesNotice(loyaltyRuleNotice({ status: 'unavailable', rule: null }));
+      }
+    }
+    if (loyaltySyncOverride === undefined) {
+      try {
+        const sync = await effectiveLoyaltyService.getSyncStatus();
+        setLoyaltySyncStatus(sync);
+      } catch {
+        // Non-fatal
+      }
+    }
+  }, [effectiveLoyaltyService, loyaltyRulesOverride, loyaltySyncOverride]);
+
+  useEffect(() => {
+    void refreshLoyaltyConfigAndSync();
+  }, [refreshLoyaltyConfigAndSync]);
+
   useEffect(() => {
     if (!isTauriRuntime()) return;
     let cancelled = false;
-    const refreshIndicator = () => {
+    const refreshIndicator = (includeLoyalty = true) => {
       void getCloudSyncIndicator()
         .then((indicator) => {
           if (!cancelled) setCloudSyncIndicator(indicator);
@@ -296,14 +544,15 @@ export function POSShellPage({
         .catch(() => {
           // Non-fatal: offline or locked session keeps last known honest state
         });
+      if (includeLoyalty) void refreshLoyaltyConfigAndSync();
     };
-    refreshIndicator();
+    refreshIndicator(false);
     const timer = window.setInterval(refreshIndicator, 15_000);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, []);
+  }, [refreshLoyaltyConfigAndSync]);
 
   const appliedMenuRevisionRef = useRef<number | null>(null);
   const handleMenuStatusObserved = useCallback(
@@ -317,7 +566,6 @@ export function POSShellPage({
         prevRevision !== null &&
         next.applied_revision > prevRevision
       ) {
-        // Silently refresh catalog display from SQLite without flashing skeletons or mutating open cart snapshots.
         void catalogLoader()
           .then((loaded) => {
             setSqliteCatalog(loaded);
@@ -453,7 +701,9 @@ export function POSShellPage({
     resolveInitialSearch(initialSearchQuery),
   );
 
-  const [cart, setCart] = useState<CartState>(() => resolveInitialCart(demoCartSeed));
+  const [cart, setCart] = useState<CartState>(() =>
+    resolveInitialCart(demoCartSeed, demoLoyaltyMode),
+  );
   const [customizeTarget, setCustomizeTarget] = useState<{
     readonly item: MenuItem;
     readonly editingLine: CartLine | null;
@@ -483,70 +733,94 @@ export function POSShellPage({
     setReloadNonce((n) => n + 1);
   }, []);
   const [clearDialogOpen, setClearDialogOpen] = useState<boolean>(() =>
-    resolveInitialClearDialogOpen(resolveInitialCart(demoCartSeed)),
+    resolveInitialClearDialogOpen(resolveInitialCart(demoCartSeed, demoLoyaltyMode)),
   );
   const [checkoutDialogOpen, setCheckoutDialogOpen] = useState<boolean>(() =>
-    resolveInitialCheckoutDialogOpen(resolveInitialCart(demoCartSeed)),
+    resolveInitialCheckoutDialogOpen(
+      resolveInitialCart(demoCartSeed, demoLoyaltyMode),
+      demoLoyaltyMode,
+    ),
   );
+  const [checkoutInitialStep, setCheckoutInitialStep] = useState<CheckoutFlowStep | undefined>(() => {
+    if (demoLoyaltyMode === 'prompt') return 'loyalty_prompt';
+    if (demoLoyaltyMode === 'lookup') return 'loyalty_lookup';
+    if (demoLoyaltyMode === 'zero' || demoLoyaltyMode === 'no-rules') return 'payment';
+    return undefined;
+  });
+
   const [cashShiftDialogOpen, setCashShiftDialogOpen] = useState(false);
   const [printQueueDialogOpen, setPrintQueueDialogOpen] = useState(false);
   const [labelQueueDialogOpen, setLabelQueueDialogOpen] = useState(false);
-  const [tableCacheStatus, setTableCacheStatus] = useState<TableCacheStatusDto>(
-    () => tableCacheStatusOverride ?? EMPTY_TABLE_CACHE_STATUS,
-  );
-  const [serviceSelection, setServiceSelection] = useState<OrderServiceSelection>({
-    serviceMode: 'TAKEAWAY',
-    tableId: null,
-    tableNameSnapshot: '',
-  });
   const [menuManagerDialogOpen, setMenuManagerDialogOpen] = useState(false);
   const [salesHistoryDialogOpen, setSalesHistoryDialogOpen] = useState(false);
   const [storeSettingsDialogOpen, setStoreSettingsDialogOpen] = useState(false);
   const [tourOpen, setTourOpen] = useState(() => readUrlOption('demoTour') === 'pos');
   const [storeSettings, setStoreSettings] = useState<StoreSettings>(() => loadStoreSettings());
-  const [payosStatus, setPayosStatus] = useState<PayosConfigStatusDto>(
-    () => payosStatusOverride ?? EMPTY_PAYOS_STATUS,
-  );
   const [sepayStatus, setSepayStatus] = useState<SepayConfigStatusDto>(
     () => sepayStatusOverride ?? EMPTY_SEPAY_STATUS,
   );
 
-  useEffect(() => {
-    if (tableCacheStatusOverride) {
-      setTableCacheStatus(tableCacheStatusOverride);
-      return;
-    }
-    const usingDefaultLoader = tableCacheLoader === loadTableCacheStatus;
-    if (usingDefaultLoader && !isTauriRuntime()) {
-      return;
-    }
-    let cancelled = false;
-    const refreshTables = () => {
-      void tableCacheLoader()
-        .then((loaded) => {
-          if (!cancelled && loaded) {
-            setTableCacheStatus(loaded);
-          }
-        })
-        .catch(() => {
-          // Keep cached table list intact on transient IPC failure
-        });
+  // Loyalty state for the active order
+  const [loyaltyDecision, setLoyaltyDecision] = useState<'undecided' | 'declined' | 'attached'>(
+    () => (demoLoyaltyMode === 'zero' || demoLoyaltyMode === 'offline' ? 'attached' : 'undecided'),
+  );
+  const [loyaltyCustomer, setLoyaltyCustomer] = useState<LoyaltyCustomerDto | null>(() =>
+    demoLoyaltyMode === 'zero' || demoLoyaltyMode === 'offline'
+      ? {
+          customer_id: 'demo-cust-a',
+          display_name: 'Khách mẫu A',
+          phone_masked: '09•• ••• 123',
+          balance: 120,
+          cloud_confirmed: demoLoyaltyMode !== 'offline',
+        }
+      : null,
+  );
+  const [loyaltySelection, setLoyaltySelection] = useState<LoyaltyOrderSelectionDto | null>(() =>
+    demoLoyaltyMode === 'zero'
+      ? {
+          order_id: 'ord-demo-0030',
+          customer_id: 'demo-cust-a',
+          redeem_points: 60,
+          redeem_value_vnd: 30000,
+          discount_label: 'Đổi điểm',
+          order_revision: 2,
+          total_vnd: 0,
+        }
+      : null,
+  );
+  const [loyaltyBusy, setLoyaltyBusy] = useState(false);
+  const [loyaltyError, setLoyaltyError] = useState<string | null>(null);
+  const [memberCardCustomerId, setMemberCardCustomerId] = useState<string | null>(() =>
+    demoLoyaltyMode === 'member' ? 'demo-cust-a' : null,
+  );
+  const pendingBackendRedeemClearRef = useRef(false);
+
+  const demoCompletedReceipt = useMemo<CheckoutSuccessResult | null>(() => {
+    if (demoLoyaltyMode !== 'receipt') return null;
+    const sampleCart = createSampleZeroCart();
+    return {
+      orderCode: 'ORD-0030',
+      orderId: 'ord-demo-0030',
+      paymentId: 'pay-demo-0030',
+      method: 'LOYALTY_POINTS',
+      subtotalVnd: 30000,
+      discountVnd: 30000,
+      amountVnd: 0,
+      tenderedVnd: 0,
+      changeVnd: 0,
+      outboxStatus: 'PENDING_SYNC',
+      printStatus: null,
+      serviceMode: 'TAKEAWAY',
+      createdAt: '2026-12-16T10:30:00Z',
+      lines: mapCartLinesToReceiptPreview(sampleCart.lines),
+      loyalty: {
+        customerName: 'Khách mẫu A',
+        phoneMasked: '09•• ••• 123',
+        redeemPoints: 60,
+        redeemValueVnd: 30000,
+      },
     };
-    refreshTables();
-    const unlisten = usingDefaultLoader
-      ? subscribeTableCacheUpdates((next) => {
-          if (!cancelled) {
-            setTableCacheStatus(next);
-          }
-        })
-      : () => {};
-    const timer = window.setInterval(refreshTables, 15_000);
-    return () => {
-      cancelled = true;
-      unlisten();
-      window.clearInterval(timer);
-    };
-  }, [tableCacheLoader, tableCacheStatusOverride]);
+  }, [demoLoyaltyMode]);
 
   useEffect(() => {
     if (!isTauriRuntime()) {
@@ -566,29 +840,6 @@ export function POSShellPage({
       cancelled = true;
     };
   }, []);
-
-  useEffect(() => {
-    if (payosStatusOverride) {
-      setPayosStatus(payosStatusOverride);
-      return;
-    }
-    if (!isTauriRuntime()) {
-      return;
-    }
-    let cancelled = false;
-    void getPayosStatus()
-      .then((next) => {
-        if (!cancelled) {
-          setPayosStatus(next);
-        }
-      })
-      .catch(() => {
-        // Keep default EMPTY_PAYOS_STATUS if session is not initialized or mocked in unit tests.
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [payosStatusOverride]);
 
   useEffect(() => {
     if (sepayStatusOverride) {
@@ -612,12 +863,26 @@ export function POSShellPage({
       cancelled = true;
     };
   }, [sepayStatusOverride]);
+
   const [initialCheckoutTender] = useState<string>(() => readUrlOption('demoTender') ?? '');
   const paymentIdempotencyKeyRef = useRef<string | null>(null);
   const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
 
-  const [activeOrder, setActiveOrder] = useState<ActivePersistedOrderMeta | null>(null);
+  const [activeOrder, setActiveOrder] = useState<ActivePersistedOrderMeta | null>(() =>
+    demoLoyaltyMode === 'zero'
+      ? {
+          orderId: 'ord-demo-0030',
+          orderCode: 'ORD-0030',
+          status: 'OPEN',
+          revision: 2,
+          updatedAt: new Date().toISOString(),
+          serviceMode: 'TAKEAWAY',
+          tableId: null,
+          tableNameSnapshot: '',
+        }
+      : null,
+  );
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState<boolean>(false);
   const [clientSaveKey, setClientSaveKey] = useState<string>(() => createClientSaveKey());
   const pendingCreatePayloadRef = useRef<SaveOrderInputDto | null>(null);
@@ -635,11 +900,19 @@ export function POSShellPage({
     { readonly kind: 'new' } | { readonly kind: 'open'; readonly orderId: string } | null
   >(null);
 
+  const resetLoyaltyOrderState = useCallback(() => {
+    setLoyaltyDecision('undecided');
+    setLoyaltyCustomer(null);
+    setLoyaltySelection(null);
+    setLoyaltyError(null);
+    pendingBackendRedeemClearRef.current = false;
+  }, []);
+
   const refreshUnpaidOrders = useCallback(async () => {
     setUnpaidLoading(true);
     setUnpaidError(null);
     try {
-      const list = await orderService.listUnpaidOrders();
+      const list = await effectiveOrderService.listUnpaidOrders();
       setUnpaidOrders(list);
     } catch (err) {
       const message =
@@ -648,14 +921,14 @@ export function POSShellPage({
     } finally {
       setUnpaidLoading(false);
     }
-  }, [orderService]);
+  }, [effectiveOrderService]);
 
   useEffect(() => {
-    if (orderService === DEFAULT_ORDER_SERVICE && !isTauriRuntime()) {
+    if (effectiveOrderService === DEFAULT_ORDER_SERVICE && !isTauriRuntime()) {
       return;
     }
     void refreshUnpaidOrders();
-  }, [orderService, refreshUnpaidOrders]);
+  }, [effectiveOrderService, refreshUnpaidOrders]);
 
   const cartTotals = useMemo(
     () => calculateCartTotal(cart.lines, cart.discount),
@@ -702,25 +975,42 @@ export function POSShellPage({
     [availabilityMap, unavailableCatalogIds],
   );
 
-  const runCartMutation = useCallback((mutator: (prev: CartState) => CartState, feedback?: string) => {
-    try {
-      cartVersionRef.current += 1;
-      paymentIdempotencyKeyRef.current = null;
-      setCart((prev) => mutator(prev));
-      setHasUnsavedChanges(true);
-      setSaveNotice(null);
-      setErrorBanner(null);
-      if (feedback) {
-        setFeedbackMessage(feedback);
+  const runCartMutation = useCallback(
+    (mutator: (prev: CartState) => CartState, feedback?: string) => {
+      try {
+        cartVersionRef.current += 1;
+        paymentIdempotencyKeyRef.current = null;
+        if (loyaltySelection && loyaltySelection.redeem_points > 0) {
+          pendingBackendRedeemClearRef.current = true;
+          setLoyaltySelection((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  redeem_points: 0,
+                  redeem_value_vnd: 0,
+                  discount_label: null,
+                }
+              : null,
+          );
+        }
+        setLoyaltyError(null);
+        setCart((prev) => mutator(prev));
+        setHasUnsavedChanges(true);
+        setSaveNotice(null);
+        setErrorBanner(null);
+        if (feedback) {
+          setFeedbackMessage(feedback);
+        }
+      } catch (error) {
+        const message =
+          error instanceof CartDomainError
+            ? error.message
+            : 'Không thể cập nhật giỏ hàng với giá trị vừa chọn.';
+        setErrorBanner(message);
       }
-    } catch (error) {
-      const message =
-        error instanceof CartDomainError
-          ? error.message
-          : 'Không thể cập nhật giỏ hàng với giá trị vừa chọn.';
-      setErrorBanner(message);
-    }
-  }, []);
+    },
+    [loyaltySelection],
+  );
 
   const handleSelectCategory = useCallback((categoryId: string) => {
     setActiveCategoryId(categoryId);
@@ -861,27 +1151,16 @@ export function POSShellPage({
 
   const handleRemoveLine = useCallback(
     (lineId: string) => {
-      runCartMutation(
-        (prev) => removeCartItem(prev, lineId),
-        'Đã xóa món khỏi đơn',
-      );
+      runCartMutation((prev) => removeCartItem(prev, lineId), 'Đã xóa món khỏi đơn');
     },
     [runCartMutation],
   );
 
   const handleConfirmClearCart = useCallback(() => {
     runCartMutation((prev) => clearCart(prev), 'Đã xóa toàn bộ đơn');
+    resetLoyaltyOrderState();
     setClearDialogOpen(false);
-  }, [runCartMutation]);
-
-  const handleChangeServiceSelection = useCallback((next: OrderServiceSelection) => {
-    cartVersionRef.current += 1;
-    paymentIdempotencyKeyRef.current = null;
-    setServiceSelection(next);
-    setHasUnsavedChanges(true);
-    setSaveNotice(null);
-    setErrorBanner(null);
-  }, []);
+  }, [resetLoyaltyOrderState, runCartMutation]);
 
   const executeStartNewOrder = useCallback(() => {
     cartSessionRef.current += 1;
@@ -890,11 +1169,7 @@ export function POSShellPage({
     paymentIdempotencyKeyRef.current = null;
     setCart(createEmptyCart('ĐƠN MỚI'));
     setActiveOrder(null);
-    setServiceSelection({
-      serviceMode: 'TAKEAWAY',
-      tableId: null,
-      tableNameSnapshot: '',
-    });
+    resetLoyaltyOrderState();
     setHasUnsavedChanges(false);
     setClientSaveKey(createClientSaveKey());
     setSaveNotice(null);
@@ -902,21 +1177,22 @@ export function POSShellPage({
     setFeedbackMessage('Đã tạo đơn nháp mới');
     setUnpaidDialogOpen(false);
     setPendingSwitchAction(null);
-  }, []);
+  }, [resetLoyaltyOrderState]);
 
   const executeOpenOrder = useCallback(
     async (orderId: string) => {
       setOpeningOrderId(orderId);
       setUnpaidError(null);
       try {
-        const detail = await orderService.getOrderDetail(orderId);
+        const detail = await effectiveOrderService.getOrderDetail(orderId);
         const restored = mapOrderDetailToCartState(detail);
         cartSessionRef.current += 1;
         cartVersionRef.current += 1;
         pendingCreatePayloadRef.current = null;
+        paymentIdempotencyKeyRef.current = null;
         setCart(restored.cart);
         setActiveOrder(restored.meta);
-        setServiceSelection(restored.serviceSelection);
+        resetLoyaltyOrderState();
         setHasUnsavedChanges(false);
         setClientSaveKey(createClientSaveKey());
         setSaveNotice({
@@ -936,25 +1212,69 @@ export function POSShellPage({
         setOpeningOrderId(null);
       }
     },
-    [orderService],
+    [effectiveOrderService, resetLoyaltyOrderState],
   );
+
+  const ensureOrderPersisted = useCallback(async (): Promise<ActivePersistedOrderMeta> => {
+    if (cart.lines.length === 0) {
+      throw new Error('Giỏ hàng đang trống, không thể lưu đơn.');
+    }
+
+    let orderForMutation = activeOrder;
+    if (orderForMutation && !hasUnsavedChanges) {
+      return orderForMutation;
+    }
+
+    if (
+      orderForMutation &&
+      hasUnsavedChanges &&
+      (pendingBackendRedeemClearRef.current || (loyaltySelection && loyaltySelection.redeem_points > 0)) &&
+      effectiveLoyaltyService
+    ) {
+      const cleared = await effectiveLoyaltyService.setRedeem(orderForMutation.orderId, 0);
+      pendingBackendRedeemClearRef.current = false;
+      orderForMutation = {
+        ...orderForMutation,
+        revision: cleared.order_revision,
+      };
+      setLoyaltySelection(cleared);
+    }
+
+    const currentPayload = mapCartToSaveOrderInput({
+      cart,
+      activeOrder: orderForMutation,
+      clientSaveKey,
+      targetStatus: 'OPEN',
+      serviceSelection: UNIFIED_SERVICE_SELECTION,
+    });
+    const payload = orderForMutation
+      ? currentPayload
+      : pendingCreatePayloadRef.current ?? currentPayload;
+    if (!orderForMutation) {
+      pendingCreatePayloadRef.current = payload;
+    }
+
+    const saved = await effectiveOrderService.saveOrder(payload);
+    const synced = mapOrderDetailToCartState(saved);
+    setActiveOrder(synced.meta);
+    setCart(synced.cart);
+    setHasUnsavedChanges(false);
+    pendingCreatePayloadRef.current = null;
+    void refreshUnpaidOrders();
+    return synced.meta;
+  }, [
+    activeOrder,
+    cart,
+    clientSaveKey,
+    effectiveLoyaltyService,
+    effectiveOrderService,
+    hasUnsavedChanges,
+    loyaltySelection,
+    refreshUnpaidOrders,
+  ]);
 
   const handleSaveOrder = useCallback(async () => {
     if (cart.lines.length === 0 || saveLockRef.current) {
-      return;
-    }
-    if (serviceSelection.serviceMode === 'UNKNOWN') {
-      setSaveNotice({
-        type: 'error',
-        message: 'Đơn cũ chưa ghi nhận hình thức phục vụ. Vui lòng chọn Mang đi hoặc Tại quán trước khi lưu.',
-      });
-      return;
-    }
-    if (serviceSelection.serviceMode === 'DINE_IN' && !serviceSelection.tableId) {
-      setSaveNotice({
-        type: 'error',
-        message: 'Vui lòng chọn một bàn đang bật trước khi lưu đơn Tại quán.',
-      });
       return;
     }
     saveLockRef.current = true;
@@ -963,25 +1283,39 @@ export function POSShellPage({
     setIsSavingOrder(true);
     setSaveNotice(null);
     try {
+      let orderForSave = activeOrder;
+      if (
+        orderForSave &&
+        (pendingBackendRedeemClearRef.current || (loyaltySelection && loyaltySelection.redeem_points > 0)) &&
+        effectiveLoyaltyService
+      ) {
+        const cleared = await effectiveLoyaltyService.setRedeem(orderForSave.orderId, 0);
+        pendingBackendRedeemClearRef.current = false;
+        orderForSave = {
+          ...orderForSave,
+          revision: cleared.order_revision,
+        };
+        setLoyaltySelection(cleared);
+      }
+
       const currentPayload = mapCartToSaveOrderInput({
         cart,
-        activeOrder,
+        activeOrder: orderForSave,
         clientSaveKey,
         targetStatus: 'OPEN',
-        serviceSelection,
+        serviceSelection: UNIFIED_SERVICE_SELECTION,
       });
-      const payload = activeOrder ? currentPayload : pendingCreatePayloadRef.current ?? currentPayload;
-      if (!activeOrder) {
+      const payload = orderForSave ? currentPayload : pendingCreatePayloadRef.current ?? currentPayload;
+      if (!orderForSave) {
         pendingCreatePayloadRef.current = payload;
       }
-      const saved = await orderService.saveOrder(payload);
+      const saved = await effectiveOrderService.saveOrder(payload);
       if (sessionAtSave === cartSessionRef.current) {
         const synced = mapOrderDetailToCartState(saved);
         const changedDuringSave = versionAtSave !== cartVersionRef.current;
         const payloadWasOlder = JSON.stringify(payload) !== JSON.stringify(currentPayload);
         if (!changedDuringSave && !payloadWasOlder) {
           setCart(synced.cart);
-          setServiceSelection(synced.serviceSelection);
           setHasUnsavedChanges(false);
         } else {
           setHasUnsavedChanges(true);
@@ -990,9 +1324,10 @@ export function POSShellPage({
         pendingCreatePayloadRef.current = null;
         setSaveNotice({
           type: 'success',
-          message: changedDuringSave || payloadWasOlder
-            ? `Đã lưu đơn ${saved.order_code}; giỏ hiện tại còn thay đổi chưa lưu.`
-            : `Đã lưu đơn ${saved.order_code} (lần ${saved.revision})`,
+          message:
+            changedDuringSave || payloadWasOlder
+              ? `Đã lưu đơn ${saved.order_code}; giỏ hiện tại còn thay đổi chưa lưu.`
+              : `Đã lưu đơn ${saved.order_code} (lần ${saved.revision})`,
         });
       }
       await refreshUnpaidOrders();
@@ -1006,7 +1341,127 @@ export function POSShellPage({
       saveLockRef.current = false;
       setIsSavingOrder(false);
     }
-  }, [activeOrder, cart, clientSaveKey, orderService, refreshUnpaidOrders, serviceSelection]);
+  }, [
+    activeOrder,
+    cart,
+    clientSaveKey,
+    effectiveLoyaltyService,
+    effectiveOrderService,
+    loyaltySelection,
+    refreshUnpaidOrders,
+  ]);
+
+  const handleAttachLoyaltyCustomer = useCallback(
+    async (customer: LoyaltyCustomerDto) => {
+      if (!effectiveLoyaltyService) return;
+      setLoyaltyBusy(true);
+      setLoyaltyError(null);
+      try {
+        const orderMeta = await ensureOrderPersisted();
+        const selection = await effectiveLoyaltyService.attachCustomer(
+          orderMeta.orderId,
+          customer.customer_id,
+        );
+        paymentIdempotencyKeyRef.current = null;
+        setActiveOrder((prev) =>
+          prev ? { ...prev, revision: selection.order_revision } : prev,
+        );
+        setLoyaltyCustomer(customer);
+        setLoyaltySelection(selection);
+        setLoyaltyDecision('attached');
+      } catch (err) {
+        const message =
+          err instanceof Error ? err.message : 'Không thể gắn khách tích điểm vào đơn.';
+        setLoyaltyError(message);
+        throw err;
+      } finally {
+        setLoyaltyBusy(false);
+      }
+    },
+    [effectiveLoyaltyService, ensureOrderPersisted],
+  );
+
+  const handleRemoveLoyaltyCustomer = useCallback(async () => {
+    setLoyaltyBusy(true);
+    setLoyaltyError(null);
+    try {
+      if (effectiveLoyaltyService && activeOrder) {
+        const selection = await effectiveLoyaltyService.attachCustomer(activeOrder.orderId, null);
+        setActiveOrder((prev) =>
+          prev ? { ...prev, revision: selection.order_revision } : prev,
+        );
+      }
+      paymentIdempotencyKeyRef.current = null;
+      resetLoyaltyOrderState();
+    } catch (err) {
+      setLoyaltyError(
+        err instanceof Error ? err.message : 'Không thể bỏ gắn khách tích điểm.',
+      );
+    } finally {
+      setLoyaltyBusy(false);
+    }
+  }, [activeOrder, effectiveLoyaltyService, resetLoyaltyOrderState]);
+
+  const handleApplyLoyaltyRedeem = useCallback(
+    async (points: number) => {
+      if (!effectiveLoyaltyService) return;
+      setLoyaltyBusy(true);
+      setLoyaltyError(null);
+      try {
+        const orderMeta = await ensureOrderPersisted();
+        const selection = await effectiveLoyaltyService.setRedeem(orderMeta.orderId, points);
+        pendingBackendRedeemClearRef.current = false;
+        paymentIdempotencyKeyRef.current = null;
+        setActiveOrder((prev) =>
+          prev
+            ? { ...prev, revision: selection.order_revision }
+            : { ...orderMeta, revision: selection.order_revision },
+        );
+        setLoyaltySelection(selection);
+      } catch (err) {
+        setLoyaltyError(
+          err instanceof Error ? err.message : 'Không thể áp dụng đổi điểm.',
+        );
+      } finally {
+        setLoyaltyBusy(false);
+      }
+    },
+    [effectiveLoyaltyService, ensureOrderPersisted],
+  );
+
+  const handleClearLoyaltyRedeem = useCallback(async () => {
+    if (!effectiveLoyaltyService || !activeOrder) {
+      setLoyaltySelection((prev) =>
+        prev
+          ? {
+              ...prev,
+              redeem_points: 0,
+              redeem_value_vnd: 0,
+              discount_label: null,
+              total_vnd: cartTotals.totalVnd,
+            }
+          : null,
+      );
+      return;
+    }
+    setLoyaltyBusy(true);
+    setLoyaltyError(null);
+    try {
+      const selection = await effectiveLoyaltyService.setRedeem(activeOrder.orderId, 0);
+      pendingBackendRedeemClearRef.current = false;
+      paymentIdempotencyKeyRef.current = null;
+      setActiveOrder((prev) =>
+        prev ? { ...prev, revision: selection.order_revision } : prev,
+      );
+      setLoyaltySelection(selection);
+    } catch (err) {
+      setLoyaltyError(
+        err instanceof Error ? err.message : 'Không thể bỏ điểm đã đổi.',
+      );
+    } finally {
+      setLoyaltyBusy(false);
+    }
+  }, [activeOrder, cartTotals.totalVnd, effectiveLoyaltyService]);
 
   const handleOpenUnpaidOrdersDialog = useCallback(() => {
     setUnpaidDialogOpen(true);
@@ -1048,49 +1503,31 @@ export function POSShellPage({
       if (cart.lines.length === 0) {
         throw new Error('Giỏ hàng đang trống, không thể thanh toán.');
       }
-      if (serviceSelection.serviceMode === 'UNKNOWN') {
-        throw new Error('Vui lòng chọn Mang đi hoặc Tại quán cho đơn cũ trước khi thanh toán.');
-      }
-      if (serviceSelection.serviceMode === 'DINE_IN' && !serviceSelection.tableId) {
-        throw new Error('Vui lòng chọn một bàn đang bật cho đơn Tại quán trước khi thanh toán.');
-      }
 
-      let orderForPayment = activeOrder;
-      if (!orderForPayment || hasUnsavedChanges) {
-        const currentPayload = mapCartToSaveOrderInput({
-          cart,
-          activeOrder: orderForPayment,
-          clientSaveKey,
-          targetStatus: 'OPEN',
-          serviceSelection,
-        });
-        const payload = orderForPayment
-          ? currentPayload
-          : pendingCreatePayloadRef.current ?? currentPayload;
-        if (!orderForPayment) {
-          pendingCreatePayloadRef.current = payload;
-        }
-        const saved = await orderService.saveOrder(payload);
-        const synced = mapOrderDetailToCartState(saved);
-        orderForPayment = synced.meta;
-        setActiveOrder(synced.meta);
-        setCart(synced.cart);
-        setServiceSelection(synced.serviceSelection);
-        setHasUnsavedChanges(false);
-        pendingCreatePayloadRef.current = null;
-      }
+      const orderForPayment = await ensureOrderPersisted();
+      const receiptLines = mapCartLinesToReceiptPreview(cart.lines);
+      const snapshotSubtotalVnd = cartTotals.subtotalVnd;
+      const snapshotLoyaltySelection = loyaltySelection;
+      const snapshotLoyaltyCustomer = loyaltyCustomer;
 
       if (!paymentIdempotencyKeyRef.current) {
         paymentIdempotencyKeyRef.current = createPaymentIdempotencyKey();
       }
 
-      const confirmPayment = orderService.confirmCashPayment ?? confirmCashPaymentInSqlite;
+      const confirmPayment = effectiveOrderService.confirmCashPayment ?? confirmCashPaymentInSqlite;
       const payment = await confirmPayment({
         order_id: orderForPayment.orderId,
         expected_revision: orderForPayment.revision,
         tendered_vnd: tenderedVnd,
         idempotency_key: paymentIdempotencyKeyRef.current,
       });
+
+      const isZeroTotalLoyalty = Boolean(
+        snapshotLoyaltySelection &&
+          snapshotLoyaltySelection.redeem_points > 0 &&
+          payment.amount_vnd === 0 &&
+          tenderedVnd === 0,
+      );
 
       const paidOrderCode = orderForPayment.orderCode;
       cartSessionRef.current += 1;
@@ -1099,185 +1536,81 @@ export function POSShellPage({
       paymentIdempotencyKeyRef.current = null;
       setCart(createEmptyCart('ĐƠN MỚI'));
       setActiveOrder(null);
-      setServiceSelection({
-        serviceMode: 'TAKEAWAY',
-        tableId: null,
-        tableNameSnapshot: '',
-      });
+      resetLoyaltyOrderState();
       setHasUnsavedChanges(false);
       setClientSaveKey(createClientSaveKey());
       setSaveNotice(null);
       setErrorBanner(null);
-      setFeedbackMessage(`Đã thanh toán đơn ${paidOrderCode}`);
+      setFeedbackMessage(
+        isZeroTotalLoyalty
+          ? `Đã chốt đơn 0 ₫ ${paidOrderCode} (trả bằng điểm)`
+          : `Đã thanh toán đơn ${paidOrderCode}`,
+      );
       void refreshUnpaidOrders();
+      void refreshLoyaltyConfigAndSync();
 
       return {
         orderCode: paidOrderCode,
+        orderId: orderForPayment.orderId,
         paymentId: payment.payment_id,
-        method: 'CASH',
+        method: isZeroTotalLoyalty ? 'LOYALTY_POINTS' : 'CASH',
+        subtotalVnd: snapshotSubtotalVnd,
+        discountVnd:
+          snapshotLoyaltySelection && snapshotLoyaltySelection.redeem_points > 0
+            ? snapshotLoyaltySelection.redeem_value_vnd
+            : cartTotals.discountVnd,
         amountVnd: payment.amount_vnd,
         tenderedVnd: payment.tendered_vnd,
         changeVnd: payment.change_vnd,
+        outboxStatus: payment.outbox_status,
         printStatus: payment.auto_print_status ?? null,
         printError: payment.auto_print_error ?? null,
         labelCount: payment.label_count ?? null,
         labelQueueError: payment.label_queue_error ?? null,
+        serviceMode: 'TAKEAWAY',
+        tableNameSnapshot: '',
+        createdAt: new Date().toISOString(),
+        lines: receiptLines,
+        loyalty:
+          snapshotLoyaltyCustomer && snapshotLoyaltySelection && snapshotLoyaltySelection.redeem_points > 0
+            ? {
+                customerName: snapshotLoyaltyCustomer.display_name,
+                phoneMasked: snapshotLoyaltyCustomer.phone_masked,
+                redeemPoints: snapshotLoyaltySelection.redeem_points,
+                redeemValueVnd: snapshotLoyaltySelection.redeem_value_vnd,
+              }
+            : null,
       };
     },
     [
-      activeOrder,
-      cart,
-      clientSaveKey,
-      hasUnsavedChanges,
-      orderService,
+      cart.lines,
+      cartTotals.discountVnd,
+      cartTotals.subtotalVnd,
+      effectiveOrderService,
+      ensureOrderPersisted,
+      loyaltyCustomer,
+      loyaltySelection,
+      refreshLoyaltyConfigAndSync,
       refreshUnpaidOrders,
-      serviceSelection,
+      resetLoyaltyOrderState,
     ],
   );
 
   const handlePrepareQrOrder = useCallback(async (): Promise<PreparedQrOrder> => {
-    if (cart.lines.length === 0) {
-      throw new Error('Giỏ hàng đang trống, không thể tạo mã VietQR.');
-    }
-    if (serviceSelection.serviceMode === 'UNKNOWN') {
-      throw new Error('Vui lòng chọn Mang đi hoặc Tại quán cho đơn cũ trước khi tạo mã VietQR.');
-    }
-    if (serviceSelection.serviceMode === 'DINE_IN' && !serviceSelection.tableId) {
-      throw new Error('Vui lòng chọn một bàn đang bật cho đơn Tại quán.');
-    }
-    if (activeOrder && !hasUnsavedChanges) {
-      return {
-        orderId: activeOrder.orderId,
-        orderCode: activeOrder.orderCode,
-        revision: activeOrder.revision,
-        totalVnd: cartTotals.totalVnd,
-      };
-    }
-
-    const currentPayload = mapCartToSaveOrderInput({
-      cart,
-      activeOrder,
-      clientSaveKey,
-      targetStatus: 'OPEN',
-      serviceSelection,
-    });
-    const payload = activeOrder
-      ? currentPayload
-      : pendingCreatePayloadRef.current ?? currentPayload;
-    if (!activeOrder) {
-      pendingCreatePayloadRef.current = payload;
-    }
-
-    const saved = await orderService.saveOrder(payload);
-    const synced = mapOrderDetailToCartState(saved);
-    setActiveOrder(synced.meta);
-    setCart(synced.cart);
-    setServiceSelection(synced.serviceSelection);
-    setHasUnsavedChanges(false);
-    pendingCreatePayloadRef.current = null;
-    void refreshUnpaidOrders();
-
+    const orderMeta = await ensureOrderPersisted();
+    const effectiveTotal = loyaltySelection ? loyaltySelection.total_vnd : cartTotals.totalVnd;
     return {
-      orderId: synced.meta.orderId,
-      orderCode: synced.meta.orderCode,
-      revision: synced.meta.revision,
-      totalVnd: saved.total_vnd,
+      orderId: orderMeta.orderId,
+      orderCode: orderMeta.orderCode,
+      revision: orderMeta.revision,
+      totalVnd: effectiveTotal,
     };
-  }, [
-    activeOrder,
-    cart,
-    cartTotals.totalVnd,
-    clientSaveKey,
-    hasUnsavedChanges,
-    orderService,
-    refreshUnpaidOrders,
-    serviceSelection,
-  ]);
-
-  const handleCreatePayosQrLink = useCallback(
-    async (preparedOrder: PreparedQrOrder, forceNew = false): Promise<PayosQrPaymentLinkDto> => {
-      const createFn = orderService.createPayosQrLink ?? createPayosQrLinkViaTauri;
-      return createFn({
-        order_id: preparedOrder.orderId,
-        expected_revision: preparedOrder.revision,
-        force_new: forceNew,
-      });
-    },
-    [orderService],
-  );
-
-  const handleVerifyPayosQrPayment = useCallback(
-    async (
-      preparedOrder: PreparedQrOrder,
-      payosOrderCode: number,
-    ): Promise<SepayCheckoutCheckResult> => {
-      const verifyFn = orderService.verifyPayosQrPayment ?? verifyPayosQrPaymentViaTauri;
-      const result = await verifyFn({
-        order_id: preparedOrder.orderId,
-        expected_revision: preparedOrder.revision,
-        payos_order_code: payosOrderCode,
-      });
-
-      if (result.status === 'CONFIRMED' && result.payment) {
-        const payment = result.payment;
-        const paidOrderCode = preparedOrder.orderCode;
-        cartSessionRef.current += 1;
-        cartVersionRef.current += 1;
-        pendingCreatePayloadRef.current = null;
-        paymentIdempotencyKeyRef.current = null;
-        setCart(createEmptyCart('ĐƠN MỚI'));
-        setActiveOrder(null);
-        setServiceSelection({
-          serviceMode: 'TAKEAWAY',
-          tableId: null,
-          tableNameSnapshot: '',
-        });
-        setHasUnsavedChanges(false);
-        setClientSaveKey(createClientSaveKey());
-        setSaveNotice(null);
-        setErrorBanner(null);
-        setFeedbackMessage(
-          payment.auto_print_status === 'PRINTED'
-            ? `payOS đã xác nhận đơn ${paidOrderCode} · Đã gửi lệnh in bill`
-            : `payOS đã xác nhận đơn ${paidOrderCode} · Kiểm tra hàng đợi in bill`,
-        );
-        void refreshUnpaidOrders();
-
-        return {
-          status: 'CONFIRMED',
-          message: result.message,
-          matchedReference: result.matched_reference,
-          observedAmountVnd: result.observed_amount_vnd,
-          completedPayment: {
-            orderCode: paidOrderCode,
-            paymentId: payment.payment_id,
-            method: 'BANK_TRANSFER_QR',
-            amountVnd: payment.amount_vnd,
-            tenderedVnd: payment.tendered_vnd,
-            changeVnd: 0,
-            printStatus: payment.auto_print_status ?? null,
-            printError: payment.auto_print_error ?? null,
-            labelCount: payment.label_count ?? null,
-            labelQueueError: payment.label_queue_error ?? null,
-            bankReference: result.matched_reference,
-            verificationSource: 'PAYOS',
-          },
-        };
-      }
-
-      return {
-        status: result.status,
-        message: result.message,
-        matchedReference: result.matched_reference,
-        observedAmountVnd: result.observed_amount_vnd,
-      };
-    },
-    [orderService, refreshUnpaidOrders],
-  );
+  }, [cartTotals.totalVnd, ensureOrderPersisted, loyaltySelection]);
 
   const handleVerifySepayQrPayment = useCallback(
     async (preparedOrder: PreparedQrOrder): Promise<SepayCheckoutCheckResult> => {
-      const verifyFn = orderService.verifySepayQrPayment ?? verifySepayQrPaymentViaTauri;
+      const verifyFn =
+        effectiveOrderService.verifySepayQrPayment ?? verifySepayQrPaymentViaTauri;
       const result = await verifyFn({
         order_id: preparedOrder.orderId,
         expected_revision: preparedOrder.revision,
@@ -1286,17 +1619,18 @@ export function POSShellPage({
       if (result.status === 'CONFIRMED' && result.payment) {
         const payment = result.payment;
         const paidOrderCode = preparedOrder.orderCode;
+        const receiptLines = mapCartLinesToReceiptPreview(cart.lines);
+        const snapshotSubtotalVnd = cartTotals.subtotalVnd;
+        const snapshotLoyaltySelection = loyaltySelection;
+        const snapshotLoyaltyCustomer = loyaltyCustomer;
+
         cartSessionRef.current += 1;
         cartVersionRef.current += 1;
         pendingCreatePayloadRef.current = null;
         paymentIdempotencyKeyRef.current = null;
         setCart(createEmptyCart('ĐƠN MỚI'));
         setActiveOrder(null);
-        setServiceSelection({
-          serviceMode: 'TAKEAWAY',
-          tableId: null,
-          tableNameSnapshot: '',
-        });
+        resetLoyaltyOrderState();
         setHasUnsavedChanges(false);
         setClientSaveKey(createClientSaveKey());
         setSaveNotice(null);
@@ -1307,6 +1641,7 @@ export function POSShellPage({
             : `SePay đã xác nhận đơn ${paidOrderCode} · Kiểm tra hàng đợi in bill`,
         );
         void refreshUnpaidOrders();
+        void refreshLoyaltyConfigAndSync();
 
         return {
           status: 'CONFIRMED',
@@ -1315,17 +1650,39 @@ export function POSShellPage({
           observedAmountVnd: result.observed_amount_vnd,
           completedPayment: {
             orderCode: paidOrderCode,
+            orderId: preparedOrder.orderId,
             paymentId: payment.payment_id,
             method: 'BANK_TRANSFER_QR',
+            subtotalVnd: snapshotSubtotalVnd,
+            discountVnd:
+              snapshotLoyaltySelection && snapshotLoyaltySelection.redeem_points > 0
+                ? snapshotLoyaltySelection.redeem_value_vnd
+                : cartTotals.discountVnd,
             amountVnd: payment.amount_vnd,
             tenderedVnd: payment.tendered_vnd,
             changeVnd: 0,
+            outboxStatus: payment.outbox_status,
             printStatus: payment.auto_print_status ?? null,
             printError: payment.auto_print_error ?? null,
             labelCount: payment.label_count ?? null,
             labelQueueError: payment.label_queue_error ?? null,
             bankReference: result.matched_reference,
             verificationSource: 'SEPAY',
+            serviceMode: 'TAKEAWAY',
+            tableNameSnapshot: '',
+            createdAt: new Date().toISOString(),
+            lines: receiptLines,
+            loyalty:
+              snapshotLoyaltyCustomer &&
+              snapshotLoyaltySelection &&
+              snapshotLoyaltySelection.redeem_points > 0
+                ? {
+                    customerName: snapshotLoyaltyCustomer.display_name,
+                    phoneMasked: snapshotLoyaltyCustomer.phone_masked,
+                    redeemPoints: snapshotLoyaltySelection.redeem_points,
+                    redeemValueVnd: snapshotLoyaltySelection.redeem_value_vnd,
+                  }
+                : null,
           },
         };
       }
@@ -1337,7 +1694,17 @@ export function POSShellPage({
         observedAmountVnd: result.observed_amount_vnd,
       };
     },
-    [orderService, refreshUnpaidOrders],
+    [
+      cart.lines,
+      cartTotals.discountVnd,
+      cartTotals.subtotalVnd,
+      effectiveOrderService,
+      loyaltyCustomer,
+      loyaltySelection,
+      refreshLoyaltyConfigAndSync,
+      refreshUnpaidOrders,
+      resetLoyaltyOrderState,
+    ],
   );
 
   const handleConfirmQrPayment = useCallback(
@@ -1351,51 +1718,28 @@ export function POSShellPage({
       if (cart.lines.length === 0) {
         throw new Error('Giỏ hàng đang trống, không thể thanh toán.');
       }
-      if (serviceSelection.serviceMode === 'UNKNOWN') {
-        throw new Error('Vui lòng chọn Mang đi hoặc Tại quán cho đơn cũ trước khi thanh toán.');
-      }
-      if (serviceSelection.serviceMode === 'DINE_IN' && !serviceSelection.tableId) {
-        throw new Error('Vui lòng chọn một bàn đang bật cho đơn Tại quán trước khi thanh toán.');
-      }
 
-      let orderForPayment = activeOrder;
-      let amountDue = cartTotals.totalVnd;
-      if (!orderForPayment || hasUnsavedChanges) {
-        const currentPayload = mapCartToSaveOrderInput({
-          cart,
-          activeOrder: orderForPayment,
-          clientSaveKey,
-          targetStatus: 'OPEN',
-          serviceSelection,
-        });
-        const payload = orderForPayment
-          ? currentPayload
-          : pendingCreatePayloadRef.current ?? currentPayload;
-        if (!orderForPayment) {
-          pendingCreatePayloadRef.current = payload;
-        }
-        const saved = await orderService.saveOrder(payload);
-        const synced = mapOrderDetailToCartState(saved);
-        orderForPayment = synced.meta;
-        amountDue = saved.total_vnd;
-        setActiveOrder(synced.meta);
-        setCart(synced.cart);
-        setServiceSelection(synced.serviceSelection);
-        setHasUnsavedChanges(false);
-        pendingCreatePayloadRef.current = null;
-      }
+      const orderForPayment = await ensureOrderPersisted();
+      const amountDue = loyaltySelection ? loyaltySelection.total_vnd : cartTotals.totalVnd;
+      const receiptLines = mapCartLinesToReceiptPreview(cart.lines);
+      const snapshotSubtotalVnd = cartTotals.subtotalVnd;
+      const snapshotLoyaltySelection = loyaltySelection;
+      const snapshotLoyaltyCustomer = loyaltyCustomer;
 
       if (!paymentIdempotencyKeyRef.current) {
         paymentIdempotencyKeyRef.current = createPaymentIdempotencyKey();
       }
 
-      const confirmQr = orderService.confirmQrPayment ?? confirmQrPaymentInSqlite;
-      const payment = await confirmQr({
-        order_id: orderForPayment.orderId,
-        expected_revision: orderForPayment.revision,
-        tendered_vnd: amountDue,
-        idempotency_key: paymentIdempotencyKeyRef.current,
-      }, bankReference.trim());
+      const confirmQr = effectiveOrderService.confirmQrPayment ?? confirmQrPaymentInSqlite;
+      const payment = await confirmQr(
+        {
+          order_id: orderForPayment.orderId,
+          expected_revision: orderForPayment.revision,
+          tendered_vnd: amountDue,
+          idempotency_key: paymentIdempotencyKeyRef.current,
+        },
+        bankReference.trim(),
+      );
 
       const paidOrderCode = orderForPayment.orderCode;
       cartSessionRef.current += 1;
@@ -1404,11 +1748,7 @@ export function POSShellPage({
       paymentIdempotencyKeyRef.current = null;
       setCart(createEmptyCart('ĐƠN MỚI'));
       setActiveOrder(null);
-      setServiceSelection({
-        serviceMode: 'TAKEAWAY',
-        tableId: null,
-        tableNameSnapshot: '',
-      });
+      resetLoyaltyOrderState();
       setHasUnsavedChanges(false);
       setClientSaveKey(createClientSaveKey());
       setSaveNotice(null);
@@ -1419,42 +1759,74 @@ export function POSShellPage({
           : `Đã thanh toán VietQR đơn ${paidOrderCode} · Kiểm tra hàng đợi in bill`,
       );
       void refreshUnpaidOrders();
+      void refreshLoyaltyConfigAndSync();
 
-        return {
-          orderCode: paidOrderCode,
-          paymentId: payment.payment_id,
-          method: 'BANK_TRANSFER_QR',
-          amountVnd: payment.amount_vnd,
-          tenderedVnd: payment.tendered_vnd,
-          changeVnd: 0,
-          printStatus: payment.auto_print_status ?? null,
-          printError: payment.auto_print_error ?? null,
-          labelCount: payment.label_count ?? null,
-          labelQueueError: payment.label_queue_error ?? null,
-          bankReference: bankReference.trim(),
-          verificationSource: 'MANUAL',
-        };
+      return {
+        orderCode: paidOrderCode,
+        orderId: orderForPayment.orderId,
+        paymentId: payment.payment_id,
+        method: 'BANK_TRANSFER_QR',
+        subtotalVnd: snapshotSubtotalVnd,
+        discountVnd:
+          snapshotLoyaltySelection && snapshotLoyaltySelection.redeem_points > 0
+            ? snapshotLoyaltySelection.redeem_value_vnd
+            : cartTotals.discountVnd,
+        amountVnd: payment.amount_vnd,
+        tenderedVnd: payment.tendered_vnd,
+        changeVnd: 0,
+        outboxStatus: payment.outbox_status,
+        printStatus: payment.auto_print_status ?? null,
+        printError: payment.auto_print_error ?? null,
+        labelCount: payment.label_count ?? null,
+        labelQueueError: payment.label_queue_error ?? null,
+        bankReference: bankReference.trim(),
+        verificationSource: 'MANUAL',
+        serviceMode: 'TAKEAWAY',
+        tableNameSnapshot: '',
+        createdAt: new Date().toISOString(),
+        lines: receiptLines,
+        loyalty:
+          snapshotLoyaltyCustomer &&
+          snapshotLoyaltySelection &&
+          snapshotLoyaltySelection.redeem_points > 0
+            ? {
+                customerName: snapshotLoyaltyCustomer.display_name,
+                phoneMasked: snapshotLoyaltyCustomer.phone_masked,
+                redeemPoints: snapshotLoyaltySelection.redeem_points,
+                redeemValueVnd: snapshotLoyaltySelection.redeem_value_vnd,
+              }
+            : null,
+      };
     },
     [
-      activeOrder,
-      cart,
+      cart.lines,
+      cartTotals.discountVnd,
+      cartTotals.subtotalVnd,
       cartTotals.totalVnd,
-      clientSaveKey,
-      hasUnsavedChanges,
-      orderService,
+      effectiveOrderService,
+      ensureOrderPersisted,
+      loyaltyCustomer,
+      loyaltySelection,
       operatorRole,
+      refreshLoyaltyConfigAndSync,
       refreshUnpaidOrders,
-      serviceSelection,
+      resetLoyaltyOrderState,
     ],
   );
 
+  const loyaltyEnabledForCheckout = Boolean(effectiveLoyaltyService && loyaltyRules !== null);
+  const showOrderRail = cart.lines.length > 0 || activeOrder !== null;
+
   return (
-    <POSLayout
-      header={
+    <>
+      <POSLayout
+        showOrderRail={showOrderRail}
+        header={
         <POSHeader
           itemCount={itemsSource.length}
           categoryCount={categories.length}
           cloudSync={cloudSyncIndicator}
+          loyaltySync={loyaltySyncStatus}
           searchValue={searchInput}
           onSearchValueChange={setSearchInput}
           onSearchCommit={setCommittedQuery}
@@ -1465,7 +1837,9 @@ export function POSShellPage({
           onOpenLabelQueue={
             onLock || labelJobsLoader ? () => setLabelQueueDialogOpen(true) : undefined
           }
-          onOpenSalesHistory={onLock ? () => setSalesHistoryDialogOpen(true) : undefined}
+          onOpenSalesHistory={
+            onLock || salesHistoryLoader ? () => setSalesHistoryDialogOpen(true) : undefined
+          }
           onOpenMenuManager={
             onLock && operatorRole !== 'STAFF' ? () => setMenuManagerDialogOpen(true) : undefined
           }
@@ -1474,7 +1848,8 @@ export function POSShellPage({
           }
           onOpenTour={() => setTourOpen(true)}
           operatorName={operatorName}
-          onLock={onLock}
+          // Owner 16/12/2026: staff have no "Khóa phiên"; they leave by closing the shift (Ca tiền mặt → Đóng ca).
+          onLock={operatorRole === 'STAFF' ? undefined : onLock}
           onManageStaff={onManageStaff}
           onOpenBackup={onOpenBackup}
         />
@@ -1490,9 +1865,6 @@ export function POSShellPage({
       catalog={
         <ProductCatalog
           activeCategoryName={activeCategoryName}
-          activeCategoryId={activeCategoryId}
-          categories={categories}
-          onSelectCategory={handleSelectCategory}
           items={visibleItems}
           feedbackMessage={feedbackMessage}
           errorBanner={errorBanner}
@@ -1507,35 +1879,66 @@ export function POSShellPage({
           status={effectiveStatus}
           errorMessage={effectiveErrorMessage}
           onRetryLoad={hasExplicitSource ? undefined : handleRetryLoadCatalog}
+          unpaidCount={unpaidOrders.length}
+          onOpenUnpaidOrders={!showOrderRail ? handleOpenUnpaidOrdersDialog : undefined}
         />
       }
       orderPanel={
-        <>
-          <OrderPanel
-            cart={cart}
-            activeOrder={activeOrder}
-            serviceSelection={serviceSelection}
-            tables={tableCacheStatus.tables}
-            tablesStale={tableCacheStatus.stale}
-            onChangeServiceSelection={handleChangeServiceSelection}
-            hasUnsavedChanges={hasUnsavedChanges}
-            unpaidCount={unpaidOrders.length}
-            isSavingOrder={isSavingOrder}
-            saveNotice={saveNotice}
-            onSaveOrder={handleSaveOrder}
-            onOpenUnpaidOrders={handleOpenUnpaidOrdersDialog}
-            onRequestNewOrder={handleRequestNewOrder}
-            clearDialogOpen={clearDialogOpen}
-            onOpenClearDialog={() => setClearDialogOpen(true)}
-            onCloseClearDialog={() => setClearDialogOpen(false)}
-            onConfirmClearCart={handleConfirmClearCart}
-            onOpenCheckout={() => setCheckoutDialogOpen(true)}
-            onIncrementLine={handleIncrementLine}
-            onDecrementLine={handleDecrementLine}
-            onEditLine={handleEditCartLine}
-            onRemoveLine={handleRemoveLine}
-          />
-          <UnpaidOrdersDialog
+        <OrderPanel
+          cart={cart}
+          activeOrder={activeOrder}
+          hasUnsavedChanges={hasUnsavedChanges}
+          unpaidCount={unpaidOrders.length}
+          isSavingOrder={isSavingOrder}
+          saveNotice={saveNotice}
+          onSaveOrder={handleSaveOrder}
+          onOpenUnpaidOrders={handleOpenUnpaidOrdersDialog}
+          onRequestNewOrder={handleRequestNewOrder}
+          clearDialogOpen={clearDialogOpen}
+          onOpenClearDialog={() => setClearDialogOpen(true)}
+          onCloseClearDialog={() => setClearDialogOpen(false)}
+          onConfirmClearCart={handleConfirmClearCart}
+          onOpenCheckout={() => {
+            setCheckoutInitialStep(undefined);
+            setCheckoutDialogOpen(true);
+          }}
+          onIncrementLine={handleIncrementLine}
+          onDecrementLine={handleDecrementLine}
+          onEditLine={handleEditCartLine}
+          onRemoveLine={handleRemoveLine}
+          loyaltyRules={loyaltyRules}
+          rulesNotice={rulesNotice}
+          loyaltyCustomer={loyaltyCustomer}
+          loyaltySelection={loyaltySelection}
+          loyaltyBusy={loyaltyBusy}
+          loyaltyError={loyaltyError}
+          onOpenLoyaltyLookup={
+            effectiveLoyaltyService
+              ? () => {
+                  setCheckoutInitialStep('loyalty_lookup');
+                  setCheckoutDialogOpen(true);
+                }
+              : undefined
+          }
+          onApplyLoyaltyRedeem={handleApplyLoyaltyRedeem}
+          onClearLoyaltyRedeem={handleClearLoyaltyRedeem}
+          onOpenMemberCard={
+            effectiveLoyaltyService ? (cid) => setMemberCardCustomerId(cid) : undefined
+          }
+          onRemoveLoyaltyCustomer={handleRemoveLoyaltyCustomer}
+          onLookupLoyaltyCustomer={
+            effectiveLoyaltyService ? (phone) => effectiveLoyaltyService.lookupCustomer(phone) : undefined
+          }
+          onCreateLoyaltyCustomer={
+            effectiveLoyaltyService
+              ? (phone, displayName) => effectiveLoyaltyService.createCustomer(phone, displayName)
+              : undefined
+          }
+          onAttachLoyaltyCustomer={effectiveLoyaltyService ? handleAttachLoyaltyCustomer : undefined}
+        />
+      }
+    />
+    <UnpaidOrdersDialog
             open={unpaidDialogOpen}
             orders={unpaidOrders}
             activeOrderId={activeOrder?.orderId ?? null}
@@ -1580,14 +1983,46 @@ export function POSShellPage({
             totals={cartTotals}
             initialTenderInput={initialCheckoutTender}
             storeSettings={storeSettings}
-            payosStatus={payosStatus}
             sepayStatus={sepayStatus}
-            onClose={() => setCheckoutDialogOpen(false)}
+            orderRevision={activeOrder?.revision ?? 0}
+            loyaltyEnabled={loyaltyEnabledForCheckout}
+            loyaltyRules={loyaltyRules}
+            rulesNotice={rulesNotice}
+            loyaltyDecision={loyaltyDecision}
+            loyaltyCustomer={loyaltyCustomer}
+            loyaltySelection={loyaltySelection}
+            loyaltyBusy={loyaltyBusy}
+            loyaltyError={loyaltyError}
+            initialStepOverride={checkoutInitialStep}
+            demoCompletedResult={demoCompletedReceipt}
+            onDeclineLoyalty={() => {
+              setLoyaltyDecision('declined');
+            }}
+            onLookupCustomer={
+              effectiveLoyaltyService
+                ? (phone) => effectiveLoyaltyService.lookupCustomer(phone)
+                : undefined
+            }
+            onCreateCustomer={
+              effectiveLoyaltyService
+                ? (phone, displayName) =>
+                    effectiveLoyaltyService.createCustomer(phone, displayName)
+                : undefined
+            }
+            onAttachCustomer={handleAttachLoyaltyCustomer}
+            onApplyRedeem={handleApplyLoyaltyRedeem}
+            onClearRedeem={handleClearLoyaltyRedeem}
+            onOpenMemberCard={
+              effectiveLoyaltyService ? (cid) => setMemberCardCustomerId(cid) : undefined
+            }
+            onRemoveLoyaltyCustomer={handleRemoveLoyaltyCustomer}
+            onClose={() => {
+              setCheckoutInitialStep(undefined);
+              setCheckoutDialogOpen(false);
+            }}
             onConfirmCashPayment={handleConfirmCashPayment}
             onConfirmQrPayment={handleConfirmQrPayment}
             onPrepareQrOrder={handlePrepareQrOrder}
-            onCreatePayosQrLink={handleCreatePayosQrLink}
-            onVerifyPayosQrPayment={handleVerifyPayosQrPayment}
             onVerifySepayQrPayment={handleVerifySepayQrPayment}
             operatorRole={operatorRole ?? 'STAFF'}
             onOpenCashShift={() => setCashShiftDialogOpen(true)}
@@ -1599,13 +2034,25 @@ export function POSShellPage({
               operatorRole !== 'STAFF' ? () => setStoreSettingsDialogOpen(true) : undefined
             }
           />
+          {effectiveLoyaltyService && (
+            <MemberCardDialog
+              open={memberCardCustomerId !== null}
+              customerId={memberCardCustomerId}
+              onClose={() => setMemberCardCustomerId(null)}
+              loadMemberCard={(cid) => effectiveLoyaltyService.getMemberCard(cid)}
+            />
+          )}
           <CashShiftDialog
             open={cashShiftDialogOpen}
             onClose={() => setCashShiftDialogOpen(false)}
             service={shiftService}
             canManageCash={operatorRole !== 'STAFF'}
+            onLogoutAfterClose={onLock}
           />
-          <PrintQueueDialog open={printQueueDialogOpen} onClose={() => setPrintQueueDialogOpen(false)} />
+          <PrintQueueDialog
+            open={printQueueDialogOpen}
+            onClose={() => setPrintQueueDialogOpen(false)}
+          />
           <LabelQueueDialog
             open={labelQueueDialogOpen}
             onClose={() => setLabelQueueDialogOpen(false)}
@@ -1623,13 +2070,14 @@ export function POSShellPage({
             open={salesHistoryDialogOpen}
             isAdmin={operatorRole !== 'STAFF'}
             onClose={() => setSalesHistoryDialogOpen(false)}
+            salesHistoryLoader={salesHistoryLoader}
+            orderDetailLoader={orderDetailLoader}
           />
           <StoreSettingsDialog
             open={storeSettingsDialogOpen}
             onClose={() => setStoreSettingsDialogOpen(false)}
             onSaved={setStoreSettings}
             onSepayUpdated={setSepayStatus}
-            onPayosUpdated={setPayosStatus}
           />
           <ProductTour
             open={tourOpen}
@@ -1637,10 +2085,9 @@ export function POSShellPage({
             tourTitle="Hướng dẫn bán hàng"
             onClose={() => setTourOpen(false)}
           />
-          {!isTauriRuntime() && readUrlOption('demoDialog') === 'backup' &&
-            <BackupDialog open onClose={() => {}} previewMode service={BACKUP_PREVIEW_SERVICE} />}
-        </>
-      }
-    />
+          {!isTauriRuntime() && readUrlOption('demoDialog') === 'backup' && (
+            <BackupDialog open onClose={() => {}} previewMode service={BACKUP_PREVIEW_SERVICE} />
+          )}
+    </>
   );
 }

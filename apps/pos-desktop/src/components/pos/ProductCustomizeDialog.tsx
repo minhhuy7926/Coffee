@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Check, CupSoda, Droplets, Minus, Plus, Snowflake, Sparkles } from 'lucide-react';
+import { Check, CupSoda, Minus, Plus } from 'lucide-react';
 import type { MenuItem } from '../../data/menu';
 import {
   calculateLineTotal,
@@ -13,7 +13,7 @@ import {
   type SizeOption,
 } from '../../domain/cart';
 import { formatVnd } from '../../utils/formatMoney';
-import { Alert, Badge, Dialog, Input } from '../ui';
+import { Alert, Dialog, Input } from '../ui';
 
 export interface CustomizeResult {
   readonly quantity: number;
@@ -222,6 +222,14 @@ function resolveDefaultSizeKey(
 const LEVEL_PERCENTS = [0, 25, 50, 75, 100] as const;
 type LevelPercent = (typeof LEVEL_PERCENTS)[number];
 
+const SUGAR_LABELS: Record<LevelPercent, string> = {
+  0: 'Không thêm đường',
+  25: 'Ít đường · 25%',
+  50: 'Nửa đường · 50%',
+  75: 'Giảm nhẹ · 75%',
+  100: 'Đường chuẩn · 100%',
+};
+
 const NON_DRINK_CATEGORIES = new Set(['topping', 'snack', 'ice_cream']);
 
 function buildLevelModifier(kind: 'sugar' | 'ice', percent: LevelPercent): ModifierOption {
@@ -266,7 +274,8 @@ export function ProductCustomizeDialog({
   const [selectedSizeKey, setSelectedSizeKey] = useState<string>(BASE_SIZE_KEY);
   const [sugarPercent, setSugarPercent] = useState<LevelPercent>(100);
   const [icePercent, setIcePercent] = useState<LevelPercent>(100);
-  const [selectedModifierIds, setSelectedModifierIds] = useState<string[]>([]);
+  // Topping id → how many portions (owner 16/12/2026: "x1, x2, x3"). Price = topping price × portions.
+  const [toppingQty, setToppingQty] = useState<Record<string, number>>({});
   const [note, setNote] = useState('');
 
   const sizeConfig = useMemo(() => {
@@ -302,10 +311,12 @@ export function ProductCustomizeDialog({
       setSelectedSizeKey(resolveDefaultSizeKey(sizeConfig.choices, editingLine));
       setSugarPercent(extractLevelPercent(editingLine.modifiers, 'sugar_level'));
       setIcePercent(extractLevelPercent(editingLine.modifiers, 'ice_level'));
-      setSelectedModifierIds(
-        editingLine.modifiers
-          .filter((m) => m.groupId !== 'sugar_level' && m.groupId !== 'ice_level')
-          .map((m) => m.id),
+      setToppingQty(
+        Object.fromEntries(
+          editingLine.modifiers
+            .filter((m) => m.groupId !== 'sugar_level' && m.groupId !== 'ice_level')
+            .map((m) => [m.id, Math.max(1, m.quantity ?? 1)]),
+        ),
       );
       setNote(editingLine.note);
     } else {
@@ -313,7 +324,7 @@ export function ProductCustomizeDialog({
       setSelectedSizeKey(resolveDefaultSizeKey(sizeConfig.choices, null));
       setSugarPercent(100);
       setIcePercent(100);
-      setSelectedModifierIds([]);
+      setToppingQty({});
       setNote('');
     }
   }, [open, item, editingLine, sizeConfig.choices]);
@@ -330,7 +341,9 @@ export function ProductCustomizeDialog({
   const activeSizeOption = supportsSize ? (selectedSizeChoice?.option ?? null) : null;
   const sizeSelectionInvalid = supportsSize && (!selectedSizeChoice || selectedSizeChoice.disabled);
 
-  const selectedToppings = toppingOptions.filter((mod) => selectedModifierIds.includes(mod.id));
+  const selectedToppings: ModifierOption[] = toppingOptions
+    .filter((mod) => (toppingQty[mod.id] ?? 0) > 0)
+    .map((mod) => ({ ...mod, quantity: toppingQty[mod.id] }));
   const combinedModifiers: ModifierOption[] = [
     ...(supportsDrinkLevels
       ? [buildLevelModifier('sugar', sugarPercent), buildLevelModifier('ice', icePercent)]
@@ -348,9 +361,22 @@ export function ProductCustomizeDialog({
   );
 
   const toggleModifier = (modId: string) => {
-    setSelectedModifierIds((prev) =>
-      prev.includes(modId) ? prev.filter((id) => id !== modId) : [...prev, modId],
-    );
+    setToppingQty((prev) => {
+      const next = { ...prev };
+      if (next[modId]) delete next[modId];
+      else next[modId] = 1;
+      return next;
+    });
+  };
+
+  const changeToppingQty = (modId: string, delta: number) => {
+    setToppingQty((prev) => {
+      const value = (prev[modId] ?? 0) + delta;
+      const next = { ...prev };
+      if (value <= 0) delete next[modId];
+      else next[modId] = value;
+      return next;
+    });
   };
 
   return (
@@ -358,7 +384,6 @@ export function ProductCustomizeDialog({
       open={open}
       onClose={onClose}
       title={editingLine ? `Chỉnh sửa: ${item.name}` : `Tùy chỉnh: ${item.name}`}
-      description={`Giá gốc: ${formatVnd(item.priceVnd)}`}
       secondaryAction={{
         label: 'Hủy',
         onClick: onClose,
@@ -385,13 +410,13 @@ export function ProductCustomizeDialog({
         <div className="pos-customize__summary-row">
           <img
             src={item.imageSrc}
-            alt={item.name}
+            alt=""
             width={56}
             height={56}
             className="pos-customize__thumb"
           />
           <div className="pos-customize__meta">
-            <div className="pos-customize__item-name">{item.name}</div>
+            
             <div className="pos-customize__item-cat">{item.categoryName}</div>
             <div className="pos-customize__unit-price">
               Đơn giá: <strong className="tabular-nums">{formatVnd(unitPriceVnd)}</strong>
@@ -428,11 +453,6 @@ export function ProductCustomizeDialog({
               <span className="pos-customize__section-title">
                 <CupSoda size={15} strokeWidth={1.75} aria-hidden="true" /> Kích cỡ ly
               </span>
-              <Badge variant={sizeConfig.source === 'CLOUD' ? 'info' : 'warning'}>
-                {sizeConfig.source === 'CLOUD'
-                  ? 'Biến thể từ Cloud'
-                  : 'Cỡ tạm (chưa chốt bảng giá)'}
-              </Badge>
             </div>
             <div
               className="pos-level-pills pos-level-pills--3"
@@ -463,110 +483,68 @@ export function ProductCustomizeDialog({
         )}
 
         {supportsDrinkLevels && (
-          <>
-            <div className="pos-customize__section">
-              <div className="pos-customize__section-head">
-                <span className="pos-customize__section-title">
-                  <Droplets size={15} strokeWidth={1.75} aria-hidden="true" /> Mức đường
-                </span>
-                <Badge variant="neutral">
-                  {sugarPercent === 0 ? 'Không đường' : `${sugarPercent}% đường`}
-                </Badge>
-              </div>
-              <div className="pos-level-pills" role="group" aria-label="Chọn mức đường">
-                {LEVEL_PERCENTS.map((pct) => {
-                  const isSelected = pct === sugarPercent;
-                  return (
-                    <button
-                      key={`sugar-${pct}`}
-                      type="button"
-                      aria-pressed={isSelected}
-                      aria-label={pct === 0 ? 'Không đường 0%' : `${pct}% đường`}
-                      className={`pos-level-pill ${isSelected ? 'is-selected' : ''}`}
-                      onClick={() => setSugarPercent(pct)}
-                    >
-                      {pct === 0 ? '0%' : `${pct}%`}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="pos-customize__section">
-              <div className="pos-customize__section-head">
-                <span className="pos-customize__section-title">
-                  <Snowflake size={15} strokeWidth={1.75} aria-hidden="true" /> Mức đá
-                </span>
-                <Badge variant="neutral">
-                  {icePercent === 0 ? 'Không đá' : `${icePercent}% đá`}
-                </Badge>
-              </div>
-              <div className="pos-level-pills" role="group" aria-label="Chọn mức đá">
-                {LEVEL_PERCENTS.map((pct) => {
-                  const isSelected = pct === icePercent;
-                  return (
-                    <button
-                      key={`ice-${pct}`}
-                      type="button"
-                      aria-pressed={isSelected}
-                      aria-label={pct === 0 ? 'Không đá 0%' : `${pct}% đá`}
-                      className={`pos-level-pill ${isSelected ? 'is-selected' : ''}`}
-                      onClick={() => setIcePercent(pct)}
-                    >
-                      {pct === 0 ? '0%' : `${pct}%`}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          </>
+          <div className="pos-customize__levels">
+            <label>Mức đường
+              <select value={sugarPercent} onChange={event => {
+                const level = LEVEL_PERCENTS.find(pct => String(pct) === event.target.value);
+                if (level !== undefined) setSugarPercent(level);
+              }}>
+                {LEVEL_PERCENTS.map(pct => <option key={pct} value={pct}>{SUGAR_LABELS[pct]}</option>)}
+              </select>
+            </label>
+            <label>Mức đá
+              <select value={icePercent} onChange={event => setIcePercent(Number(event.target.value) as LevelPercent)}>
+                {LEVEL_PERCENTS.map(pct => <option key={pct} value={pct}>{pct === 0 ? 'Không đá' : pct + '%'}</option>)}
+              </select>
+            </label>
+          </div>
         )}
 
         {toppingOptions.length > 0 && (
-          <div className="pos-customize__section">
-            <div className="pos-customize__section-head">
-              <span className="pos-customize__section-title">
-                <Sparkles size={15} strokeWidth={1.75} aria-hidden="true" /> Topping thêm
-              </span>
-              <Badge
-                variant={
-                  selectedToppings.length > 0
-                    ? 'info'
-                    : toppingOptions.some((mod) => mod.origin === 'DEMO_CONFIGURATION')
-                      ? 'warning'
-                      : 'neutral'
-                }
-              >
-                {selectedToppings.length > 0
-                  ? `Đã chọn ${selectedToppings.length}`
-                  : toppingOptions.some((mod) => mod.origin === 'DEMO_CONFIGURATION')
-                    ? 'Tùy chọn tạm (chưa chốt)'
-                    : 'Topping theo thực đơn'}
-              </Badge>
-            </div>
+          <details className="pos-customize__fold">
+            <summary><strong>Topping thêm</strong>
+              <span>{selectedToppings.length
+                ? selectedToppings.map((mod) => (mod.quantity && mod.quantity > 1 ? `${mod.name} ×${mod.quantity}` : mod.name)).join(', ')
+                : 'Chọn thêm'}</span>
+            </summary>
+            {toppingOptions.some(mod => mod.origin === 'DEMO_CONFIGURATION') && <small>Tùy chọn tạm (chưa chốt)</small>}
             <div className="pos-customize__modifier-list pos-customize__modifier-list--grid">
               {toppingOptions.map((mod) => {
-                const isSelected = selectedModifierIds.includes(mod.id);
+                const qty = toppingQty[mod.id] ?? 0;
+                const isSelected = qty > 0;
                 return (
-                  <button
-                    key={mod.id}
-                    type="button"
-                    aria-pressed={isSelected}
-                    className={`pos-modifier-chip ${isSelected ? 'is-selected' : ''}`}
-                    onClick={() => toggleModifier(mod.id)}
-                  >
-                    <span className="pos-modifier-chip__check" aria-hidden="true">
-                      {isSelected && <Check size={14} strokeWidth={2.5} />}
-                    </span>
-                    <span className="pos-modifier-chip__label">{mod.name}</span>
-                    <span className="pos-modifier-chip__price tabular-nums">
-                      +{formatVnd(mod.priceVnd)}
-                    </span>
-                  </button>
+                  <div key={mod.id} className={`pos-modifier-cell ${isSelected ? 'is-selected' : ''}`}>
+                    <button
+                      type="button"
+                      aria-pressed={isSelected}
+                      className={`pos-modifier-chip ${isSelected ? 'is-selected' : ''}`}
+                      onClick={() => toggleModifier(mod.id)}
+                    >
+                      <span className="pos-modifier-chip__check" aria-hidden="true">
+                        {isSelected && <Check size={14} strokeWidth={2.5} />}
+                      </span>
+                      <span className="pos-modifier-chip__label">{mod.name}</span>
+                      <span className="pos-modifier-chip__price tabular-nums">
+                        +{formatVnd(mod.priceVnd * Math.max(1, qty))}
+                      </span>
+                    </button>
+                    {isSelected && (
+                      <div className="pos-modifier-qty" role="group" aria-label={`Số phần ${mod.name}`}>
+                        <button type="button" aria-label={`Bớt 1 phần ${mod.name}`} onClick={() => changeToppingQty(mod.id, -1)}>
+                          <Minus size={14} strokeWidth={2} aria-hidden="true" />
+                        </button>
+                        <span className="tabular-nums" aria-live="polite">×{qty}</span>
+                        <button type="button" aria-label={`Thêm 1 phần ${mod.name}`}
+                          onClick={() => changeToppingQty(mod.id, 1)}>
+                          <Plus size={14} strokeWidth={2} aria-hidden="true" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 );
               })}
             </div>
-          </div>
+          </details>
         )}
 
         {hasPendingFlavorRule && (
@@ -577,7 +555,8 @@ export function ProductCustomizeDialog({
           />
         )}
 
-        <div className="pos-customize__section">
+        <details className="pos-customize__fold" open={hasPendingFlavorRule || Boolean(editingLine?.note) || undefined}>
+          <summary><strong>Ghi chú</strong><span>{note || 'Thêm ghi chú'}</span></summary>
           <Input
             id="pos-customize-note"
             label="Ghi chú món"
@@ -586,7 +565,7 @@ export function ProductCustomizeDialog({
             maxLength={MAX_NOTE_LENGTH}
             onChange={(event) => setNote(event.target.value)}
           />
-        </div>
+        </details>
       </div>
     </Dialog>
   );

@@ -2,7 +2,6 @@ import { useRef, type CompositionEvent, type KeyboardEvent } from 'react';
 import {
   Banknote,
   BarChart3,
-  Coffee,
   DatabaseBackup,
   HelpCircle,
   LayoutDashboard,
@@ -16,13 +15,16 @@ import {
   UtensilsCrossed,
   X,
 } from 'lucide-react';
+import { BrewPosLogo } from '../ui';
 import { SystemStatus } from './SystemStatus';
+import type { LoyaltySyncStatusDto } from '../../data/loyalty';
 import type { CloudSyncIndicatorDto } from '../../data/sync/cloudSyncService';
 
 export interface POSHeaderProps {
   readonly itemCount: number;
   readonly categoryCount: number;
   readonly cloudSync?: CloudSyncIndicatorDto | null;
+  readonly loyaltySync?: LoyaltySyncStatusDto | null;
   readonly searchValue: string;
   readonly onSearchValueChange: (nextValue: string) => void;
   readonly onSearchCommit: (committedValue: string) => void;
@@ -45,6 +47,7 @@ export function POSHeader({
   itemCount,
   categoryCount,
   cloudSync,
+  loyaltySync,
   searchValue,
   onSearchValueChange,
   onSearchCommit,
@@ -100,7 +103,7 @@ export function POSHeader({
     <header className="pos-header">
       <div className="pos-header__brand">
         <span className="pos-header__logo" aria-hidden="true">
-          <Coffee size={20} strokeWidth={1.75} />
+          <BrewPosLogo size={40} />
         </span>
         <div className="pos-header__title-group">
           <h1 className="pos-header__brand-name">BrewPOS Terminal</h1>
@@ -140,7 +143,12 @@ export function POSHeader({
       </div>
 
       <div className="pos-header__actions">
-        <SystemStatus itemCount={itemCount} categoryCount={categoryCount} cloudSync={cloudSync} />
+        <SystemStatus
+          itemCount={itemCount}
+          categoryCount={categoryCount}
+          cloudSync={cloudSync}
+          loyaltySync={loyaltySync}
+        />
         {onOpenAdminHome && (
           <button
             type="button"

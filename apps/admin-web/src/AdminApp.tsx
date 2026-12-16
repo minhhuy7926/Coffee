@@ -1,47 +1,46 @@
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { useEffect, useState, type FormEvent, type KeyboardEvent } from 'react';
 import {
   AlertTriangle,
+  BarChart3,
   BookOpen,
   CheckCircle2,
-  Coffee,
+  Clock,
+  Ellipsis,
   Eye,
   EyeOff,
-  Gift,
-  LayoutDashboard,
-  LayoutGrid,
+  KeyRound,
+  Loader2,
+  Lock,
   LogOut,
-  Menu,
-  Package,
   ReceiptText,
   RefreshCw,
   ShieldCheck,
-  Users,
+  Star,
+  UserRound,
   Wallet,
-  X,
 } from 'lucide-react';
-import { clearSessionToken, readSessionToken, saveSessionToken, verifyAdminToken, type AdminConfig } from './api';
+import { changeAdminPassword, clearSessionToken, configureAdminLogin, loginAdmin, logoutAdmin, readSessionToken, saveSessionToken, verifyAdminToken, type AdminConfig } from './api';
+import { BottomSheet } from './components/BottomSheet';
+import { BrewPosLogo } from './components/BrewPosLogo';
 import { CostsAndProfitPanel } from './CostsAndProfitPanel';
-import { IngredientsPanel } from './IngredientsPanel';
 import { MenuManager } from './MenuManager';
+import type { Range } from './overviewData';
 import { OrderHistory } from './OrderHistory';
 import { OverviewPanel, type AdminNavTarget } from './OverviewPanel';
 import { RevenueDashboard } from './RevenueDashboard';
 import { ShiftsAndStaffPanel } from './ShiftsAndStaffPanel';
-import { TablesManager } from './TablesManager';
-import { PromotionDraftsPanel } from './PromotionDraftsPanel';
+import { CustomersPanel } from './CustomersPanel';
 
 type Section = AdminNavTarget;
 
-const NAV: readonly { id: Section; label: string; subtitle: string; icon: typeof LayoutDashboard }[] = [
-  { id: 'overview', label: 'Tổng quan', subtitle: 'Doanh thu, ca mở, chi phí & lợi nhuận tạm tính', icon: LayoutDashboard },
-  { id: 'orders', label: 'Đơn hàng', subtitle: 'Tra cứu hóa đơn, hoàn tiền & lịch sử sự kiện', icon: ReceiptText },
-  { id: 'shifts', label: 'Ca & nhân viên', subtitle: 'Lịch ca, chênh lệch két, bàn giao & phân quyền', icon: Users },
-  { id: 'menu', label: 'Thực đơn', subtitle: 'Danh mục, món, biến thể & phiên bản đồng bộ POS', icon: BookOpen },
-  { id: 'tables', label: 'Quản lý bàn', subtitle: 'Mã bàn, tên bàn, thứ tự & bật/tắt chọn bàn trên POS', icon: LayoutGrid },
-  { id: 'ingredients', label: 'Nguyên liệu', subtitle: 'Hóa đơn mua từ bảng chi phí mẫu (Bản nháp · chưa tính COGS)', icon: Package },
-  { id: 'promotions', label: 'Ưu đãi', subtitle: 'Mã giảm giá nháp và trạng thái tích điểm', icon: Gift },
-  { id: 'costs', label: 'Chi phí & lợi nhuận', subtitle: 'Nguyên liệu, tiêu hao, tài sản nhiều kỳ, lương cột J & sổ cái', icon: Wallet },
-  { id: 'sync', label: 'Đồng bộ & sao lưu', subtitle: 'Hàng đợi thiết bị, cảnh báo stale & tình trạng sao lưu', icon: RefreshCw },
+const NAV: readonly { id: Section; label: string; icon: typeof BarChart3 }[] = [
+  { id: 'overview', label: 'Tổng quan', icon: BarChart3 },
+  { id: 'orders', label: 'Đơn hàng', icon: ReceiptText },
+  { id: 'shifts', label: 'Ca làm', icon: Clock },
+  { id: 'menu', label: 'Thực đơn', icon: BookOpen },
+  { id: 'customers', label: 'Khách hàng', icon: Star },
+  { id: 'costs', label: 'Chi phí & Báo cáo', icon: Wallet },
+  { id: 'sync', label: 'Đồng bộ', icon: RefreshCw },
 ];
 
 function readDemoAdminSection(): Section | null {
@@ -52,9 +51,7 @@ function readDemoAdminSection(): Section | null {
     param === 'orders' ||
     param === 'shifts' ||
     param === 'menu' ||
-    param === 'tables' ||
-    param === 'ingredients' ||
-    param === 'promotions' ||
+    param === 'customers' ||
     param === 'costs' ||
     param === 'sync'
   ) {
@@ -63,24 +60,82 @@ function readDemoAdminSection(): Section | null {
   return null;
 }
 
-function Login({ onAuthorized }: { onAuthorized: (token: string, config: AdminConfig) => void }) {
+const CLOUD_USERNAME_PATTERN = /^[a-z0-9_-]{3,32}$/;
+
+function normalizeUsername(raw: string): string {
+  return raw.trim().toLowerCase();
+}
+
+function preventComposingEnter(event: KeyboardEvent<HTMLFormElement>) {
+  if (event.key === 'Enter' && (event.nativeEvent.isComposing || event.keyCode === 229)) {
+    event.preventDefault();
+  }
+}
+
+interface LoginFieldErrors {
+  username?: string;
+  password?: string;
+  code?: string;
+}
+
+function Login({
+  onAuthorized,
+}: {
+  onAuthorized: (token: string, config: AdminConfig, usedAccessCode: boolean) => void;
+}) {
+  const [useAccessCode, setUseAccessCode] = useState(false);
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
   const [code, setCode] = useState('');
-  const [showCode, setShowCode] = useState(false);
+  const [showSecret, setShowSecret] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
   const [error, setError] = useState('');
+  const [fieldErrors, setFieldErrors] = useState<LoginFieldErrors>({});
   const [loading, setLoading] = useState(false);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (loading) return;
+
+    const nextFieldErrors: LoginFieldErrors = {};
+    const normalizedUsername = normalizeUsername(username);
+    const trimmedCode = code.trim();
+
+    if (useAccessCode) {
+      if (!trimmedCode) {
+        nextFieldErrors.code = 'Nhập mã truy cập Admin.';
+      }
+    } else {
+      if (!normalizedUsername) {
+        nextFieldErrors.username = 'Nhập tên đăng nhập Admin.';
+      } else if (!CLOUD_USERNAME_PATTERN.test(normalizedUsername)) {
+        nextFieldErrors.username = 'Tên đăng nhập gồm 3–32 ký tự chữ thường, số, _ hoặc -.';
+      }
+      if (!password) {
+        nextFieldErrors.password = 'Nhập mật khẩu.';
+      } else if (password.length < 6 || password.length > 64) {
+        nextFieldErrors.password = 'Mật khẩu gồm 6–64 ký tự.';
+      }
+    }
+
+    if (Object.values(nextFieldErrors).some(Boolean)) {
+      setFieldErrors(nextFieldErrors);
+      setError('Kiểm tra lại thông tin đăng nhập được đánh dấu.');
+      return;
+    }
+
     setError('');
+    setFieldErrors({});
     setLoading(true);
     try {
-      const token = code.trim();
-      const config = await verifyAdminToken(token);
+      const { token, config } = useAccessCode
+        ? { token: trimmedCode, config: await verifyAdminToken(trimmedCode) }
+        : await loginAdmin(normalizedUsername, password);
       saveSessionToken(token);
       setCode('');
-      setShowCode(false);
-      onAuthorized(token, config);
+      setPassword('');
+      setShowSecret(false);
+      onAuthorized(token, config, useAccessCode);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Không thể xác thực. Vui lòng thử lại.');
     } finally {
@@ -90,62 +145,736 @@ function Login({ onAuthorized }: { onAuthorized: (token: string, config: AdminCo
 
   return (
     <main className="admin-login-layout">
-      <div className="admin-login-brand" translate="no">
-        <Coffee size={24} strokeWidth={1.75} aria-hidden="true" />
-        <span>BrewPOS</span>
-      </div>
       <section className="admin-login-panel" aria-labelledby="login-heading">
-        <div className="admin-login-symbol">
-          <ShieldCheck size={24} strokeWidth={1.75} aria-hidden="true" />
+        <div className="admin-login-brand-row">
+          <BrewPosLogo size={38} tone="brass" />
+          <span className="admin-login-brand-name" translate="no">BrewPOS</span>
         </div>
-        <h1 id="login-heading">Đăng nhập quản trị</h1>
-        <p>Nhập mã truy cập Admin để vào trang quản lý.</p>
-        <form onSubmit={submit}>
-          <label htmlFor="admin-code">Mã truy cập Admin</label>
-          <div className="admin-secret-row">
-            <input
-              id="admin-code"
-              name="adminAccessCode"
-              type={showCode ? 'text' : 'password'}
-              value={code}
-              placeholder="Nhập mã truy cập Admin…"
-              onChange={(event) => setCode(event.target.value)}
-              autoComplete="off"
-              spellCheck={false}
-              required
-              aria-invalid={Boolean(error)}
-              aria-describedby={error ? 'admin-login-error' : undefined}
-            />
-            <button
-              type="button"
-              className="admin-secret-toggle"
-              aria-label={showCode ? 'Ẩn mã truy cập' : 'Hiện mã truy cập'}
-              aria-pressed={showCode}
-              disabled={loading}
-              onClick={() => setShowCode((v) => !v)}
-            >
-              {showCode ? (
-                <EyeOff size={18} strokeWidth={1.75} aria-hidden="true" />
-              ) : (
-                <Eye size={18} strokeWidth={1.75} aria-hidden="true" />
+
+        <header className="admin-login-header">
+          <h1 id="login-heading">{useAccessCode ? 'Đăng nhập bằng mã Admin' : 'Đăng nhập Quản trị'}</h1>
+          <p className="admin-login-subtitle">
+            {useAccessCode
+              ? 'Dùng mã truy cập Admin để vào phiên và thiết lập tài khoản lần đầu.'
+              : 'Tài khoản Cloud dành cho chủ quán.'}
+          </p>
+        </header>
+
+        <form onSubmit={submit} onKeyDown={preventComposingEnter} noValidate aria-busy={loading}>
+          {!useAccessCode ? (
+            <>
+              <div className="admin-login-field">
+                <label htmlFor="admin-username" className="admin-login-label--required">
+                  Tên đăng nhập Admin
+                </label>
+                <div className="admin-input-wrap">
+                  <UserRound size={18} strokeWidth={1.75} className="admin-input-icon" aria-hidden="true" />
+                  <input
+                    id="admin-username"
+                    name="username"
+                    value={username}
+                    placeholder="vd: admin123"
+                    onChange={(event) => {
+                      setUsername(event.target.value);
+                      setError('');
+                      if (fieldErrors.username) {
+                        setFieldErrors((prev) => ({ ...prev, username: undefined }));
+                      }
+                    }}
+                    autoComplete="username"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    enterKeyHint="next"
+                    maxLength={32}
+                    disabled={loading}
+                    required
+                    aria-invalid={Boolean(fieldErrors.username || error)}
+                    aria-describedby={
+                      fieldErrors.username
+                        ? 'admin-username-error'
+                        : error
+                          ? 'admin-login-error'
+                          : undefined
+                    }
+                  />
+                </div>
+                {fieldErrors.username && (
+                  <p className="admin-field-error" id="admin-username-error">
+                    {fieldErrors.username}
+                  </p>
+                )}
+              </div>
+
+              <div className="admin-login-field">
+                <label htmlFor="admin-password" className="admin-login-label--required">
+                  Mật khẩu
+                </label>
+                <div className="admin-input-wrap admin-input-wrap--secret">
+                  <Lock size={18} strokeWidth={1.75} className="admin-input-icon" aria-hidden="true" />
+                  <input
+                    id="admin-password"
+                    name="password"
+                    type={showSecret ? 'text' : 'password'}
+                    value={password}
+                    placeholder="Nhập mật khẩu…"
+                    onChange={(event) => {
+                      setPassword(event.target.value);
+                      setError('');
+                      if (fieldErrors.password) {
+                        setFieldErrors((prev) => ({ ...prev, password: undefined }));
+                      }
+                    }}
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    autoComplete="current-password"
+                    spellCheck={false}
+                    enterKeyHint="done"
+                    maxLength={64}
+                    disabled={loading}
+                    required
+                    aria-invalid={Boolean(fieldErrors.password || error)}
+                    aria-describedby={
+                      fieldErrors.password
+                        ? 'admin-password-error'
+                        : error
+                          ? 'admin-login-error'
+                          : undefined
+                    }
+                  />
+                  <button
+                    type="button"
+                    className="admin-secret-toggle-inline"
+                    aria-label={showSecret ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                    aria-pressed={showSecret}
+                    disabled={loading}
+                    onClick={() => setShowSecret((v) => !v)}
+                  >
+                    {showSecret ? (
+                      <EyeOff size={18} strokeWidth={1.75} aria-hidden="true" />
+                    ) : (
+                      <Eye size={18} strokeWidth={1.75} aria-hidden="true" />
+                    )}
+                  </button>
+                </div>
+                {fieldErrors.password && (
+                  <p className="admin-field-error" id="admin-password-error">
+                    {fieldErrors.password}
+                  </p>
+                )}
+              </div>
+            </>
+          ) : (
+            <div className="admin-login-field">
+              <label htmlFor="admin-code" className="admin-login-label--required">
+                Mã truy cập Admin
+              </label>
+              <div className="admin-input-wrap admin-input-wrap--secret">
+                <KeyRound size={18} strokeWidth={1.75} className="admin-input-icon" aria-hidden="true" />
+                <input
+                  id="admin-code"
+                  name="adminAccessCode"
+                  type={showSecret ? 'text' : 'password'}
+                  value={code}
+                  placeholder="Nhập mã truy cập Admin…"
+                  onChange={(event) => {
+                    setCode(event.target.value);
+                    setError('');
+                    if (fieldErrors.code) {
+                      setFieldErrors((prev) => ({ ...prev, code: undefined }));
+                    }
+                  }}
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  autoComplete="off"
+                  spellCheck={false}
+                  enterKeyHint="done"
+                  disabled={loading}
+                  required
+                  aria-invalid={Boolean(fieldErrors.code || error)}
+                  aria-describedby={
+                    fieldErrors.code
+                      ? 'admin-code-error'
+                      : error
+                        ? 'admin-login-error'
+                        : undefined
+                  }
+                />
+                <button
+                  type="button"
+                  className="admin-secret-toggle-inline"
+                  aria-label={showSecret ? 'Ẩn mã truy cập' : 'Hiện mã truy cập'}
+                  aria-pressed={showSecret}
+                  disabled={loading}
+                  onClick={() => setShowSecret((v) => !v)}
+                >
+                  {showSecret ? (
+                    <EyeOff size={18} strokeWidth={1.75} aria-hidden="true" />
+                  ) : (
+                    <Eye size={18} strokeWidth={1.75} aria-hidden="true" />
+                  )}
+                </button>
+              </div>
+              {fieldErrors.code && (
+                <p className="admin-field-error" id="admin-code-error">
+                  {fieldErrors.code}
+                </p>
               )}
-            </button>
-          </div>
+            </div>
+          )}
+
           {error && (
             <p className="admin-form-error" id="admin-login-error" role="alert">
               <AlertTriangle size={16} strokeWidth={1.75} aria-hidden="true" />
-              {error}
+              <span>{error}</span>
             </p>
           )}
-          <button className="admin-primary-button" type="submit" disabled={loading || code.trim().length === 0}>
-            {loading ? 'Đang xác thực…' : 'Đăng nhập'}
+
+          <button
+            className="admin-primary-button admin-login-submit"
+            type="submit"
+            disabled={loading}
+          >
+            {loading && <Loader2 size={18} className="admin-spin" strokeWidth={2} aria-hidden="true" />}
+            <span>{loading ? 'Đang xác thực…' : 'Đăng nhập'}</span>
           </button>
         </form>
-        <p className="admin-login-note">
-          Phiên hiện tại chỉ phục vụ phát triển và thử nghiệm. Không dùng mã truy cập trên máy công cộng.
-        </p>
+
+        <div className="admin-login-footer">
+          <button
+            className="admin-login-switch"
+            type="button"
+            disabled={loading}
+            onClick={() => {
+              setUseAccessCode((value) => !value);
+              setError('');
+              setFieldErrors({});
+              setPassword('');
+              setCode('');
+              setShowSecret(false);
+              setHelpOpen(false);
+            }}
+          >
+            {useAccessCode ? 'Quay lại đăng nhập bằng tài khoản' : 'Thiết lập đăng nhập lần đầu bằng mã Admin'}
+          </button>
+          <button
+            type="button"
+            className="admin-login-help-toggle"
+            aria-expanded={helpOpen}
+            aria-controls="admin-login-help"
+            disabled={loading}
+            onClick={() => setHelpOpen((value) => !value)}
+          >
+            Trợ giúp đăng nhập
+          </button>
+          {helpOpen && (
+            <p className="admin-login-help-note" id="admin-login-help">
+              Tài khoản Cloud dùng riêng với tài khoản máy quầy Windows. Nếu quên mật khẩu hoặc thiết lập lần đầu, hãy chọn đăng nhập bằng mã Admin.
+            </p>
+          )}
+        </div>
       </section>
     </main>
+  );
+}
+
+interface CloudSetupFieldErrors {
+  username?: string;
+  password?: string;
+  confirmPassword?: string;
+}
+
+function CloudAccountSetupSheet({
+  open,
+  demoMode,
+  onClose,
+  onConfigured,
+  onRequireRelogin,
+}: {
+  open: boolean;
+  demoMode: boolean;
+  onClose: () => void;
+  onConfigured: (savedUsername: string) => void;
+  onRequireRelogin: () => void;
+}) {
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [fieldErrors, setFieldErrors] = useState<CloudSetupFieldErrors>({});
+  const [savedUsername, setSavedUsername] = useState<string | null>(null);
+  const [sessionExpired, setSessionExpired] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    setUsername('');
+    setPassword('');
+    setConfirmPassword('');
+    setShowPassword(false);
+    setLoading(false);
+    setError('');
+    setFieldErrors({});
+    setSavedUsername(null);
+    setSessionExpired(false);
+  }, [open]);
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (loading) return;
+
+    const normalized = normalizeUsername(username);
+    const nextErrors: CloudSetupFieldErrors = {};
+
+    if (!normalized) {
+      nextErrors.username = 'Nhập tên đăng nhập Cloud.';
+    } else if (!CLOUD_USERNAME_PATTERN.test(normalized)) {
+      nextErrors.username = 'Tên đăng nhập gồm 3–32 ký tự chữ thường (a-z), số (0-9), _ hoặc -.';
+    }
+
+    if (password.length < 6 || password.length > 64 || !/[A-Z]/.test(password)
+        || !/[a-z]/.test(password) || !/\d/.test(password)
+        || !/[^A-Za-z0-9\s]/.test(password) || /\s/.test(password)) {
+      nextErrors.password = 'Dùng 6–64 ký tự, gồm chữ hoa, chữ thường, số, ký tự đặc biệt và không có dấu cách.';
+    }
+
+    if (confirmPassword !== password) {
+      nextErrors.confirmPassword = 'Mật khẩu xác nhận chưa khớp.';
+    }
+
+    if (Object.values(nextErrors).some(Boolean)) {
+      setFieldErrors(nextErrors);
+      setError('Kiểm tra lại thông tin được đánh dấu bên dưới.');
+      return;
+    }
+
+    if (demoMode) {
+      setError('Chế độ dữ liệu mẫu không hỗ trợ lưu tài khoản Cloud.');
+      return;
+    }
+
+    setError('');
+    setFieldErrors({});
+    setSessionExpired(false);
+    setLoading(true);
+    try {
+      await configureAdminLogin(normalized, password);
+      setPassword('');
+      setConfirmPassword('');
+      setShowPassword(false);
+      setSavedUsername(normalized);
+      onConfigured(normalized);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Không thể lưu tài khoản Cloud. Vui lòng thử lại.');
+      if (!readSessionToken()) {
+        setSessionExpired(true);
+      }
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <BottomSheet
+      open={open}
+      title="Thiết lập tài khoản Cloud"
+      subtitle="Tạo tài khoản Cloud để đăng nhập trên iPhone."
+      onClose={onClose}
+    >
+      {savedUsername ? (
+        <div className="admin-setup-success">
+          <div className="admin-setup-success__badge">
+            <CheckCircle2 size={20} strokeWidth={1.85} aria-hidden="true" />
+            <span>Đã lưu tài khoản Cloud</span>
+          </div>
+          <p>
+            Tên đăng nhập <strong translate="no">{savedUsername}</strong> đã sẵn sàng. Từ lần sau bạn có thể đăng
+            nhập trực tiếp bằng tài khoản và mật khẩu này mà không cần nhập lại mã Admin.
+          </p>
+          <button type="button" className="admin-primary-button" onClick={onClose}>
+            Hoàn tất
+          </button>
+        </div>
+      ) : (
+        <form className="admin-cloud-setup-form" onSubmit={handleSubmit} onKeyDown={preventComposingEnter} noValidate aria-busy={loading}>
+          <div className="admin-login-field">
+            <label htmlFor="cloud-setup-username">Tên đăng nhập Cloud</label>
+            <input
+              id="cloud-setup-username"
+              name="cloudSetupUsername"
+              value={username}
+              placeholder="vd: chuquan01"
+              onChange={(event) => {
+                setUsername(event.target.value);
+                setError('');
+                if (fieldErrors.username) {
+                  setFieldErrors((prev) => ({ ...prev, username: undefined }));
+                }
+              }}
+              autoComplete="username"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              maxLength={32}
+              disabled={loading}
+              aria-invalid={Boolean(fieldErrors.username)}
+              aria-describedby={fieldErrors.username ? 'cloud-setup-username-error' : 'cloud-setup-username-hint'}
+            />
+            <p className="admin-field-hint" id="cloud-setup-username-hint">
+              3–32 ký tự: chữ thường (a–z), số (0–9), _ hoặc -.
+            </p>
+            {fieldErrors.username && (
+              <p className="admin-field-error" id="cloud-setup-username-error">
+                {fieldErrors.username}
+              </p>
+            )}
+          </div>
+
+          <div className="admin-login-field">
+            <label htmlFor="cloud-setup-password">Mật khẩu mới</label>
+            <div className="admin-input-wrap admin-input-wrap--secret admin-input-wrap--no-lead">
+              <input
+                id="cloud-setup-password"
+                name="cloudSetupPassword"
+                type={showPassword ? 'text' : 'password'}
+                value={password}
+              placeholder="Chữ hoa, chữ thường, số, ký tự đặc biệt…"
+                onChange={(event) => {
+                  setPassword(event.target.value);
+                  setError('');
+                  if (fieldErrors.password) {
+                    setFieldErrors((prev) => ({ ...prev, password: undefined }));
+                  }
+                }}
+                autoCapitalize="none"
+                autoCorrect="off"
+                autoComplete="new-password"
+                spellCheck={false}
+                maxLength={64}
+                disabled={loading}
+                aria-invalid={Boolean(fieldErrors.password)}
+                aria-describedby={fieldErrors.password ? 'cloud-setup-password-error' : undefined}
+              />
+              <button
+                type="button"
+                className="admin-secret-toggle-inline"
+                aria-label={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                aria-pressed={showPassword}
+                disabled={loading}
+                onClick={() => setShowPassword((v) => !v)}
+              >
+                {showPassword ? (
+                  <EyeOff size={18} strokeWidth={1.75} aria-hidden="true" />
+                ) : (
+                  <Eye size={18} strokeWidth={1.75} aria-hidden="true" />
+                )}
+              </button>
+            </div>
+            {fieldErrors.password && (
+              <p className="admin-field-error" id="cloud-setup-password-error">
+                {fieldErrors.password}
+              </p>
+            )}
+          </div>
+
+          <div className="admin-login-field">
+            <label htmlFor="cloud-setup-confirm">Xác nhận mật khẩu</label>
+            <input
+              id="cloud-setup-confirm"
+              name="cloudSetupConfirm"
+              type={showPassword ? 'text' : 'password'}
+              value={confirmPassword}
+              placeholder="Nhập lại mật khẩu mới…"
+              onChange={(event) => {
+                setConfirmPassword(event.target.value);
+                setError('');
+                if (fieldErrors.confirmPassword) {
+                  setFieldErrors((prev) => ({ ...prev, confirmPassword: undefined }));
+                }
+              }}
+              autoCapitalize="none"
+              autoCorrect="off"
+              autoComplete="new-password"
+              spellCheck={false}
+              maxLength={64}
+              disabled={loading}
+              aria-invalid={Boolean(fieldErrors.confirmPassword)}
+              aria-describedby={fieldErrors.confirmPassword ? 'cloud-setup-confirm-error' : undefined}
+            />
+            {fieldErrors.confirmPassword && (
+              <p className="admin-field-error" id="cloud-setup-confirm-error">
+                {fieldErrors.confirmPassword}
+              </p>
+            )}
+          </div>
+
+          {error && (
+            <div className="admin-form-error-box">
+              <p className="admin-form-error" role="alert">
+                <AlertTriangle size={16} strokeWidth={1.75} aria-hidden="true" />
+                <span>{error}</span>
+              </p>
+              {sessionExpired && (
+                <button
+                  type="button"
+                  className="admin-secondary-button admin-setup-relogin-btn"
+                  onClick={onRequireRelogin}
+                >
+                  Đăng nhập lại
+                </button>
+              )}
+            </div>
+          )}
+
+          <div className="admin-setup-actions">
+            <button type="button" className="admin-secondary-button" disabled={loading} onClick={onClose}>
+              Hủy
+            </button>
+            <button type="submit" className="admin-primary-button" disabled={loading}>
+              {loading && <Loader2 size={18} className="admin-spin" strokeWidth={2} aria-hidden="true" />}
+              <span>{loading ? 'Đang lưu…' : 'Lưu tài khoản'}</span>
+            </button>
+          </div>
+        </form>
+      )}
+    </BottomSheet>
+  );
+}
+
+interface PasswordChangeFieldErrors {
+  currentPassword?: string;
+  newPassword?: string;
+  confirmPassword?: string;
+}
+
+function ChangeCloudPasswordSheet({
+  open,
+  demoMode,
+  onClose,
+  onRequireRelogin,
+}: {
+  open: boolean;
+  demoMode: boolean;
+  onClose: () => void;
+  onRequireRelogin: () => void;
+}) {
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [fieldErrors, setFieldErrors] = useState<PasswordChangeFieldErrors>({});
+  const [changed, setChanged] = useState(false);
+  const [sessionExpired, setSessionExpired] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    setCurrentPassword('');
+    setNewPassword('');
+    setConfirmPassword('');
+    setShowPassword(false);
+    setLoading(false);
+    setError('');
+    setFieldErrors({});
+    setChanged(false);
+    setSessionExpired(false);
+  }, [open]);
+
+  function clearField(field: keyof PasswordChangeFieldErrors) {
+    setError('');
+    if (fieldErrors[field]) setFieldErrors((prev) => ({ ...prev, [field]: undefined }));
+  }
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (loading) return;
+    const nextErrors: PasswordChangeFieldErrors = {};
+    if (!currentPassword) nextErrors.currentPassword = 'Nhập mật khẩu hiện tại.';
+    if (newPassword.length < 6 || newPassword.length > 64 || !/[A-Z]/.test(newPassword)
+        || !/[a-z]/.test(newPassword) || !/\d/.test(newPassword)
+        || !/[^A-Za-z0-9\s]/.test(newPassword) || /\s/.test(newPassword)) {
+      nextErrors.newPassword = 'Dùng 6–64 ký tự, gồm chữ hoa, chữ thường, số, ký tự đặc biệt và không có dấu cách.';
+    } else if (newPassword === currentPassword) {
+      nextErrors.newPassword = 'Mật khẩu mới phải khác mật khẩu hiện tại.';
+    }
+    if (confirmPassword !== newPassword) nextErrors.confirmPassword = 'Mật khẩu xác nhận chưa khớp.';
+    if (Object.values(nextErrors).some(Boolean)) {
+      setFieldErrors(nextErrors);
+      setError('Kiểm tra lại thông tin được đánh dấu bên dưới.');
+      return;
+    }
+    if (demoMode) {
+      setError('Chế độ dữ liệu mẫu không hỗ trợ đổi mật khẩu Cloud.');
+      return;
+    }
+    setError('');
+    setFieldErrors({});
+    setSessionExpired(false);
+    setLoading(true);
+    try {
+      await changeAdminPassword(currentPassword, newPassword);
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+      setShowPassword(false);
+      setChanged(true);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Không thể đổi mật khẩu. Vui lòng thử lại.');
+      if (!readSessionToken()) setSessionExpired(true);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  const secretInputProps = {
+    type: showPassword ? 'text' : 'password',
+    autoCapitalize: 'none',
+    autoCorrect: 'off',
+    spellCheck: false,
+    maxLength: 64,
+    disabled: loading,
+  } as const;
+
+  return (
+    <BottomSheet
+      open={open}
+      title="Đổi mật khẩu Cloud"
+      subtitle="Chỉ đổi mật khẩu đăng nhập Cloud trên iPhone."
+      onClose={onClose}
+    >
+      {changed ? (
+        <div className="admin-setup-success">
+          <div className="admin-setup-success__badge">
+            <CheckCircle2 size={20} strokeWidth={1.85} aria-hidden="true" />
+            <span>Đã đổi mật khẩu Cloud</span>
+          </div>
+          <p>
+            Mọi phiên đăng nhập khác và mã truy cập Admin cũ đã bị thu hồi. Thiết bị này vẫn đăng nhập bằng phiên
+            mới; các thiết bị khác cần đăng nhập lại bằng mật khẩu mới.
+          </p>
+          <button type="button" className="admin-primary-button" onClick={onClose}>
+            Hoàn tất
+          </button>
+        </div>
+      ) : (
+        <form className="admin-cloud-setup-form" onSubmit={handleSubmit} onKeyDown={preventComposingEnter} noValidate aria-busy={loading}>
+          <div className="admin-login-field">
+            <label htmlFor="cloud-change-current">Mật khẩu hiện tại</label>
+            <div className="admin-input-wrap admin-input-wrap--secret admin-input-wrap--no-lead">
+              <input
+                id="cloud-change-current"
+                name="cloudChangeCurrent"
+                {...secretInputProps}
+                value={currentPassword}
+                placeholder="Nhập mật khẩu đang dùng…"
+                onChange={(event) => {
+                  setCurrentPassword(event.target.value);
+                  clearField('currentPassword');
+                }}
+                autoComplete="current-password"
+                aria-invalid={Boolean(fieldErrors.currentPassword)}
+                aria-describedby={fieldErrors.currentPassword ? 'cloud-change-current-error' : undefined}
+              />
+              <button
+                type="button"
+                className="admin-secret-toggle-inline"
+                aria-label={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                aria-pressed={showPassword}
+                disabled={loading}
+                onClick={() => setShowPassword((v) => !v)}
+              >
+                {showPassword ? (
+                  <EyeOff size={18} strokeWidth={1.75} aria-hidden="true" />
+                ) : (
+                  <Eye size={18} strokeWidth={1.75} aria-hidden="true" />
+                )}
+              </button>
+            </div>
+            {fieldErrors.currentPassword && (
+              <p className="admin-field-error" id="cloud-change-current-error">
+                {fieldErrors.currentPassword}
+              </p>
+            )}
+          </div>
+
+          <div className="admin-login-field">
+            <label htmlFor="cloud-change-new">Mật khẩu mới</label>
+            <input
+              id="cloud-change-new"
+              name="cloudChangeNew"
+              {...secretInputProps}
+              value={newPassword}
+              placeholder="Chữ hoa, chữ thường, số, ký tự đặc biệt…"
+              onChange={(event) => {
+                setNewPassword(event.target.value);
+                clearField('newPassword');
+              }}
+              autoComplete="new-password"
+              aria-invalid={Boolean(fieldErrors.newPassword)}
+              aria-describedby={fieldErrors.newPassword ? 'cloud-change-new-error' : undefined}
+            />
+            {fieldErrors.newPassword && (
+              <p className="admin-field-error" id="cloud-change-new-error">
+                {fieldErrors.newPassword}
+              </p>
+            )}
+          </div>
+
+          <div className="admin-login-field">
+            <label htmlFor="cloud-change-confirm">Xác nhận mật khẩu mới</label>
+            <input
+              id="cloud-change-confirm"
+              name="cloudChangeConfirm"
+              {...secretInputProps}
+              value={confirmPassword}
+              placeholder="Nhập lại mật khẩu mới…"
+              onChange={(event) => {
+                setConfirmPassword(event.target.value);
+                clearField('confirmPassword');
+              }}
+              autoComplete="new-password"
+              aria-invalid={Boolean(fieldErrors.confirmPassword)}
+              aria-describedby={fieldErrors.confirmPassword ? 'cloud-change-confirm-error' : undefined}
+            />
+            {fieldErrors.confirmPassword && (
+              <p className="admin-field-error" id="cloud-change-confirm-error">
+                {fieldErrors.confirmPassword}
+              </p>
+            )}
+          </div>
+
+          {error && (
+            <div className="admin-form-error-box">
+              <p className="admin-form-error" role="alert">
+                <AlertTriangle size={16} strokeWidth={1.75} aria-hidden="true" />
+                <span>{error}</span>
+              </p>
+              {sessionExpired && (
+                <button
+                  type="button"
+                  className="admin-secondary-button admin-setup-relogin-btn"
+                  onClick={onRequireRelogin}
+                >
+                  Đăng nhập lại
+                </button>
+              )}
+            </div>
+          )}
+
+          <div className="admin-setup-actions">
+            <button type="button" className="admin-secondary-button" disabled={loading} onClick={onClose}>
+              Hủy
+            </button>
+            <button type="submit" className="admin-primary-button" disabled={loading}>
+              {loading && <Loader2 size={18} className="admin-spin" strokeWidth={2} aria-hidden="true" />}
+              <span>{loading ? 'Đang đổi…' : 'Đổi mật khẩu'}</span>
+            </button>
+          </div>
+        </form>
+      )}
+    </BottomSheet>
   );
 }
 
@@ -158,37 +887,31 @@ export function AdminApp() {
   const [sessionState, setSessionState] = useState<'checking' | 'signed_out' | 'signed_in'>(
     isDemoMode ? 'signed_in' : 'checking',
   );
-  const [section, setSection] = useState<Section>(demoInitial ?? 'overview');
-  const [navOpen, setNavOpen] = useState(false);
-  const navRef = useRef<HTMLElement>(null);
-  const menuButtonRef = useRef<HTMLButtonElement>(null);
+  const [section, selectSection] = useState<Section>(demoInitial ?? 'overview');
+  const [orderRange, setOrderRange] = useState<Range>();
+  const [shiftsInitialTab, setShiftsInitialTab] = useState<'review' | 'all' | 'timekeeping'>('all');
+  function setSection(next: Section, range?: Range) {
+    setOrderRange(range);
+    if (next === 'shifts') setShiftsInitialTab('all');
+    selectSection(next);
+  }
+  const [moreSheetOpen, setMoreSheetOpen] = useState(false);
+  const [signedInWithAccessCode, setSignedInWithAccessCode] = useState(false);
+  const [setupBannerDismissed, setSetupBannerDismissed] = useState(false);
+  const [cloudSetupOpen, setCloudSetupOpen] = useState(false);
+  const [passwordChangeOpen, setPasswordChangeOpen] = useState(false);
+  const [configuredCloudUsername, setConfiguredCloudUsername] = useState<string | null>(null);
 
   useEffect(() => {
-    if (navOpen) navRef.current?.querySelector('button')?.focus();
-  }, [navOpen]);
-
-  function closeNav() {
-    setNavOpen(false);
-    if (navOpen) menuButtonRef.current?.focus();
-  }
-
-  function handleNavKeys(event: KeyboardEvent<HTMLElement>) {
-    if (event.key === 'Escape') {
-      closeNav();
-      return;
-    }
-    if (event.key !== 'Tab' || !navOpen) return;
-    const buttons = [...(navRef.current?.querySelectorAll('button') ?? [])];
-    const first = buttons[0];
-    const last = buttons.at(-1);
-    if (event.shiftKey && document.activeElement === first && last) {
-      event.preventDefault();
-      last.focus();
-    } else if (!event.shiftKey && document.activeElement === last && first) {
-      event.preventDefault();
-      first.focus();
-    }
-  }
+    const isLogin = sessionState === 'signed_out';
+    document.documentElement.classList.toggle('is-login-canvas', isLogin);
+    document
+      .querySelector('meta[name="theme-color"]')
+      ?.setAttribute('content', isLogin ? '#EFE4CC' : '#F5F5F4');
+    return () => {
+      document.documentElement.classList.remove('is-login-canvas');
+    };
+  }, [sessionState]);
 
   useEffect(() => {
     if (isDemoMode) return;
@@ -217,11 +940,16 @@ export function AdminApp() {
   }, [isDemoMode]);
 
   function logout() {
-    clearSessionToken();
+    if (!isDemoMode) void logoutAdmin();
     setConfig(null);
     setSessionState('signed_out');
     setSection('overview');
-    setNavOpen(false);
+    setMoreSheetOpen(false);
+    setCloudSetupOpen(false);
+    setPasswordChangeOpen(false);
+    setSignedInWithAccessCode(false);
+    setSetupBannerDismissed(false);
+    setConfiguredCloudUsername(null);
   }
 
   if (sessionState === 'checking') {
@@ -234,8 +962,11 @@ export function AdminApp() {
   if (sessionState === 'signed_out') {
     return (
       <Login
-        onAuthorized={(_token, loaded) => {
+        onAuthorized={(_token, loaded, usedAccessCode) => {
           setConfig(loaded);
+          setSignedInWithAccessCode(usedAccessCode);
+          setSetupBannerDismissed(false);
+          setConfiguredCloudUsername(null);
           setSessionState('signed_in');
         }}
       />
@@ -245,23 +976,18 @@ export function AdminApp() {
   const activeNav = NAV.find((item) => item.id === section) ?? {
     id: 'overview' as const,
     label: 'Tổng quan',
-    subtitle: 'Doanh thu, ca mở, chi phí & lợi nhuận tạm tính',
-    icon: LayoutDashboard,
+    icon: BarChart3,
   };
+  const isMoreSectionActive = moreSheetOpen || section === 'customers' || section === 'costs' || section === 'sync';
 
   return (
     <div className="admin-shell">
       <a className="admin-skip" href="#admin-main">
         Bỏ qua điều hướng
       </a>
-      <aside
-        ref={navRef}
-        onKeyDown={handleNavKeys}
-        className={`admin-sidebar ${navOpen ? 'admin-sidebar--open' : ''}`}
-        aria-label="Điều hướng quản trị"
-      >
+      <aside className="admin-sidebar" aria-label="Điều hướng quản trị">
         <div className="admin-sidebar-heading">
-          <Coffee size={22} strokeWidth={1.75} aria-hidden="true" />
+          <BrewPosLogo size={36} />
           <strong translate="no">BrewPOS</strong>
           <span>Quản trị</span>
         </div>
@@ -271,10 +997,7 @@ export function AdminApp() {
               key={id}
               type="button"
               aria-current={section === id ? 'page' : undefined}
-              onClick={() => {
-                setSection(id);
-                closeNav();
-              }}
+              onClick={() => setSection(id)}
             >
               <Icon size={18} strokeWidth={1.75} aria-hidden="true" />
               <span>{label}</span>
@@ -282,27 +1005,37 @@ export function AdminApp() {
           ))}
         </nav>
         <div className="admin-sidebar-bottom">
-          <ShieldCheck size={17} strokeWidth={1.75} aria-hidden="true" />
-          {isDemoMode ? 'Chế độ dữ liệu mẫu UI' : 'Phiên Admin đã xác thực'}
+          <div className="admin-sidebar-bottom__status">
+            <ShieldCheck size={17} strokeWidth={1.75} aria-hidden="true" />
+            <span>{isDemoMode ? 'Chế độ dữ liệu mẫu' : 'Phiên Cloud hợp lệ'}</span>
+          </div>
+          <button
+            type="button"
+            className="admin-sidebar-setup-btn"
+            onClick={() => setCloudSetupOpen(true)}
+          >
+            <KeyRound size={15} strokeWidth={1.75} aria-hidden="true" />
+            <span>Tài khoản Cloud</span>
+          </button>
+          <button
+            type="button"
+            className="admin-sidebar-setup-btn"
+            onClick={() => setPasswordChangeOpen(true)}
+          >
+            <KeyRound size={15} strokeWidth={1.75} aria-hidden="true" />
+            <span>Đổi mật khẩu Cloud</span>
+          </button>
         </div>
       </aside>
-      {navOpen && <button type="button" className="admin-nav-scrim" aria-label="Đóng điều hướng" onClick={closeNav} />}
       <div className="admin-workspace">
         <header className="admin-topbar">
-          <button
-            ref={menuButtonRef}
-            type="button"
-            className="admin-menu-button"
-            aria-label={navOpen ? 'Đóng menu' : 'Mở menu'}
-            aria-expanded={navOpen}
-            onClick={() => setNavOpen((value) => !value)}
-          >
-            {navOpen ? <X size={20} strokeWidth={1.75} aria-hidden="true" /> : <Menu size={20} strokeWidth={1.75} aria-hidden="true" />}
-          </button>
-          <span className="admin-topbar-title">{activeNav.label}</span>
+          <div className="admin-topbar-brand">
+            <BrewPosLogo size={28} className="admin-topbar-logo" />
+            <span className="admin-topbar-title">{activeNav.label}</span>
+          </div>
           <span className="admin-session-indicator">
             <CheckCircle2 size={16} strokeWidth={1.75} aria-hidden="true" />
-            {isDemoMode ? 'Dữ liệu mẫu kiểm thử' : 'Đã xác thực'}
+            {isDemoMode ? 'Dữ liệu mẫu' : 'Đã xác thực'}
           </span>
           <button type="button" className="admin-logout" onClick={logout}>
             <LogOut size={17} strokeWidth={1.75} aria-hidden="true" />
@@ -312,21 +1045,178 @@ export function AdminApp() {
         <main id="admin-main" className="admin-content" tabIndex={-1}>
           <div className="admin-page-heading">
             <h1>{activeNav.label}</h1>
-            <p>{activeNav.subtitle}</p>
           </div>
-          {section === 'overview' && (
-            <OverviewPanel config={config} onNavigate={setSection} demoMode={isDemoMode} />
+          {!isDemoMode && signedInWithAccessCode && !setupBannerDismissed && !configuredCloudUsername && (
+            <section className="admin-setup-banner" aria-label="Thiết lập tài khoản Cloud lần đầu">
+              <div className="admin-setup-banner__body">
+                <div className="admin-setup-banner__icon" aria-hidden="true">
+                  <KeyRound size={18} strokeWidth={1.85} />
+                </div>
+                <div>
+                  <h2>Thiết lập tài khoản Cloud</h2>
+                  <p>Tạo tên đăng nhập &amp; mật khẩu riêng để mở app nhanh hơn.</p>
+                </div>
+              </div>
+              <div className="admin-setup-banner__actions">
+                <button
+                  type="button"
+                  className="admin-setup-banner__cta"
+                  onClick={() => setCloudSetupOpen(true)}
+                >
+                  Thiết lập ngay
+                </button>
+                <button
+                  type="button"
+                  className="admin-secondary-button"
+                  onClick={() => setSetupBannerDismissed(true)}
+                >
+                  Để sau
+                </button>
+              </div>
+            </section>
           )}
-          {section === 'orders' && <OrderHistory />}
-          {section === 'shifts' && <ShiftsAndStaffPanel demoMode={isDemoMode} />}
-          {section === 'menu' && <MenuManager />}
-          {section === 'tables' && <TablesManager />}
-          {section === 'ingredients' && <IngredientsPanel demoMode={isDemoMode} />}
-          {section === 'promotions' && <PromotionDraftsPanel demoMode={isDemoMode} />}
+          {section === 'overview' && (
+            <OverviewPanel
+              config={config}
+              onNavigate={setSection}
+              onOpenReview={() => {
+                setShiftsInitialTab('review');
+                selectSection('shifts');
+              }}
+              demoMode={isDemoMode}
+            />
+          )}
+          {section === 'orders' && <OrderHistory initialRange={orderRange} demoMode={isDemoMode} />}
+          {section === 'shifts' && (
+            <ShiftsAndStaffPanel initialTab={shiftsInitialTab} demoMode={isDemoMode} />
+          )}
+          {section === 'menu' && <MenuManager demoMode={isDemoMode} />}
+          {section === 'customers' && <CustomersPanel demoMode={isDemoMode} />}
           {section === 'costs' && <CostsAndProfitPanel demoMode={isDemoMode} />}
-          {section === 'sync' && <RevenueDashboard mode="sync" />}
+          {section === 'sync' && <RevenueDashboard mode="sync" demoMode={isDemoMode} />}
         </main>
       </div>
+
+      <nav className="admin-mobile-tabbar" role="tablist" aria-label="Điều hướng nhanh">
+        {([
+          { id: 'overview', label: 'Tổng quan', icon: BarChart3 },
+          { id: 'orders', label: 'Đơn hàng', icon: ReceiptText },
+          { id: 'shifts', label: 'Ca làm', icon: Clock },
+          { id: 'menu', label: 'Thực đơn', icon: BookOpen },
+        ] as const).map(({ id, label, icon: Icon }) => {
+          const isSelected = !moreSheetOpen && section === id;
+          return (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={isSelected}
+              className={`admin-mobile-tabbar__item ${isSelected ? 'is-active' : ''}`}
+              onClick={() => {
+                setMoreSheetOpen(false);
+                setSection(id);
+              }}
+            >
+              <Icon size={20} strokeWidth={1.75} aria-hidden="true" />
+              <span>{label}</span>
+            </button>
+          );
+        })}
+        <button
+          type="button"
+          role="tab"
+          aria-selected={isMoreSectionActive}
+          className={`admin-mobile-tabbar__item ${isMoreSectionActive ? 'is-active' : ''}`}
+          onClick={() => setMoreSheetOpen((prev) => !prev)}
+        >
+          <Ellipsis size={20} strokeWidth={1.75} aria-hidden="true" />
+          <span>Thêm</span>
+        </button>
+      </nav>
+
+      <BottomSheet
+        open={moreSheetOpen}
+        title="Thêm & Tài khoản"
+        subtitle={isDemoMode ? 'Chế độ xem mẫu' : undefined}
+        onClose={() => setMoreSheetOpen(false)}
+      >
+        <div className="admin-account-sheet">
+          <div className="admin-account-sheet__grid">
+            {([
+              { id: 'customers', label: 'Khách hàng', icon: Star },
+              { id: 'costs', label: 'Chi phí & Báo cáo', icon: Wallet },
+              { id: 'sync', label: 'Đồng bộ', icon: RefreshCw },
+            ] as const).map(({ id, label, icon: Icon }) => (
+              <button
+                key={id}
+                type="button"
+                className={`admin-account-sheet__tile ${section === id ? 'is-active' : ''}`}
+                onClick={() => {
+                  setSection(id);
+                  setMoreSheetOpen(false);
+                }}
+              >
+                <Icon size={18} strokeWidth={1.75} aria-hidden="true" />
+                <span>{label}</span>
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            className="admin-account-sheet__setup"
+            onClick={() => {
+              setMoreSheetOpen(false);
+              setPasswordChangeOpen(true);
+            }}
+          >
+            <KeyRound size={17} strokeWidth={1.75} aria-hidden="true" />
+            <span>Đổi mật khẩu Cloud</span>
+          </button>
+          <button
+            type="button"
+            className="admin-account-sheet__setup"
+            onClick={() => {
+              setMoreSheetOpen(false);
+              setCloudSetupOpen(true);
+            }}
+          >
+            <KeyRound size={17} strokeWidth={1.75} aria-hidden="true" />
+            <span>Thiết lập tài khoản Cloud</span>
+            {signedInWithAccessCode && !configuredCloudUsername && (
+              <span className="admin-account-sheet__badge">Khuyên dùng</span>
+            )}
+          </button>
+          <button
+            type="button"
+            className="admin-account-sheet__logout"
+            onClick={() => {
+              setMoreSheetOpen(false);
+              logout();
+            }}
+          >
+            <LogOut size={17} strokeWidth={1.75} aria-hidden="true" />
+            <span>Đăng xuất</span>
+          </button>
+        </div>
+      </BottomSheet>
+
+      <CloudAccountSetupSheet
+        open={cloudSetupOpen}
+        demoMode={isDemoMode}
+        onClose={() => setCloudSetupOpen(false)}
+        onConfigured={(saved) => {
+          setConfiguredCloudUsername(saved);
+          setSetupBannerDismissed(true);
+        }}
+        onRequireRelogin={logout}
+      />
+
+      <ChangeCloudPasswordSheet
+        open={passwordChangeOpen}
+        demoMode={isDemoMode}
+        onClose={() => setPasswordChangeOpen(false)}
+        onRequireRelogin={logout}
+      />
     </div>
   );
 }
