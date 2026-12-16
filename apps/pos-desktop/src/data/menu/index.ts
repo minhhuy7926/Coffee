@@ -28,7 +28,19 @@ export {
   type DemoAvailabilityStatus,
 } from './demoAvailability';
 export { getDemoOrderSnapshot, type DemoOrderPreset } from './demoOrderFixture';
-export { isSafePhotodataImagePath, resolvePhotodataImageUrl } from './imageResolver';
+export {
+  isSafeCustomImageDataUrl,
+  isSafePhotodataImagePath,
+  isSafeProductImagePath,
+  MAX_CUSTOM_IMAGE_DATA_URL_LEN,
+  resolvePhotodataImageUrl,
+  resolveProductImageUrl,
+} from './imageResolver';
+export {
+  MAX_UPLOAD_SOURCE_BYTES,
+  readAndCompressProductImage,
+  type ProcessedProductImage,
+} from './productImageUpload';
 export { ALL_CATEGORY_ID, photodataMenu } from './photodataSource';
 export {
   filterMenuItems,

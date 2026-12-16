@@ -52,6 +52,7 @@ export interface EncryptedRestorePreviewDto {
 
 export interface BackupEncryptionStatusDto {
   readonly armed_for_this_launch: boolean;
+  readonly persisted_on_device?: boolean;
   readonly status: string;
   readonly last_encrypted_backup_id: string | null;
   readonly last_error: string | null;
@@ -60,11 +61,30 @@ export interface BackupEncryptionStatusDto {
   readonly cloud_last_error: string | null;
 }
 
+export interface BackupEntrySummaryDto {
+  readonly backup_id: string;
+  readonly manifest_path: string;
+  readonly database_path: string;
+  readonly created_at: string;
+  readonly size_bytes: number;
+}
+
+export interface PickPathResultDto {
+  readonly cancelled: boolean;
+  readonly path: string | null;
+  readonly error: string | null;
+}
+
+export type BackupFilePickerMode = 'manifest' | 'save_sqlite' | 'encrypted';
+
 export interface BackupServicePort {
   getHealth(): Promise<BackupHealthDto>;
   configure(directory: string): Promise<BackupHealthDto>;
   run(): Promise<BackupManifestDto>;
   restorePreview(manifestPath: string, targetPath: string): Promise<RestorePreviewDto>;
+  listBackups?(): Promise<BackupEntrySummaryDto[]>;
+  pickDirectory?(initialDir?: string): Promise<PickPathResultDto>;
+  pickFile?(filterMode?: BackupFilePickerMode, initialDir?: string): Promise<PickPathResultDto>;
   exportEncrypted?(manifestPath: string, passphrase: string): Promise<EncryptedBackupArtifactDto>;
   restoreEncrypted?(encryptedPath: string, targetPath: string, passphrase: string): Promise<EncryptedRestorePreviewDto>;
   getEncryptionStatus?(): Promise<BackupEncryptionStatusDto>;
@@ -100,6 +120,36 @@ export const sqliteBackupService: BackupServicePort = {
     const result = await invoke<{ preview: RestorePreviewDto | null; error: StorageErrorDto | null }>('restore_backup_preview',
       { sessionToken: getActiveSessionToken(), manifestPath, targetPath });
     return unwrap(result, result.preview, 'Không kiểm tra được bản phục hồi.');
+  },
+  async listBackups() {
+    const result = await invoke<{ backups: BackupEntrySummaryDto[]; error: StorageErrorDto | null }>('list_local_backups',
+      { sessionToken: getActiveSessionToken() });
+    if (result.error) {
+      handleAuthError(result.error);
+      throw new Error(typeof result.error.detail === 'string' ? result.error.detail : 'Không đọc được danh sách bản sao.');
+    }
+    return result.backups ?? [];
+  },
+  async pickDirectory(initialDir) {
+    const result = await invoke<PickPathResultDto>('pick_backup_directory', {
+      sessionToken: getActiveSessionToken(),
+      initialDir: initialDir?.trim() || null,
+    });
+    if (result.error) {
+      throw new Error(result.error);
+    }
+    return result;
+  },
+  async pickFile(filterMode = 'manifest', initialDir) {
+    const result = await invoke<PickPathResultDto>('pick_backup_file', {
+      sessionToken: getActiveSessionToken(),
+      filterMode,
+      initialDir: initialDir?.trim() || null,
+    });
+    if (result.error) {
+      throw new Error(result.error);
+    }
+    return result;
   },
   async exportEncrypted(manifestPath, passphrase) {
     const result = await invoke<{ artifact: EncryptedBackupArtifactDto | null; error: StorageErrorDto | null }>('export_encrypted_backup',

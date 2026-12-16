@@ -1,0 +1,33 @@
+/* Quiet SePay waiting line (Claude, 16/12/2026): no box, no timestamps; checking runs in the background. */
+.pos-sepay-quiet {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-height: 44px;
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-normal);
+  color: var(--color-text-secondary);
+}
+
+/* Success dialog: bank reference under the paid badge, quiet PDF result line */
+.pos-checkout__bank-ref {
+  display: block;
+  margin-top: var(--space-1, 4px);
+  font-size: var(--font-size-sm, 13px);
+  color: var(--color-text-muted, #6b6b6b);
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+}
+
+.pos-checkout__pdf-note {
+  margin: 0;
+  font-size: var(--font-size-sm, 13px);
+  color: var(--color-text-muted, #6b6b6b);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.pos-checkout__pdf-note.is-error {
+  color: var(--color-danger, #b42318);
+}

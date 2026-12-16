@@ -36,6 +36,9 @@ pub struct CashShift {
     pub closed_by_name_snapshot: String,
     pub opened_at: String,
     pub closed_at: Option<String>,
+    /// Set once an ADMIN has reviewed the variance (stored in app_metadata, the shift row stays immutable).
+    pub reviewed_at: Option<String>,
+    pub reviewed_by_name: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -268,14 +271,45 @@ fn decode_shift_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<CashShift> {
         closed_by_name_snapshot: row.get(22)?,
         opened_at: row.get(23)?,
         closed_at: row.get(24)?,
+        reviewed_at: None,
+        reviewed_by_name: None,
     })
 }
 
 fn load_shift(conn: &Connection, shift_id: &str) -> Result<Option<CashShift>, StorageError> {
     let sql = format!("SELECT {SHIFT_SELECT_COLS} FROM cash_shifts WHERE shift_id = ?1");
-    conn.query_row(&sql, params![shift_id], decode_shift_row)
+    let shift = conn
+        .query_row(&sql, params![shift_id], decode_shift_row)
         .optional()
-        .map_err(|err| map_rusqlite_error(err, "Read cash shift"))
+        .map_err(|err| map_rusqlite_error(err, "Read cash shift"))?;
+    shift.map(|s| apply_shift_review(conn, s)).transpose()
+}
+
+const SHIFT_REVIEW_KEY_PREFIX: &str = "shift_review_";
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+struct ShiftReviewRecord {
+    staff_id: String,
+    staff_name: String,
+    reviewed_at: String,
+}
+
+/// Overlay an ADMIN review (if any) on a shift read from cash_shifts.
+fn apply_shift_review(conn: &Connection, mut shift: CashShift) -> Result<CashShift, StorageError> {
+    let raw: Option<String> = conn
+        .query_row(
+            "SELECT meta_value FROM app_metadata WHERE meta_key = ?1",
+            [format!("{SHIFT_REVIEW_KEY_PREFIX}{}", shift.shift_id)],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|err| map_rusqlite_error(err, "Read shift review"))?;
+    if let Some(record) = raw.and_then(|v| serde_json::from_str::<ShiftReviewRecord>(&v).ok()) {
+        shift.needs_admin_review = false;
+        shift.reviewed_at = Some(record.reviewed_at);
+        shift.reviewed_by_name = Some(record.staff_name);
+    }
+    Ok(shift)
 }
 
 fn load_handovers_for_shift(
@@ -775,9 +809,14 @@ impl StorageManager {
             let rows = stmt
                 .query_map([], decode_shift_row)
                 .map_err(|err| map_rusqlite_error(err, "Query recent shifts"))?;
-            let mut list = Vec::new();
+            let mut decoded = Vec::new();
             for item in rows {
-                list.push(item.map_err(|err| map_rusqlite_error(err, "Decode recent shift"))?);
+                decoded.push(item.map_err(|err| map_rusqlite_error(err, "Decode recent shift"))?);
+            }
+            drop(stmt);
+            let mut list = Vec::with_capacity(decoded.len());
+            for shift in decoded {
+                list.push(apply_shift_review(&conn, shift)?);
             }
             list
         } else {
@@ -790,6 +829,44 @@ impl StorageManager {
             last_closed_shift,
             recent_shifts,
         })
+    }
+
+    /// ADMIN marks a shift's variance as reviewed. Recorded once (first review wins) in
+    /// app_metadata because closed cash_shifts rows are immutable by trigger.
+    pub fn approve_shift_review(
+        &self,
+        session_token: &str,
+        shift_id: &str,
+    ) -> Result<CashShift, StorageError> {
+        let admin = self.require_role_identity(session_token, "ADMIN")?;
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let shift = load_shift(&conn, shift_id)?
+            .ok_or_else(|| StorageError::NotFound(shift_id.to_string()))?;
+        if shift.reviewed_at.is_some() {
+            return Ok(shift);
+        }
+        if !shift.needs_admin_review {
+            return Err(StorageError::ValidationFailed(
+                "Ca này không có chênh lệch cần duyệt.".into(),
+            ));
+        }
+        let reviewed_at: String = conn
+            .query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now')", [], |row| row.get(0))
+            .map_err(|err| map_rusqlite_error(err, "Read review time"))?;
+        let record = ShiftReviewRecord {
+            staff_id: admin.staff_id.clone(),
+            staff_name: admin.display_name.clone(),
+            reviewed_at,
+        };
+        let value = serde_json::to_string(&record)
+            .map_err(|err| StorageError::ValidationFailed(err.to_string()))?;
+        conn.execute(
+            "INSERT INTO app_metadata (meta_key, meta_value) VALUES (?1, ?2)
+             ON CONFLICT(meta_key) DO NOTHING",
+            params![format!("{SHIFT_REVIEW_KEY_PREFIX}{shift_id}"), value],
+        )
+        .map_err(|err| map_rusqlite_error(err, "Record shift review"))?;
+        load_shift(&conn, shift_id)?.ok_or_else(|| StorageError::NotFound(shift_id.to_string()))
     }
 
     pub fn get_open_cash_shift(&self) -> Result<Option<ShiftSummary>, StorageError> {

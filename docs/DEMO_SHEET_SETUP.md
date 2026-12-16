@@ -50,7 +50,7 @@ $$\text{Lợi nhuận tạm tính} = \text{Doanh thu thuần (Ledger)} - \text{M
 Chạy lệnh sau tại thư mục `apps/cloud-api` (lưu ý chỉ thao tác trên môi trường được chủ dự án cho phép; **không deploy production khi chưa được duyệt**):
 
 ```powershell
-cd apps\cloud-api
+cd D:\Projects\quanLyCofffee\apps\cloud-api
 
 # Áp dụng migration cộng thêm cho bảng ảnh chụp chi phí & ca (giữ nguyên schema_version = 9)
 npx wrangler d1 migrations apply BREWPOS_DB --local

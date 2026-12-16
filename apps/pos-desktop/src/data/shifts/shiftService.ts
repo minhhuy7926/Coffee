@@ -64,6 +64,9 @@ export interface CashShiftDto {
   readonly closed_by_name_snapshot?: string;
   readonly opened_at: string;
   readonly closed_at: string | null;
+  /** Set once an Admin has reviewed the variance. */
+  readonly reviewed_at?: string | null;
+  readonly reviewed_by_name?: string | null;
 }
 
 export interface CashShiftHandoverDto {
@@ -247,3 +250,20 @@ export const sqliteCashShiftService: CashShiftServicePort = {
     return response.shift;
   },
 };
+
+interface ShiftReviewResponse {
+  readonly available: boolean;
+  readonly shift: CashShiftDto | null;
+  readonly error: StorageErrorDto | null;
+}
+
+/** Admin marks a shift's cash variance as reviewed (recorded once, on this POS). */
+export async function approveShiftReview(shiftId: string): Promise<CashShiftDto> {
+  assertTauri();
+  const response = await invoke<ShiftReviewResponse>('approve_shift_review', {
+    sessionToken: getActiveSessionToken(),
+    shiftId,
+  });
+  if (!response.available || !response.shift) throw new Error(failureMessage(response.error));
+  return response.shift;
+}

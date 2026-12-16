@@ -245,7 +245,7 @@ test('R2 backup endpoints stay honestly NOT_CONFIGURED without R2 binding', asyn
 });
 
 test('R2 backup validates encrypted uploads, rejects plaintext SQLite, enforces idempotency/limits, and serves ADMIN download', async () => {
-  const temp = await mkdtemp(join(tmpdir(), 'brewpos-r2-on-'));
+  const temp = await mkdtemp(join(process.cwd(), 'test', '.brewpos-r2-on-'));
   const env = {
     ...process.env,
     CI: '1',
@@ -616,7 +616,7 @@ test('R2 backup validates encrypted uploads, rejects plaintext SQLite, enforces 
 });
 
 test('30-day R2 retention prunes expired backups only after verified upload and isolates per device', async () => {
-  const temp = await mkdtemp(join(tmpdir(), 'brewpos-r2-ret-'));
+  const temp = await mkdtemp(join(process.cwd(), 'test', '.brewpos-r2-ret-'));
   const env = {
     ...process.env,
     CI: '1',

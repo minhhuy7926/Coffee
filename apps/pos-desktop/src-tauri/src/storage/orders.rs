@@ -1032,6 +1032,15 @@ impl StorageManager {
                         actual: current_revision,
                     });
                 }
+                let has_redeem: bool = tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM order_loyalty WHERE order_id=?1 AND redeem_points>0)",
+                    [existing_id], |r| r.get(0),
+                ).map_err(|err| map_rusqlite_error(err, "Check point discount before order edit"))?;
+                if has_redeem {
+                    return Err(StorageError::ValidationFailed(
+                        "Hãy bỏ điểm đã đổi trước khi sửa đơn hàng".into(),
+                    ));
+                }
 
                 let (requested_service_mode, requested_table_id) =
                     normalize_service_request(&input, Some(prior_service_mode.as_str()))?;
@@ -1462,11 +1471,15 @@ impl StorageManager {
                     o.total_quantity,
                     o.total_vnd,
                     COALESCE((SELECT SUM(r.amount_vnd) FROM refund_actions r WHERE r.order_id = o.order_id), 0) AS refunded_vnd,
-                    COALESCE((SELECT p.method FROM confirmed_payments p WHERE p.order_id = o.order_id AND p.status = 'CONFIRMED' ORDER BY p.created_at DESC LIMIT 1), 'CASH') AS payment_method,
+                    CASE WHEN EXISTS(SELECT 1 FROM zero_total_sales z WHERE z.order_id=o.order_id)
+                         THEN 'LOYALTY_POINTS'
+                         ELSE COALESCE((SELECT p.method FROM confirmed_payments p WHERE p.order_id = o.order_id AND p.status = 'CONFIRMED' ORDER BY p.created_at DESC LIMIT 1), 'CASH')
+                    END AS payment_method,
                     o.updated_at,
                     o.service_mode,
                     o.table_id,
-                    o.table_name_snapshot
+                    o.table_name_snapshot,
+                    EXISTS(SELECT 1 FROM zero_total_cancellations c WHERE c.order_id=o.order_id) AS loyalty_cancelled
                  FROM orders o
                  WHERE o.status IN ('PAID', 'REFUNDED')
                  ORDER BY o.updated_at DESC, o.rowid DESC
@@ -1488,6 +1501,7 @@ impl StorageManager {
                     service_mode: row.get(8)?,
                     table_id: row.get(9)?,
                     table_name_snapshot: row.get(10)?,
+                    loyalty_cancelled: row.get(11)?,
                 })
             })
             .map_err(|err| map_rusqlite_error(err, "Query paid orders history"))?;
@@ -1521,6 +1535,7 @@ pub struct PaidOrderRecord {
     pub service_mode: String,
     pub table_id: Option<String>,
     pub table_name_snapshot: String,
+    pub loyalty_cancelled: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]

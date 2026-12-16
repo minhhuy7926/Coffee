@@ -1,72 +1,72 @@
 # BrewPOS Design System
 
-> **Phiên bản:** 1.0.0  
+> **Phiên bản:** 3.0.0 (Đen trắng đồng thau — phương án B, chủ dự án duyệt 16/12/2026)  
 > **Nguồn chân lý kỹ thuật (Design Tokens):** [`design-system/tokens.json`](design-system/tokens.json) (chuẩn W3C DTCG) và [`design-system/tokens.css`](design-system/tokens.css) (CSS Custom Properties).  
-> **Phạm vi áp dụng:** Toàn bộ giao diện bán hàng tại quầy (POS Terminal) và trang quản trị vận hành (Admin Dashboard) của dự án **BrewPOS**.
+> **Phạm vi áp dụng:** Toàn bộ giao diện bán hàng tại quầy (STAFF Desktop), quản trị máy trạm (ADMIN Desktop) và quản trị từ xa (ADMIN Mobile iOS-first) của dự án **BrewPOS**.
 
 ---
 
 ## 1. Định hướng thẩm mỹ & Triết lý thiết kế
 
-BrewPOS được thiết kế theo chế độ **Operate** — nơi nhân viên pha chế, thu ngân và quản lý cửa hàng thực hiện giao dịch liên tục với tốc độ cao. Thẩm mỹ phải phục vụ trực tiếp cho hiệu quả thao tác, độ chính xác tài chính và sự ổn định vận hành:
+BrewPOS dùng ngôn ngữ **Đen trắng đồng thau**: nền trắng để làm việc, chữ và nút chính màu đen, đường kẻ `1px` thay cho bóng đổ, đồng thau chỉ làm điểm nhấn.
 
-- **Desktop-first, tối ưu Windows:** Thiết kế ưu tiên màn hình máy tính/POS chạy Windows (từ `1280×720` trở lên, hỗ trợ DPI scaling `100%`, `125%`, `150%`), đảm bảo độ nét chữ ClearType/DirectWrite và hỗ trợ mượt cả chuột, bàn phím lẫn màn hình cảm ứng tại quầy.
-- **Tham chiếu chuẩn mực:**
-  - **Square POS:** Chia cột mạch lạc giữa khu vực chọn món và thanh đơn hàng/thanh toán cố định; vùng chạm lớn, phản hồi bấm tức thì; trạng thái offline/thanh toán hiển thị rõ ràng.
-  - **Linear:** Đường viền cấu trúc `1px` sắc nét, phân lớp nền trung tính nhẹ nhàng, mật độ thông tin chặt chẽ nhưng thoáng mắt, ưu tiên phím tắt và focus ring chuẩn xác.
-  - **Stripe Dashboard:** Phân cấp dữ liệu tài chính rõ ràng, dùng `tabular-nums` cho mọi cột số tiền, badge trạng thái kết hợp đủ **icon + nhãn chữ + màu sắc**.
-- **Modern Minimal, Professional, Premium:** Loại bỏ trang trí dư thừa. Không sử dụng gradient màu mè, không dùng glassmorphism (`backdrop-filter: blur`) làm trang trí thẻ, không bo góc quá lớn kiểu "bong bóng", không hiệu ứng bay nhảy làm chậm tốc độ thao tác.
+- **POS tại quầy (Windows, desktop-first):** lưới món nền trắng bên trái, **Order Rail màu đen** cố định bên phải (`--color-rail-*`), nút Thanh toán đồng thau trên nền đen — nhìn từ xa vẫn thấy tổng tiền và nút chốt.
+- **Admin (web + iPhone):** nền xám đá rất nhạt, thẻ trắng viền mảnh, số liệu đen đậm `tabular-nums`; đồng thau dùng cho tab đang chọn, focus ring và nhãn nhấn.
+- **Tiết chế:** không gradient, không glassmorphism, bo góc nhỏ (`4–10px`), một họ font Be Vietnam Pro.
+- **Không bao giờ dùng màu thay cho ý nghĩa:** trạng thái tiền/đồng bộ luôn có icon + chữ.
 
 ---
 
-## 2. Hệ thống Màu sắc & Tương phản (WCAG 2.2 AA Verified)
+## 2. Hệ thống Màu sắc & Tương phản (WCAG 2.2 AA)
 
-Tất cả cặp màu chữ và viền tương tác dưới đây đã được kiểm tra đạt chuẩn WCAG AA (`>= 4.5:1` cho chữ thường/placeholder, `>= 3.0:1` cho viền control và chữ lớn). **Chế độ sáng (Light Mode)** là mặc định cho quầy pha chế có ánh sáng mạnh.
+Tỷ lệ tương phản tính trên nền `#FFFFFF` trừ khi ghi khác.
 
-### 2.1. Bề mặt (Surfaces) & Đường viền (Borders)
+### 2.1. Bề mặt & Đường viền
 
-| Token CSS | Giá trị Hex | Vai trò & Quy tắc sử dụng |
+| Token CSS | Giá trị | Vai trò |
 |---|---|---|
-| `--color-bg-canvas` | `#F6F7F9` | Nền tổng thể của ứng dụng, tạo độ tách nhẹ với thẻ trắng mà không chói mắt |
-| `--color-bg-surface` | `#FFFFFF` | Nền thẻ món POS, bảng dữ liệu, khung Order Rail, hộp thoại |
-| `--color-bg-subtle` | `#EEF1F5` | Nền thanh điều hướng trái, header bảng, nhóm filter, chip chưa chọn |
-| `--color-bg-hover` | `#E5E9F0` | Trạng thái di chuột trên các thành phần trung tính |
-| `--color-bg-active` | `#DCE2EC` | Trạng thái nhấn giữ trên các thành phần trung tính |
-| `--color-bg-disabled` | `#EEF1F5` | Nền vùng điều khiển bị vô hiệu hóa |
-| `--color-border-subtle` | `#E2E8F0` | Viền cấu trúc `1px` cho thẻ, dòng bảng, vách ngăn pane |
-| `--color-border-default` | `#7E8C9E` | Viền mặc định cho input, select, checkbox (tỷ lệ `3.42:1` trên `#FFFFFF`) |
-| `--color-border-strong` | `#64748B` | Viền khi di chuột vào input/select |
+| `--color-bg-canvas` | `#F5F5F4` | Nền ứng dụng |
+| `--color-bg-surface` | `#FFFFFF` | Thẻ món, card, hộp thoại |
+| `--color-bg-surface-muted` | `#F0EFEE` | Nền phụ |
+| `--color-bg-subtle` | `#F5F5F4` | Header bảng, chip chưa chọn |
+| `--color-bg-hover` / `-active` | `#EDEDEC` / `#E2E0DE` | Hover / nhấn trên phần tử trung tính |
+| `--color-border-subtle` | `#E7E5E4` | Viền cấu trúc 1px |
+| `--color-border-default` | `#8F8A85` (3.4:1) | Viền input/checkbox (đạt WCAG 1.4.11) |
+| `--color-border-strong` | `#44403C` | Viền khi hover input |
 
-### 2.2. Chữ viết (Ink / Typography Colors)
+### 2.2. Chữ
 
-| Token CSS | Giá trị Hex | Tỷ lệ tương phản | Quy tắc sử dụng |
+| Token CSS | Giá trị | Tương phản | Dùng cho |
 |---|---|---|---|
-| `--color-text-primary` | `#111827` | `17.74:1` (trên `#FFFFFF`) | Tiêu đề, tên món, số tiền tổng, dữ liệu chính |
-| `--color-text-secondary` | `#475569` | `7.58:1` (trên `#FFFFFF`) | Mô tả món, topping/modifier, nhãn form |
-| `--color-text-muted` | `#526071` | `6.42:1` (trên `#FFFFFF`), `5.67:1` (trên `#EEF1F5`) | Timestamp, mã SKU, placeholder input, gợi ý phím tắt |
-| `--color-text-disabled` | `#526071` | Giảm độ nhấn bằng ngữ cảnh `disabled` + `opacity: 0.6` | Văn bản trong nút/input không khả dụng |
+| `--color-text-primary` | `#111111` | 18.9:1 | Tiêu đề, tên món, số tiền |
+| `--color-text-secondary` | `#44403C` | 10.4:1 | Mô tả, nhãn form |
+| `--color-text-muted` | `#6B6560` | 5.7:1 | Metadata, placeholder |
 
-### 2.3. Màu Tác vụ chính & Nhận diện BrewPOS
+### 2.3. Tác vụ chính, Đồng thau & Order Rail tối
 
-| Token CSS | Giá trị Hex | Tỷ lệ tương phản | Quy tắc sử dụng |
-|---|---|---|---|
-| `--color-primary` | `#1D4ED8` | `6.70:1` (với chữ `#FFFFFF`) | Nút tác vụ chính ("Thanh toán", "Lưu"), focus ring, tab đang chọn |
-| `--color-primary-hover` | `#1E40AF` | `8.72:1` (với chữ `#FFFFFF`) | Hover của nút chính |
-| `--color-primary-active` | `#1E3A8A` | `10.36:1` (với chữ `#FFFFFF`) | Active/nhấn giữ của nút chính |
-| `--color-primary-subtle` | `#EFF6FF` | — | Nền thẻ món đang chọn, item menu đang active |
-| `--color-primary-border` | `#93C5FD` | — | Viền làm nổi bật thẻ đang chọn |
-| `--color-brand-accent` | `#6D3B1A` | `9.17:1` (trên `#FFFFFF`) | Chỉ dùng cho logo/nhận diện thương hiệu BrewPOS, không dùng làm màu CTA cạnh tranh với `--color-primary` |
+| Token CSS | Giá trị | Vai trò |
+|---|---|---|
+| `--color-primary` | `#111111` | Nút chính (chữ trắng 18.9:1); hover `#2A2A2A`, active `#000000` |
+| `--color-primary-subtle` / `-border` | `#F6F0E4` / `#C9A46A` | Thẻ/tab đang chọn |
+| `--color-brand-accent` | `#8A6A35` (4.9:1) | Chữ nhấn đồng thau trên nền trắng |
+| `--color-focus-ring` | `#8A6A35` | Focus ring `2px` |
+| `--color-rail-bg` / `-surface` / `-border` | `#111111` / `#1D1C1B` / `#34312E` | Order Rail, thẻ thành viên |
+| `--color-rail-text` / `-muted` | `#FAFAF9` / `#B8B2AA` (8.9:1) | Chữ trên rail |
+| `--color-rail-accent` + `--color-on-rail-accent` | `#C9A46A` + `#111111` | Nút Thanh toán trên rail (8.4:1) |
+| `--color-rail-success` / `-warning` / `-danger` | `#7BD38F` / `#E9B872` / `#F19A9A` | Trạng thái trên nền đen (luôn kèm icon + chữ) |
+
+Các token `--color-pastel-*` được giữ tên để tương thích nhưng nay trỏ về dải đồng thau/xám đá cho biểu đồ.
 
 ### 2.4. Màu Trạng thái Vận hành & An toàn Dữ liệu
 
 > **Nguyên tắc bắt buộc:** Không bao giờ chỉ dùng màu sắc để biểu đạt trạng thái. Mọi badge/banner trạng thái phải đi kèm **icon SVG rõ nghĩa + nhãn văn bản chính xác**.
 
-| Ngữ cảnh BrewPOS | Text/Icon Token | Background Token | Border Token | Tỷ lệ tương phản |
-|---|---|---|---|---|
-| **Đã thanh toán / Online / Đã đồng bộ Cloudflare** | `--color-success` (`#15803D`) | `--color-success-bg` (`#F0FDF4`) | `--color-success-border` (`#86EFAC`) | `4.79:1` |
-| **Chế độ Offline (SQLite) / Chờ đồng bộ** | `--color-warning` (`#92400E`) | `--color-warning-bg` (`#FFFBEB`) | `--color-warning-border` (`#FCD34D`) | `6.84:1` |
-| **Đang đồng bộ / Đang xử lý** | `--color-info` (`#0369A1`) | `--color-info-bg` (`#F0F9FF`) | `--color-info-border` (`#7DD3FC`) | `5.57:1` |
-| **Lỗi đồng bộ / Thanh toán thất bại / Hủy món (Void)** | `--color-danger` (`#B91C1C`) / Solid `#DC2626` | `--color-danger-bg` (`#FEF2F2`) | `--color-danger-border` (`#FCA5A5`) | `5.91:1` / `4.83:1` |
+| Ngữ cảnh BrewPOS | Text/Icon Token | Background Token | Border Token |
+|---|---|---|---|
+| **Đã thanh toán / Online / Đã đồng bộ** | `--color-success` (`#2E6E46`, solid `#398456`) | `--color-success-bg` (`#ECF7F0`) | `--color-success-border` (`#B5DEC3`) |
+| **Chế độ Offline / Chờ đồng bộ / Cảnh báo** | `--color-warning` (`#8A5300`, solid `#D99A3D`) | `--color-warning-bg` (`#FDF6E7`) | `--color-warning-border` (`#F0D59B`) |
+| **Đang đồng bộ / Thông tin** | `--color-info` (`#266978`) | `--color-info-bg` (`#EDF6F8`) | `--color-info-border` (`#B6DCE3`) |
+| **Lỗi / Thất bại / Hủy** | `--color-danger` (`#B53E3E`, solid `#D65B5B`) | `--color-danger-bg` (`#FDF0F0`) | `--color-danger-border` (`#F1C1C1`) |
 
 ---
 
@@ -129,12 +129,7 @@ Sử dụng chuẩn `--space-1` (`4px`) đến `--space-12` (`48px`):
 ### 5.2. Border & Radius
 
 - Phân cấp thẻ bằng nền tương phản nhẹ + đường viền `1px solid var(--color-border-subtle)`.
-- **Bo góc tiết chế (không bo quá lớn):**
-  - `--radius-xs` (`4px`): badge vuông nhẹ, keycap phím tắt `<kbd>`.
-  - `--radius-sm` (`6px`): button, input, select, item dropdown.
-  - `--radius-md` (`8px`): POS menu card, bảng dữ liệu, panel nội dung.
-  - `--radius-lg` (`10px`): modal/dialog, drawer xác nhận thanh toán.
-  - `--radius-full` (`9999px`): chỉ dùng cho chấm tròn trạng thái (`8px`) hoặc pill đếm số nhỏ.
+- **Bo góc tiết chế:** `--radius-xs` `4px` (badge, `<kbd>`), `--radius-sm` `6px` (button, input), `--radius-md` `8px` (thẻ món, bảng, panel), `--radius-lg` `10px` (modal, drawer), `--radius-xl` `12px` (bottom sheet iPhone), `--radius-full` chỉ cho chấm trạng thái/pill đếm.
 
 ### 5.3. Shadow & Hiệu ứng
 
@@ -163,13 +158,13 @@ Mọi component dùng chung (Button, MenuItemCard, OrderLineItem, Input, Select,
 |---|---|
 | **Default** | Màu bề mặt và viền theo token ngữ nghĩa; chữ đạt tối thiểu `4.5:1`. |
 | **Hover** | Tăng tương phản nền (`--color-bg-hover` hoặc `--color-primary-hover`) trong `150ms`, con trỏ `pointer` nếu có thể bấm. Không làm xê dịch kích thước phần tử. |
-| **Focus (`:focus-visible`)** | Đường viền kép `--color-focus-ring` (`outline: 2px solid #1D4ED8; outline-offset: 2px`), không bị che bởi sticky header/footer. |
+| **Focus (`:focus-visible`)** | Đường viền kép `--color-focus-ring` (`outline: 2px solid var(--color-focus-ring); outline-offset: 2px`), không bị che bởi sticky header/footer. |
 | **Active (Pressed)** | Nền đậm hơn (`--color-bg-active` hoặc `--color-primary-active`) trong `100ms`; có thể dùng `scale(0.99)` nhẹ cho nút chạm POS. |
 | **Disabled** | Giảm nhấn thị giác rõ rệt, `cursor: not-allowed`, thuộc tính HTML `disabled` thật (hoặc `aria-disabled="true"`), chặn mọi sự kiện click/submit. |
 | **Loading** | Giữ nguyên kích thước nút/khung (tránh layout shift); hiển thị spinner Lucide `Loader2` xoay hoặc **skeleton ổn định** cho bảng/lưới; dùng `aria-busy="true"` và nhãn kết thúc bằng `…` (vd: `"Đang lưu…"`, `"Đang đồng bộ…"`). |
 | **Empty** | Không để màn hình trắng hoặc câu cụt lủn. Hiển thị icon `24px`, tiêu đề giải thích lý do trống, và 1 nút hành động tiếp theo (vd: `"Chưa có món nào phù hợp"` + `"Xóa bộ lọc"`). |
 | **Error** | Viền `--color-danger`, nền thông báo `--color-danger-bg`, icon cảnh báo rõ ràng, giải thích **chuyện gì đã xảy ra + cách khắc phục** ngay cạnh trường lỗi hoặc banner thao tác; **không** tự xóa dữ liệu người dùng vừa nhập. |
-| **Selected** *(nếu có)* | Nền `--color-primary-subtle`, viền `--color-primary-border` (`#93C5FD`) hoặc indicator rõ ràng + `aria-pressed` / `aria-selected="true"`. |
+| **Selected** *(nếu có)* | Nền `--color-primary-subtle`, viền `--color-primary-border` (`#C9A46A`) hoặc indicator rõ ràng + `aria-pressed` / `aria-selected="true"`. |
 
 ---
 

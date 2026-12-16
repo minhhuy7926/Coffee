@@ -58,3 +58,16 @@ Never mark a step APPROVED on the agent's own judgment.
 - For each authorized step, save actual execution output as `docs/test-results/BP-NN.md` using the template.
 - **Current execution state:** Phase 1 DEMO giữ các điều kiện đã ghi ở từng hồ sơ; Phase 2 BP-08..BP-09 như trên, BP-10..BP-12 chỉ được rà soát có điều kiện cho phát triển. BP-13 chờ nghiệm thu native/Windows; BP-14 bị chặn nghiệm thu giấy vì chưa có máy in/adapter Windows. BP-15..BP-19, BP-21 và BP-23 nghiệm thu có điều kiện cho phát triển local; Windows/cloud thật chưa kiểm chứng. BP-20 còn kiểm tra Admin stale warning từ POS thật; BP-22 còn POS sync control/bootstrap/variant checkout; BP-24 còn sync đơn hủy và ảnh POS native đối chiếu Admin; BP-25 còn POS refund dialog/cancel sync và owner gate. BP-26..BP-31 đã có triển khai và hồ sơ kiểm thử từng phần nhưng còn điều kiện chưa đạt; BP-32 có tài liệu pilot và đang BLOCKED do chưa có Windows pilot/máy in. Chưa phê duyệt nhận tiền thật hay deploy production. Bộ 100 test cases chính thức giữ nguyên; 19 test đề xuất trong `docs/PAYMENT_TEST_PROPOSAL.md` tiếp tục `PROPOSED` / `NOT_RUN`.
 - A result `UNVERIFIED` is not equivalent to PASS.
+
+## UI/UX Korean Minimalism Redesign & iOS-First Mobile Extension (2026-12-13)
+
+- **Design System (`design-system/tokens.css`, `tokens.json`, `DESIGN_SYSTEM.md`):** Nâng cấp sang bảng màu Korean Café Minimalism (Warm Cream `#F7F6F2`, Sage Primary `#426B50` / `#B5CEAE`, Butter Yellow `#F4E5B8`, Soft Lavender `#E8DDF2`, Primary Ink `#29332D`, Secondary Text `#5A655E` chuẩn WCAG AA), đồng bộ `<BrewPosLogo />` và toàn bộ bộ icon Windows desktop (`15` PNG + multi-frame `icon.ico`), Web/PWA (`180/192/512px`) và iOS (`1024×1024` opaque `AppIcon-512@2x.png`).
+- **Desktop POS & Admin (`apps/pos-desktop`):**
+  - Màn hình đăng nhập hợp nhất giữ nguyên Argon2id + RBAC (`ADMIN`/`STAFF`).
+  - STAFF Desktop: bố cục 3 cột Cashiez-style sáng thoáng, thẻ món hiện giá VND + ảnh `photodata` + hỗ trợ upload ảnh offline + Search IME Telex/VNI + thanh toán Tiền mặt / SePay VietQR.
+  - ADMIN Desktop: nâng cấp Bento dashboard (`AdminCharts.tsx` gồm biểu đồ vùng doanh thu 7 ngày, Donut Tiền mặt/QR, cột doanh thu theo giờ, hiệu suất nhóm thực đơn từ dữ liệu thật) + sửa sao lưu ổ dự phòng (tự tạo thư mục, chuẩn hóa đường dẫn Windows, hộp thoại native Picker).
+- **Mobile Admin iOS-First (`apps/admin-web`, `docs/MOBILE_IOS_ARCHITECTURE.md`):**
+  - Tái sử dụng 100% Cloud API, xác thực Bearer ADMIN và RBAC trên `apps/cloud-api`.
+  - Bổ sung Bottom Navigation 5 tab (`Tổng quan`, `Đơn hàng`, `Thực đơn`, `Báo cáo`, `Tài khoản`), `BottomSheet` thao tác 1 tay, dashboard Belion-style và safe-area iOS.
+  - Đóng gói Capacitor iOS (`capacitor.config.ts`, `vn.brewpos.admin`, khung Xcode tại `apps/admin-web/ios/`).
+- **Hạng mục môi trường/phần cứng còn chờ kiểm chứng thực tế:** Biên dịch/ký Xcode trên **macOS** (`npm run ios:sync` + `CapApp-SPM` symlink + Simulator/TestFlight), máy in nhiệt bill vật lý, kiểm tra rút/cắm ổ cứng sao lưu thứ hai thực tế, và triển khai Cloudflare production.

@@ -97,6 +97,7 @@ export function ProductCard({
           <p className="pos-product-card__name" title={item.name}>
             {item.name}
           </p>
+          <span className="pos-product-card__price tabular-nums">{formattedPrice}</span>
         </div>
       </button>
     </article>

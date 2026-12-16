@@ -1,373 +1,108 @@
-/* BrewPOS Login & Staff Management — 100% Design Token Driven */
-
+/* Counter login */
 .staff-access {
   min-height: 100vh;
   min-height: 100dvh;
-  box-sizing: border-box;
   display: grid;
-  grid-template-rows: 1fr auto;
-  justify-items: center;
-  align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-4) var(--space-6) var(--space-3);
-  background-color: var(--color-brand-subtle);
+  place-items: center;
+  padding: var(--space-6) var(--space-4);
+  background: var(--primitive-brass-200);
 }
-
 .staff-access__center {
-  width: min(100%, 480px);
+  width: min(100%, 28.75rem);
   display: grid;
-  justify-items: center;
-  gap: var(--space-4);
+  gap: var(--space-6);
+  padding: var(--space-8);
+  border: 1px solid var(--primitive-brass-300);
+  border-radius: var(--radius-xl);
+  background: var(--color-brand-subtle);
+  box-shadow: var(--shadow-md);
 }
-
-.staff-access__brand {
-  display: inline-flex;
+.staff-access__wordmark {
+  display: flex;
   align-items: center;
   gap: var(--space-2);
   color: var(--color-text-primary);
-  font-size: var(--font-size-xl);
+  font-size: var(--font-size-lg);
   font-weight: var(--font-weight-bold);
-  line-height: var(--line-height-tight);
-  letter-spacing: -0.02em;
+  letter-spacing: -0.03em;
 }
-
-.staff-access__brand-icon {
-  width: var(--size-control-md);
-  height: var(--size-control-md);
-  display: inline-flex;
+.staff-access__card, .staff-access__panel form, .staff-access__loading {
+  min-width: 0;
+  display: grid;
+  gap: var(--space-4);
+}
+.staff-access__header { display: grid; gap: var(--space-2); }
+.staff-access__header h1 {
+  margin: 0;
+  font-size: var(--font-size-2xl);
+  line-height: var(--line-height-tight);
+  color: var(--color-text-primary);
+}
+.staff-access__subtitle, .staff-access__loading-text {
+  color: var(--color-text-secondary);
+  margin: 0;
+}
+.staff-access__skeleton-tabs, .staff-access__role-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-1);
+}
+.staff-access__role-tabs {
+  padding: var(--space-1);
+  border-radius: var(--radius-md);
+  background: var(--primitive-brass-100);
+  border: 1px solid var(--primitive-brass-300);
+}
+.staff-access__role-tab {
+  display: flex;
   align-items: center;
   justify-content: center;
-  border-radius: var(--radius-md);
-  background-color: var(--color-bg-surface);
-  border: 1px solid var(--color-border-subtle);
-  color: var(--color-brand-accent);
-  box-shadow: var(--shadow-sm);
-}
-
-.staff-access__brand-wordmark {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-}
-
-.staff-access__brand-badge {
-  display: inline-block;
-  padding: var(--space-1) var(--space-2);
-  color: var(--color-on-primary);
-  background-color: var(--color-brand-accent);
-  border-radius: var(--radius-xs);
-  font-size: var(--font-size-md);
-  line-height: 1;
-}
-
-.staff-access__card {
-  width: min(100%, 480px);
-  box-sizing: border-box;
-  display: grid;
-  gap: var(--space-4);
-  padding: var(--space-6);
-  background-color: var(--color-bg-surface);
-  border: 1px solid var(--color-border-subtle);
-  box-shadow: var(--shadow-md);
-  border-radius: var(--radius-lg);
-}
-
-.staff-access__header {
-  display: grid;
-  gap: var(--space-1);
-}
-
-.staff-access__card h1 {
-  margin: var(--space-0);
-  color: var(--color-text-primary);
-  font-size: var(--font-size-xl);
-  font-weight: var(--font-weight-bold);
-  line-height: var(--line-height-tight);
-  text-wrap: balance;
-}
-
-.staff-access__subtitle {
-  margin: var(--space-0);
-  color: var(--color-text-secondary);
-  font-size: var(--font-size-base);
-  line-height: var(--line-height-normal);
-}
-
-.staff-access__loading {
-  display: grid;
-  gap: var(--space-3);
-}
-
-.staff-access__skeleton-tabs {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: var(--space-2);
-}
-
-.staff-access__loading-text {
-  margin: var(--space-0);
-  color: var(--color-text-muted);
-  font-size: var(--font-size-sm);
-  text-align: center;
-}
-
-.staff-access__init-error {
-  display: flex;
-  justify-content: flex-start;
-}
-
-.staff-access__panel {
-  display: grid;
-  gap: var(--space-3);
-}
-
-.staff-access__panel form {
-  display: grid;
-  gap: var(--space-3);
-}
-
-.staff-access__submit-btn {
-  width: 100%;
-  margin-top: var(--space-1);
-}
-
-.staff-access__footer {
-  margin: var(--space-0);
-  color: var(--color-text-secondary);
-  font-size: var(--font-size-sm);
-  line-height: var(--line-height-snug);
-  text-align: center;
-}
-
-.staff-access__help {
-  display: grid;
-  gap: var(--space-1);
-  padding-top: var(--space-3);
-  border-top: 1px solid var(--color-border-subtle);
-  color: var(--color-text-secondary);
-  font-size: var(--font-size-sm);
-  line-height: var(--line-height-normal);
-}
-
-.staff-access__help strong {
-  color: var(--color-text-primary);
-  font-weight: var(--font-weight-semibold);
-}
-
-/* === ROLE SEGMENTED TABS === */
-.staff-access__role-tabs {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: var(--space-2);
-}
-
-.staff-access__role-tab {
-  display: inline-flex;
-  align-items: center;
-  justify-content: flex-start;
-  gap: var(--space-2);
-  min-height: 56px;
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-md);
-  border: 1px solid var(--color-border-default);
-  background-color: var(--color-bg-surface);
-  color: var(--color-text-secondary);
-  text-align: left;
-  font-family: var(--font-sans);
-  font-weight: var(--font-weight-semibold);
-  cursor: pointer;
-  touch-action: manipulation;
-  transition-property: background-color, border-color, color;
-  transition-duration: var(--duration-fast);
-  transition-timing-function: var(--ease-standard);
-}
-
-.staff-access__role-tab > span {
-  display: grid;
-  gap: var(--space-0);
-  min-width: 0;
-}
-
-.staff-access__role-tab strong {
-  font-size: var(--font-size-base);
-  line-height: var(--line-height-snug);
-  color: var(--color-text-primary);
-}
-
-.staff-access__role-tab small {
-  color: var(--color-text-muted);
-  font-size: var(--font-size-xs);
-  font-weight: var(--font-weight-regular);
-  line-height: var(--line-height-snug);
-}
-
-.staff-access__role-tab svg {
-  flex: 0 0 auto;
-}
-
-.staff-access__role-tab:hover:not(:disabled) {
-  border-color: var(--color-border-strong);
-  background-color: var(--color-bg-hover);
-}
-
-.staff-access__role-tab:active:not(:disabled) {
-  background-color: var(--color-bg-active);
-}
-
-.staff-access__role-tab:disabled {
-  background-color: var(--color-bg-disabled);
-  border-color: var(--color-border-subtle);
-  color: var(--color-text-disabled);
-  opacity: 0.65;
-  cursor: not-allowed;
-}
-
-.staff-access__role-tab.is-active {
-  border-color: var(--color-primary);
-  background-color: var(--color-primary-subtle);
-  color: var(--color-primary);
-}
-
-.staff-access__role-tab.is-active strong,
-.staff-access__role-tab.is-active small {
-  color: var(--color-primary);
-}
-
-.staff-access__role-tab:focus-visible {
-  outline: 2px solid var(--color-focus-ring);
-  outline-offset: 2px;
-}
-
-/* === QUICK-PICK ACCOUNT CHIPS === */
-.staff-access__accounts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-}
-
-.staff-access__account-chip {
-  display: inline-flex;
-  align-items: center;
   gap: var(--space-2);
   min-height: var(--size-touch-min);
-  max-width: 100%;
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--color-border-default);
-  background-color: var(--color-bg-surface);
-  color: var(--color-text-primary);
-  font-family: var(--font-sans);
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-medium);
-  line-height: var(--line-height-snug);
-  cursor: pointer;
-  touch-action: manipulation;
-  transition-property: background-color, border-color, color;
-  transition-duration: var(--duration-fast);
-  transition-timing-function: var(--ease-standard);
-}
-
-.staff-access__chip-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.staff-access__chip-lock-tag {
-  padding: 2px var(--space-2);
+  padding: var(--space-1);
+  border: none;
   border-radius: var(--radius-xs);
-  background-color: var(--color-warning-bg);
-  border: 1px solid var(--color-warning-border);
-  color: var(--color-warning);
-  font-size: var(--font-size-xs);
+  font: inherit;
+  font-size: var(--font-size-sm);
   font-weight: var(--font-weight-semibold);
-  flex-shrink: 0;
+  color: var(--color-text-secondary);
+  background: transparent;
+  cursor: pointer;
 }
-
-.staff-access__account-chip:hover:not(:disabled) {
-  border-color: var(--color-border-strong);
-  background-color: var(--color-bg-hover);
+.staff-access__role-tab:hover:not(:disabled) { background: var(--primitive-brass-200); }
+.staff-access__role-tab.is-active, .staff-access__role-tab.is-active:hover {
+  background: var(--color-primary);
+  color: var(--color-on-primary);
 }
-
-.staff-access__account-chip:active:not(:disabled) {
-  background-color: var(--color-bg-active);
-}
-
-.staff-access__account-chip:disabled {
-  opacity: 0.65;
-  cursor: not-allowed;
-}
-
-.staff-access__account-chip.is-selected {
-  border-color: var(--color-primary);
-  background-color: var(--color-primary-subtle);
-  color: var(--color-primary);
-  font-weight: var(--font-weight-semibold);
-}
-
-.staff-access__account-chip.is-locked {
-  border-color: var(--color-warning-border);
-}
-
-.staff-access__account-chip:focus-visible {
-  outline: 2px solid var(--color-focus-ring);
-  outline-offset: 2px;
-}
-
-/* === PIN INPUT + VISIBILITY TOGGLE === */
-.staff-access__pin-row {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-2);
-}
-
-.staff-access__pin-row > :first-child {
-  flex: 1;
-  min-width: 0;
-}
-
+.staff-access__role-tab:disabled, .staff-access__pin-toggle:disabled { opacity: .65; cursor: wait; }
+.staff-access .bp-input-wrap { min-height: var(--space-12); }
+.staff-access .bp-input-wrap:has(.staff-access__pin-toggle) { padding-right: var(--space-1); }
 .staff-access__pin-toggle {
-  margin-top: calc(var(--font-size-sm) * var(--line-height-snug) + var(--space-1));
+  display: grid;
+  place-items: center;
   min-width: var(--size-touch-min);
   min-height: var(--size-touch-min);
-  display: inline-grid;
-  place-items: center;
-  flex-shrink: 0;
-  border-radius: var(--input-radius);
-  border: 1px solid var(--input-border);
-  background-color: var(--color-bg-surface);
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-xs);
   color: var(--color-text-secondary);
   cursor: pointer;
-  touch-action: manipulation;
-  transition-property: background-color, border-color, color;
-  transition-duration: var(--duration-fast);
-  transition-timing-function: var(--ease-standard);
 }
-
-.staff-access__pin-toggle:hover:not(:disabled) {
-  border-color: var(--input-border-hover);
-  background-color: var(--color-bg-hover);
-  color: var(--color-text-primary);
+.staff-access__pin-toggle:hover:not(:disabled) { background: var(--color-bg-hover); }
+.staff-access__submit-btn { width: 100%; min-height: var(--space-12); }
+.staff-access__help {
+  justify-self: center;
+  max-width: 100%;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
 }
-
-.staff-access__pin-toggle:active:not(:disabled) {
-  background-color: var(--color-bg-active);
+.staff-access__help summary { width: fit-content; margin-inline: auto; list-style: none; }
+.staff-access__help summary::-webkit-details-marker { display: none; }
+.staff-access__help summary:hover { text-decoration: underline; }
+.staff-access__help[open] span { display: block; padding-top: var(--space-1); }
+@media (max-width: 480px) {
+  .staff-access__center { padding: var(--space-5); gap: var(--space-5); }
 }
-
-.staff-access__pin-toggle:disabled {
-  background-color: var(--color-bg-disabled);
-  border-color: var(--color-border-subtle);
-  color: var(--color-text-disabled);
-  opacity: 0.65;
-  cursor: not-allowed;
-}
-
-.staff-access__pin-toggle:focus-visible {
-  outline: 2px solid var(--color-focus-ring);
-  outline-offset: 2px;
-}
-
 /* === FIRST-RUN BOOTSTRAP EXTRA === */
 .staff-access__bootstrap-extra {
   padding: var(--space-3);
@@ -403,65 +138,12 @@
   flex-shrink: 0;
 }
 
-@media (max-width: 540px) {
-  .staff-access {
-    padding: var(--space-4) var(--space-3);
-    gap: var(--space-3);
-  }
-
-  .staff-access__card {
-    padding: var(--space-5);
-  }
-
-  .staff-access__role-tab {
-    min-height: 60px;
-    padding: var(--space-2);
-  }
-
-  .staff-access__role-tab svg {
-    display: none;
-  }
-}
-
-@media (max-height: 760px) {
-  .staff-access {
-    padding: var(--space-2) var(--space-4);
-    gap: var(--space-2);
-  }
-
-  .staff-access__center {
-    gap: var(--space-2);
-  }
-
-  .staff-access__card {
-    padding: var(--space-4) var(--space-5);
-    gap: var(--space-2);
-  }
-
-  .staff-access__card .bp-alert {
-    padding: var(--space-2) var(--space-3);
-  }
-
-  .staff-access__panel,
-  .staff-access__panel form {
-    gap: var(--space-2);
-  }
-
-  .staff-access__role-tab {
-    min-height: 48px;
-    padding: var(--space-1) var(--space-3);
-  }
-
-  .staff-access__submit-btn {
-    min-height: var(--size-control-lg);
-  }
-
-  .staff-access__help {
-    padding-top: var(--space-2);
-  }
-}
-
 /* === STAFF MANAGER DIALOG === */
+.bp-dialog.staff-manager-dialog {
+  width: min(760px, calc(100vw - 32px));
+  max-width: 760px;
+}
+
 .staff-manager-tabs {
   display: flex;
   flex-wrap: wrap;
@@ -472,7 +154,7 @@
 .staff-manager-list {
   display: grid;
   gap: var(--space-2);
-  max-height: 360px;
+  max-height: 480px;
   overflow-y: auto;
 }
 
@@ -533,6 +215,31 @@
   min-width: 180px;
 }
 
+.staff-manager-delete-confirm {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-danger-border);
+  background-color: var(--color-danger-bg);
+}
+
+.staff-manager-delete-confirm p {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  color: var(--color-text-primary);
+  line-height: var(--line-height-snug);
+}
+
+.staff-manager-delete-confirm__actions {
+  display: flex;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
 .staff-manager-form {
   display: grid;
   gap: var(--space-3);
@@ -565,3 +272,6 @@
   outline: 2px solid var(--color-focus-ring);
   outline-offset: 2px;
 }
+
+.staff-access__help summary { min-height: var(--size-touch-min); align-content: center; cursor: pointer; color: var(--color-text-secondary); }
+.staff-access__help summary:focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: 2px; }

@@ -54,7 +54,7 @@ export const POS_TOUR_STEPS: readonly ProductTourStep[] = [
     selector: '[data-tour="pos-order-panel"]',
     title: 'Quản lý giỏ hàng, lưu đơn chờ & thanh toán',
     description:
-      'Tăng giảm số lượng, bấm Lưu đơn nếu khách uống tại quán chưa trả tiền ngay, hoặc bấm Thanh toán để thu tiền mặt / quét VietQR xác nhận tự động qua SePay hoặc payOS.',
+      'Tăng giảm số lượng, bấm Lưu đơn nếu khách chưa trả tiền ngay, hoặc bấm Thanh toán để thu tiền mặt / quét VietQR xác nhận tự động qua SePay.',
   },
   {
     id: 'pos-cash-shift',
@@ -111,9 +111,9 @@ export const ADMIN_TOUR_STEPS: readonly ProductTourStep[] = [
   {
     id: 'admin-nav-settings',
     selector: '[data-tour="admin-nav-settings"]',
-    title: 'Cài đặt VietQR, SePay/payOS & Sao lưu',
+    title: 'Cài đặt VietQR, SePay & Sao lưu',
     description:
-      'Thiết lập thông tin quán in trên hóa đơn, bật xác nhận chuyển khoản tự động qua SePay hoặc payOS, chọn máy in bill và sao lưu dữ liệu ra USB/ổ cứng.',
+      'Thiết lập thông tin quán in trên hóa đơn, bật xác nhận chuyển khoản tự động qua SePay, chọn máy in bill và sao lưu dữ liệu ra USB/ổ cứng.',
   },
 ];
 

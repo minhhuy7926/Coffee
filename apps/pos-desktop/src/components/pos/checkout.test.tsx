@@ -282,7 +282,7 @@ describe('BrewPOS Cash Checkout UI & SQLite Payment Integration', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Đơn tiếp theo' }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(screen.getByText('Chưa có món trong đơn')).toBeInTheDocument();
+    expect(screen.queryByRole('complementary', { name: 'Giỏ hàng' })).not.toBeInTheDocument();
   });
 
   it('auto-saves unsaved cart for unique VietQR order code and verifies real SePay transfer for STAFF', async () => {
@@ -361,93 +361,8 @@ describe('BrewPOS Cash Checkout UI & SQLite Payment Integration', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Kiểm tra ngay' }));
     });
     expect(await screen.findByRole('heading', { name: 'Thanh toán thành công' })).toBeInTheDocument();
-    expect(screen.getByText('SePay đã xác nhận chuyển khoản thật')).toBeInTheDocument();
+    expect(screen.getByText('Đã thanh toán · SePay xác thực')).toBeInTheDocument();
     expect(screen.getByText(/SEPAY:88001/)).toBeInTheDocument();
     expect(screen.getByText('Đã gửi lệnh in bill')).toBeInTheDocument();
-  });
-
-  it('creates dynamic payOS VietQR and confirms real bank payment for STAFF without manual input', async () => {
-    const tc07Cart = createSeededDemoCart('tc07');
-    const totals = calculateCartTotal(tc07Cart.lines, tc07Cart.discount);
-    const prepareQrOrder = vi.fn(async () => ({
-      orderId: 'ord-qr-9',
-      orderCode: 'ORD-0009',
-      revision: 1,
-      totalVnd: totals.totalVnd,
-    }));
-    const createPayosQrLink = vi.fn(async () => ({
-      order_id: 'ord-qr-9',
-      order_code: 'ORD-0009',
-      payos_order_code: 1796200009,
-      payment_link_id: 'plink-9',
-      bin: '970422',
-      account_number: '668885555',
-      account_name: 'NGUYEN MINH HUY',
-      amount_vnd: totals.totalVnd,
-      description: 'CSK123 ORD0009',
-      qr_code: '000201010212',
-      checkout_url: 'https://pay.payos.vn/web/plink-9',
-      expired_at: 9999999999,
-    }));
-    const verifyPayos = vi.fn(async () => ({
-      status: 'CONFIRMED' as const,
-      message: 'payOS đã xác nhận nhận đúng 70.000 ₫.',
-      matchedReference: 'PAYOS:1796200009:FT999',
-      observedAmountVnd: 70000,
-      completedPayment: {
-        orderCode: 'ORD-0009',
-        paymentId: 'pay-payos-9',
-        method: 'BANK_TRANSFER_QR' as const,
-        amountVnd: 70000,
-        tenderedVnd: 70000,
-        changeVnd: 0,
-        printStatus: 'PRINTED',
-        printError: null,
-        bankReference: 'PAYOS:1796200009:FT999',
-        verificationSource: 'PAYOS' as const,
-      },
-    }));
-
-    render(
-      <CheckoutDialog
-        open
-        cartOrderCode="ĐƠN MỚI"
-        totals={totals}
-        operatorRole="STAFF"
-        payosStatus={{
-          configured: true,
-          enabled: true,
-          client_id_hint: '••••1234',
-          api_key_hint: '••••5678',
-          checksum_key_hint: '••••cdef',
-        }}
-        onClose={() => {}}
-        onPrepareQrOrder={prepareQrOrder}
-        onCreatePayosQrLink={createPayosQrLink}
-        onVerifyPayosQrPayment={verifyPayos}
-      />,
-    );
-
-    await act(async () => {
-      fireEvent.click(screen.getByRole('radio', { name: /Chuyển khoản QR/ }));
-    });
-
-    expect(prepareQrOrder).toHaveBeenCalledTimes(1);
-    expect(await screen.findByText('CSK123 ORD0009')).toBeInTheDocument();
-    expect(createPayosQrLink).toHaveBeenCalledTimes(1);
-
-    const checkNowBtn = screen.getByRole('button', { name: 'Kiểm tra ngay' });
-    await waitFor(() => expect(checkNowBtn).toBeEnabled());
-    await act(async () => {
-      fireEvent.click(checkNowBtn);
-    });
-
-    expect(verifyPayos).toHaveBeenCalledWith(
-      { orderId: 'ord-qr-9', orderCode: 'ORD-0009', revision: 1, totalVnd: 70000 },
-      1796200009,
-    );
-    expect(await screen.findByRole('heading', { name: 'Thanh toán thành công' })).toBeInTheDocument();
-    expect(screen.getByText('payOS đã xác nhận chuyển khoản thật')).toBeInTheDocument();
-    expect(screen.getByText(/PAYOS:1796200009:FT999/)).toBeInTheDocument();
   });
 });

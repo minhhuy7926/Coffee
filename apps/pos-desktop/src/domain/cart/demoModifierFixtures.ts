@@ -138,8 +138,10 @@ export function createSeededDemoCart(preset: DemoCartSeedPreset): CartState {
       imageSrc: milkTea02.imageSrc,
       basePriceVnd: milkTea02.priceVnd,
       quantity: 1,
-      modifiers: topping01 ? [topping01] : [],
-      note: '70% đường',
+      modifiers: [
+        { id: 'sugar_50', groupId: 'sugar_level', name: '50% đường', priceVnd: 0, origin: 'DEMO_CONFIGURATION' },
+        ...(topping01 ? [topping01] : []),
+      ],
     });
   }
   if (matcha01 && !isItemSoldOutDemo(matcha01.id)) {

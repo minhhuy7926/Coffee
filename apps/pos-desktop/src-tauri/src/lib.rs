@@ -1,25 +1,34 @@
+pub mod autostart;
+pub mod cloud_admin_tables;
+pub mod pdf_export;
 pub mod storage;
 
+use autostart::LaunchAtStartupStatus;
 use serde::Serialize;
 use std::sync::Arc;
+use storage::loyalty::{
+    LoyaltyCustomer, LoyaltyMemberCard, LoyaltyOrderSelection, LoyaltyRuleRefresh,
+    LoyaltySyncStatus,
+};
 use storage::{
     fetch_demo_sheet_csv_bundle, list_system_printers, resolve_app_db_path, BackupEncryptionStatus,
-    BackupHealth, BackupManifest, BootstrapAdminInput, CashShift, CashShiftHandover,
-    CatalogProduct, CatalogSnapshot, CloseCashShiftInput, CloudSyncIndicator, CloudSyncNowOutcome,
-    CloudSyncStatus, ConfigureCloudSyncInput, ConfigurePayosInput, ConfigureSepayInput,
-    ConfirmCashPaymentInput, ConfirmCashPaymentResult, CreatePayosQrInput, CreateProductInput,
-    CreateStaffInput, EncryptedBackupArtifact, EncryptedRestorePreview, HandoverCashShiftInput,
-    IntegrityReport, LabelPrintJob, LoginInput, LoginResult, MenuCacheStatus, OpenCashShiftInput,
-    OrderDetail, OrderSummary, PayosConfigStatus, PayosConnectionTestResult, PayosQrPaymentLink,
-    PrintJob, RawDemoSheetCsvBundle, RecordCashMovementInput, RefundPaymentInput,
-    RefundPaymentResult, ReprintInput, ResetStaffPinInput, RestorePreview, SalesHistorySummary,
-    SaveOrderInput, SaveOrderLineInput, SaveOrderModifierInput, SaveWorkspaceOpsInput,
-    SepayConfigStatus, SepayConnectionTestResult, SetStaffActiveInput, ShiftOpeningContext,
-    ShiftSummary, StaffAccountSummary, StorageConfig, StorageError, StorageManager,
-    StoreSettingsRecord, SystemPrinterInfo, TableCacheStatus, UpdateProductInput,
-    VerifyPayosQrInput, VerifyPayosQrResult, VerifySepayQrInput, VerifySepayQrResult,
-    WindowsSpoolerPrinter, WorkspaceOpsSnapshot, DEMO_SHEET_URL, PAYOS_PAYMENT_REQUESTS_ENDPOINT,
-    SEPAY_TRANSACTIONS_ENDPOINT, TEST_DB_PATH_ENV,
+    BackupEntrySummary, BackupHealth, BackupManifest, BootstrapAdminInput, CashShift,
+    CashShiftHandover, CatalogProduct, CatalogSnapshot, CloseCashShiftInput, CloudSyncIndicator,
+    CloudSyncNowOutcome, CloudSyncStatus, ConfigureCloudSyncInput, ConfigurePayosInput,
+    ConfigureSepayInput, ConfirmCashPaymentInput, ConfirmCashPaymentResult, CreatePayosQrInput,
+    CreateProductInput, CreateStaffInput, DeleteStaffInput, EncryptedBackupArtifact,
+    EncryptedRestorePreview,
+    HandoverCashShiftInput, IntegrityReport, LabelPrintJob, LoginInput, LoginResult,
+    MenuCacheStatus, OpenCashShiftInput, OrderDetail, OrderSummary, PayosConfigStatus,
+    PayosConnectionTestResult, PayosQrPaymentLink, PrintJob, RawDemoSheetCsvBundle,
+    RecordCashMovementInput, RefundPaymentInput, RefundPaymentResult, ReprintInput,
+    ResetStaffPinInput, RestorePreview, SalesHistorySummary, SaveOrderInput, SaveOrderLineInput,
+    SaveOrderModifierInput, SaveWorkspaceOpsInput, SepayConfigStatus, SepayConnectionTestResult,
+    SetStaffActiveInput, ShiftOpeningContext, ShiftSummary, StaffAccountSummary, StorageConfig,
+    StorageError, StorageManager, StoreSettingsRecord, SystemPrinterInfo, TableCacheStatus,
+    UpdateProductInput, VerifyPayosQrInput, VerifyPayosQrResult, VerifySepayQrInput,
+    VerifySepayQrResult, WindowsSpoolerPrinter, WorkspaceOpsSnapshot, DEMO_SHEET_URL,
+    PAYOS_PAYMENT_REQUESTS_ENDPOINT, SEPAY_TRANSACTIONS_ENDPOINT, TEST_DB_PATH_ENV,
 };
 use tauri::{Emitter, Manager};
 
@@ -157,6 +166,19 @@ pub struct BackupEncryptionStatusResponse {
     pub error: Option<StorageError>,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct BackupListResponse {
+    pub backups: Vec<BackupEntrySummary>,
+    pub error: Option<StorageError>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PickPathResponse {
+    pub cancelled: bool,
+    pub path: Option<String>,
+    pub error: Option<String>,
+}
+
 #[tauri::command]
 fn get_backup_encryption_status(
     state: tauri::State<'_, AppStorageState>,
@@ -185,23 +207,43 @@ fn get_backup_encryption_status(
 }
 
 #[tauri::command]
-fn arm_backup_encryption(
+async fn arm_backup_encryption(
     state: tauri::State<'_, AppStorageState>,
     session_token: String,
     passphrase: String,
-) -> BackupEncryptionStatusResponse {
+) -> Result<BackupEncryptionStatusResponse, ()> {
     let passphrase = zeroize::Zeroizing::new(passphrase);
-    let result = state
-        .manager
-        .as_ref()
-        .ok_or_else(|| {
-            state
-                .init_error
-                .clone()
-                .unwrap_or(StorageError::LockPoisoned)
-        })
-        .and_then(|manager| manager.arm_backup_encryption(&session_token, &passphrase));
-    match result {
+    let manager = match state.manager.as_ref() {
+        Some(manager) => Arc::clone(manager),
+        None => {
+            return Ok(BackupEncryptionStatusResponse {
+                status: None,
+                error: Some(
+                    state
+                        .init_error
+                        .clone()
+                        .unwrap_or(StorageError::LockPoisoned),
+                ),
+            });
+        }
+    };
+    let result = manager.arm_backup_encryption(&session_token, &passphrase);
+    if result.is_ok() {
+        if let Err(error) = manager.run_cloud_backup_cycle().await {
+            eprintln!("[BREWPOS_BACKUP] cloud upload after arm encryption failed: {error}");
+        }
+        return Ok(match manager.backup_encryption_status(&session_token) {
+            Ok(status) => BackupEncryptionStatusResponse {
+                status: Some(status),
+                error: None,
+            },
+            Err(error) => BackupEncryptionStatusResponse {
+                status: None,
+                error: Some(error),
+            },
+        });
+    }
+    Ok(match result {
         Ok(status) => BackupEncryptionStatusResponse {
             status: Some(status),
             error: None,
@@ -210,7 +252,7 @@ fn arm_backup_encryption(
             status: None,
             error: Some(error),
         },
-    }
+    })
 }
 
 #[tauri::command]
@@ -241,30 +283,38 @@ fn disarm_backup_encryption(
 }
 
 #[tauri::command]
-fn export_encrypted_backup(
+async fn export_encrypted_backup(
     state: tauri::State<'_, AppStorageState>,
     session_token: String,
     manifest_path: String,
     passphrase: String,
-) -> EncryptedBackupResponse {
+) -> Result<EncryptedBackupResponse, ()> {
     let passphrase = zeroize::Zeroizing::new(passphrase);
-    let result = state
-        .manager
-        .as_ref()
-        .ok_or_else(|| {
-            state
-                .init_error
-                .clone()
-                .unwrap_or(StorageError::LockPoisoned)
-        })
-        .and_then(|manager| {
-            manager.export_encrypted_backup(
-                &session_token,
-                std::path::Path::new(&manifest_path),
-                &passphrase,
-            )
-        });
-    match result {
+    let manager = match state.manager.as_ref() {
+        Some(manager) => Arc::clone(manager),
+        None => {
+            return Ok(EncryptedBackupResponse {
+                artifact: None,
+                error: Some(
+                    state
+                        .init_error
+                        .clone()
+                        .unwrap_or(StorageError::LockPoisoned),
+                ),
+            });
+        }
+    };
+    let result = manager.export_encrypted_backup(
+        &session_token,
+        std::path::Path::new(&manifest_path),
+        &passphrase,
+    );
+    if result.is_ok() {
+        if let Err(error) = manager.run_cloud_backup_cycle().await {
+            eprintln!("[BREWPOS_BACKUP] cloud upload after export failed: {error}");
+        }
+    }
+    Ok(match result {
         Ok(artifact) => EncryptedBackupResponse {
             artifact: Some(artifact),
             error: None,
@@ -273,7 +323,7 @@ fn export_encrypted_backup(
             artifact: None,
             error: Some(error),
         },
-    }
+    })
 }
 
 #[tauri::command]
@@ -410,10 +460,47 @@ fn configure_backup_destination(
 }
 
 #[tauri::command]
-fn run_backup_now(
+async fn run_backup_now(
     state: tauri::State<'_, AppStorageState>,
     session_token: String,
-) -> BackupRunResponse {
+) -> Result<BackupRunResponse, ()> {
+    let manager = match state.manager.as_ref() {
+        Some(manager) => Arc::clone(manager),
+        None => {
+            return Ok(BackupRunResponse {
+                manifest: None,
+                error: Some(
+                    state
+                        .init_error
+                        .clone()
+                        .unwrap_or(StorageError::LockPoisoned),
+                ),
+            });
+        }
+    };
+    let result = manager.run_backup_now(&session_token);
+    if result.is_ok() {
+        if let Err(error) = manager.run_cloud_backup_cycle().await {
+            eprintln!("[BREWPOS_BACKUP] cloud upload after manual backup failed: {error}");
+        }
+    }
+    Ok(match result {
+        Ok(manifest) => BackupRunResponse {
+            manifest: Some(manifest),
+            error: None,
+        },
+        Err(error) => BackupRunResponse {
+            manifest: None,
+            error: Some(error),
+        },
+    })
+}
+
+#[tauri::command]
+fn list_local_backups(
+    state: tauri::State<'_, AppStorageState>,
+    session_token: String,
+) -> BackupListResponse {
     let result = state
         .manager
         .as_ref()
@@ -423,16 +510,230 @@ fn run_backup_now(
                 .clone()
                 .unwrap_or(StorageError::LockPoisoned)
         })
-        .and_then(|manager| manager.run_backup_now(&session_token));
+        .and_then(|manager| manager.list_local_backups(&session_token));
     match result {
-        Ok(manifest) => BackupRunResponse {
-            manifest: Some(manifest),
+        Ok(backups) => BackupListResponse {
+            backups,
             error: None,
         },
-        Err(error) => BackupRunResponse {
-            manifest: None,
+        Err(error) => BackupListResponse {
+            backups: Vec::new(),
             error: Some(error),
         },
+    }
+}
+
+#[cfg(windows)]
+fn escape_powershell_single_quoted(raw: &str) -> String {
+    raw.replace('\'', "''")
+}
+
+#[cfg(windows)]
+fn run_windows_sta_picker(script: &str) -> Result<Option<String>, String> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    let output = std::process::Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-STA", "-Command", script])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .map_err(|err| format!("Không thể mở hộp thoại chọn đường dẫn: {err}"))?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(if stderr.is_empty() {
+            "Không thể mở hộp thoại chọn đường dẫn.".to_string()
+        } else {
+            stderr
+        });
+    }
+
+    let selected = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if selected.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(selected))
+    }
+}
+
+fn require_admin_session(
+    state: &tauri::State<'_, AppStorageState>,
+    session_token: &str,
+) -> Result<(), String> {
+    let manager = state
+        .manager
+        .as_ref()
+        .ok_or_else(|| "Hệ thống lưu trữ chưa sẵn sàng.".to_string())?;
+    manager
+        .require_role(session_token, "ADMIN")
+        .map(|_| ())
+        .map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+async fn pick_backup_directory(
+    state: tauri::State<'_, AppStorageState>,
+    session_token: String,
+    initial_dir: Option<String>,
+) -> Result<PickPathResponse, ()> {
+    if let Err(err) = require_admin_session(&state, &session_token) {
+        return Ok(PickPathResponse {
+            cancelled: false,
+            path: None,
+            error: Some(err),
+        });
+    }
+
+    let picked = tauri::async_runtime::spawn_blocking(move || -> Result<Option<String>, String> {
+        #[cfg(windows)]
+        {
+            let valid_initial = initial_dir
+                .as_deref()
+                .map(str::trim)
+                .filter(|path| !path.is_empty() && std::path::Path::new(path).exists())
+                .map(escape_powershell_single_quoted)
+                .unwrap_or_default();
+            let initial_stmt = if valid_initial.is_empty() {
+                String::new()
+            } else {
+                format!("$d.SelectedPath = '{valid_initial}'; ")
+            };
+            let script = format!(
+                "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; \
+                 Add-Type -AssemblyName System.Windows.Forms; \
+                 $d = New-Object System.Windows.Forms.FolderBrowserDialog; \
+                 $d.Description = 'Chọn thư mục sao lưu BrewPOS trên ổ dự phòng'; \
+                 $d.ShowNewFolderButton = $true; \
+                 {initial_stmt}\
+                 $owner = New-Object System.Windows.Forms.Form -Property @{{ TopMost = $true }}; \
+                 if ($d.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) {{ Write-Output $d.SelectedPath }} \
+                 $owner.Dispose()"
+            );
+            run_windows_sta_picker(&script)
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = initial_dir;
+            Err("Chọn thư mục bằng hộp thoại hiện hỗ trợ trên Windows.".to_string())
+        }
+    })
+    .await
+    .map_err(|err| format!("Lỗi tác vụ hộp thoại: {err}"));
+
+    match picked {
+        Ok(Ok(Some(path))) => Ok(PickPathResponse {
+            cancelled: false,
+            path: Some(path),
+            error: None,
+        }),
+        Ok(Ok(None)) => Ok(PickPathResponse {
+            cancelled: true,
+            path: None,
+            error: None,
+        }),
+        Ok(Err(err)) | Err(err) => Ok(PickPathResponse {
+            cancelled: false,
+            path: None,
+            error: Some(err),
+        }),
+    }
+}
+
+#[tauri::command]
+async fn pick_backup_file(
+    state: tauri::State<'_, AppStorageState>,
+    session_token: String,
+    filter_mode: Option<String>,
+    initial_dir: Option<String>,
+) -> Result<PickPathResponse, ()> {
+    if let Err(err) = require_admin_session(&state, &session_token) {
+        return Ok(PickPathResponse {
+            cancelled: false,
+            path: None,
+            error: Some(err),
+        });
+    }
+
+    let picked = tauri::async_runtime::spawn_blocking(move || -> Result<Option<String>, String> {
+        #[cfg(windows)]
+        {
+            let mode = filter_mode.as_deref().unwrap_or("manifest");
+            let valid_initial = initial_dir
+                .as_deref()
+                .map(str::trim)
+                .filter(|path| !path.is_empty() && std::path::Path::new(path).exists())
+                .map(escape_powershell_single_quoted)
+                .unwrap_or_default();
+            let initial_stmt = if valid_initial.is_empty() {
+                String::new()
+            } else {
+                format!("$d.InitialDirectory = '{valid_initial}'; ")
+            };
+            let script = match mode {
+                "save_sqlite" => format!(
+                    "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; \
+                     Add-Type -AssemblyName System.Windows.Forms; \
+                     $d = New-Object System.Windows.Forms.SaveFileDialog; \
+                     $d.Title = 'Chọn vị trí lưu tệp kiểm tra phục hồi SQLite'; \
+                     $d.Filter = 'SQLite Database (*.sqlite)|*.sqlite|Tất cả tệp (*.*)|*.*'; \
+                     $d.DefaultExt = 'sqlite'; \
+                     $d.OverwritePrompt = $true; \
+                     $d.FileName = 'restore-check.sqlite'; \
+                     {initial_stmt}\
+                     $owner = New-Object System.Windows.Forms.Form -Property @{{ TopMost = $true }}; \
+                     if ($d.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) {{ Write-Output $d.FileName }} \
+                     $owner.Dispose()"
+                ),
+                "encrypted" => format!(
+                    "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; \
+                     Add-Type -AssemblyName System.Windows.Forms; \
+                     $d = New-Object System.Windows.Forms.OpenFileDialog; \
+                     $d.Title = 'Chọn tệp sao lưu mã hóa BrewPOS'; \
+                     $d.Filter = 'Tệp mã hóa BrewPOS (*.sqlite.enc;*.brewpos-enc;*.enc)|*.sqlite.enc;*.brewpos-enc;*.enc|Tất cả tệp (*.*)|*.*'; \
+                     {initial_stmt}\
+                     $owner = New-Object System.Windows.Forms.Form -Property @{{ TopMost = $true }}; \
+                     if ($d.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) {{ Write-Output $d.FileName }} \
+                     $owner.Dispose()"
+                ),
+                _ => format!(
+                    "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; \
+                     Add-Type -AssemblyName System.Windows.Forms; \
+                     $d = New-Object System.Windows.Forms.OpenFileDialog; \
+                     $d.Title = 'Chọn tệp thông tin bản sao BrewPOS (.json)'; \
+                     $d.Filter = 'BrewPOS Manifest (*.json)|*.json|Tất cả tệp (*.*)|*.*'; \
+                     {initial_stmt}\
+                     $owner = New-Object System.Windows.Forms.Form -Property @{{ TopMost = $true }}; \
+                     if ($d.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) {{ Write-Output $d.FileName }} \
+                     $owner.Dispose()"
+                ),
+            };
+            run_windows_sta_picker(&script)
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (filter_mode, initial_dir);
+            Err("Chọn tệp bằng hộp thoại hiện hỗ trợ trên Windows.".to_string())
+        }
+    })
+    .await
+    .map_err(|err| format!("Lỗi tác vụ hộp thoại: {err}"));
+
+    match picked {
+        Ok(Ok(Some(path))) => Ok(PickPathResponse {
+            cancelled: false,
+            path: Some(path),
+            error: None,
+        }),
+        Ok(Ok(None)) => Ok(PickPathResponse {
+            cancelled: true,
+            path: None,
+            error: None,
+        }),
+        Ok(Err(err)) | Err(err) => Ok(PickPathResponse {
+            cancelled: false,
+            path: None,
+            error: Some(err),
+        }),
     }
 }
 
@@ -819,6 +1120,162 @@ fn list_windows_printers(
     }
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct PdfExportResponse {
+    pub ok: bool,
+    pub pdf_path: Option<String>,
+    pub job: Option<storage::printing::PrintJob>,
+    pub error: Option<String>,
+}
+
+impl PdfExportResponse {
+    fn fail(message: impl Into<String>) -> Self {
+        Self { ok: false, pdf_path: None, job: None, error: Some(message.into()) }
+    }
+}
+
+fn brewpos_documents_dir(app: &tauri::AppHandle, sub: &str) -> std::path::PathBuf {
+    let base = app
+        .path()
+        .document_dir()
+        .unwrap_or_else(|_| std::env::temp_dir());
+    base.join("BrewPOS").join(sub)
+}
+
+fn pdf_timestamp() -> String {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs().to_string())
+        .unwrap_or_default()
+}
+
+/// Save a receipt as PDF (no printer yet). A pending job is dispatched through the
+/// normal print-job flow so it leaves the queue and is audited; any other job is
+/// only rendered to a file.
+#[tauri::command]
+async fn export_receipt_pdf(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppStorageState>,
+    session_token: String,
+    job_id: String,
+) -> Result<PdfExportResponse, String> {
+    let Some(manager) = state.manager.clone() else {
+        return Ok(PdfExportResponse::fail("Lưu trữ trên máy chưa sẵn sàng."));
+    };
+    if let Err(error) = manager.require_role(&session_token, "STAFF") {
+        return Ok(PdfExportResponse::fail(error.to_string()));
+    }
+    let job = match manager.get_print_job(&job_id) {
+        Ok(Some(job)) => job,
+        Ok(None) => return Ok(PdfExportResponse::fail("Không tìm thấy bill cần in.")),
+        Err(error) => return Ok(PdfExportResponse::fail(error.to_string())),
+    };
+    let code = manager
+        .get_order_detail(&job.order_id)
+        .ok()
+        .flatten()
+        .map(|o| o.order_code)
+        .unwrap_or_else(|| job.order_id.chars().take(8).collect());
+    let stem = pdf_export::safe_file_stem(&format!(
+        "HoaDon-{code}-{}-{}",
+        job.copy_number,
+        pdf_timestamp()
+    ));
+    let out_path = brewpos_documents_dir(&app, "HoaDon").join(format!("{stem}.pdf"));
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        if job.status == "PRINT_PENDING" {
+            let printer = pdf_export::PdfFilePrinter { out_path: out_path.clone() };
+            match manager.dispatch_print_job(&job.print_job_id, &printer) {
+                Ok(done) if done.status == "PRINTED" => (Some(done), Ok(out_path)),
+                Ok(done) => {
+                    let msg = if done.last_error.is_empty() { "Tạo file PDF thất bại.".to_string() } else { done.last_error.clone() };
+                    (Some(done), Err(msg))
+                }
+                Err(error) => (None, Err(error.to_string())),
+            }
+        } else {
+            let text = match manager.receipt_preview(&job.print_job_id) {
+                Ok(text) => text,
+                Err(error) => return (Some(job), Err(error.to_string())),
+            };
+            let html = pdf_export::receipt_text_to_html(&text, job.paper_width_mm);
+            match pdf_export::html_to_pdf(&html, &out_path) {
+                Ok(()) => (Some(job), Ok(out_path)),
+                Err(msg) => (Some(job), Err(msg)),
+            }
+        }
+    })
+    .await
+    .map_err(|err| err.to_string())?;
+    Ok(match result {
+        (job, Ok(path)) => {
+            pdf_export::open_with_default_app(&path);
+            PdfExportResponse { ok: true, pdf_path: Some(path.to_string_lossy().into_owned()), job, error: None }
+        }
+        (job, Err(msg)) => PdfExportResponse { ok: false, pdf_path: None, job, error: Some(msg) },
+    })
+}
+
+/// Save a document the POS screen built (e.g. the A4 shift report) as PDF.
+#[tauri::command]
+async fn export_document_pdf(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppStorageState>,
+    session_token: String,
+    kind: String,
+    file_stem: String,
+    html: String,
+) -> Result<PdfExportResponse, String> {
+    let Some(manager) = state.manager.clone() else {
+        return Ok(PdfExportResponse::fail("Lưu trữ trên máy chưa sẵn sàng."));
+    };
+    if let Err(error) = manager.require_role(&session_token, "STAFF") {
+        return Ok(PdfExportResponse::fail(error.to_string()));
+    }
+    let folder = match kind.as_str() {
+        "shift-report" => "BienBanCa",
+        _ => return Ok(PdfExportResponse::fail("Loại tài liệu không hợp lệ.")),
+    };
+    if html.len() > 2_000_000 {
+        return Ok(PdfExportResponse::fail("Tài liệu quá lớn."));
+    }
+    let stem = pdf_export::safe_file_stem(&format!("{file_stem}-{}", pdf_timestamp()));
+    let out_path = brewpos_documents_dir(&app, folder).join(format!("{stem}.pdf"));
+    let target = out_path.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || pdf_export::html_to_pdf(&html, &target))
+        .await
+        .map_err(|err| err.to_string())?;
+    Ok(match result {
+        Ok(()) => {
+            pdf_export::open_with_default_app(&out_path);
+            PdfExportResponse { ok: true, pdf_path: Some(out_path.to_string_lossy().into_owned()), job: None, error: None }
+        }
+        Err(msg) => PdfExportResponse::fail(msg),
+    })
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ShiftReviewResponse {
+    pub available: bool,
+    pub shift: Option<CashShift>,
+    pub error: Option<StorageError>,
+}
+
+#[tauri::command]
+fn approve_shift_review(
+    state: tauri::State<'_, AppStorageState>,
+    session_token: String,
+    shift_id: String,
+) -> ShiftReviewResponse {
+    match &state.manager {
+        Some(manager) => match manager.approve_shift_review(&session_token, &shift_id) {
+            Ok(shift) => ShiftReviewResponse { available: true, shift: Some(shift), error: None },
+            Err(error) => ShiftReviewResponse { available: false, shift: None, error: Some(error) },
+        },
+        None => ShiftReviewResponse { available: false, shift: None, error: state.init_error.clone() },
+    }
+}
+
 #[tauri::command]
 fn dispatch_print_job_to_printer(
     state: tauri::State<'_, AppStorageState>,
@@ -1104,6 +1561,36 @@ fn set_staff_active(
 ) -> AuthResponse {
     match &state.manager {
         Some(manager) => match manager.set_staff_active(&session_token, input) {
+            Ok(()) => AuthResponse {
+                available: true,
+                needs_bootstrap: None,
+                session: None,
+                error: None,
+            },
+            Err(error) => AuthResponse {
+                available: false,
+                needs_bootstrap: None,
+                session: None,
+                error: Some(error),
+            },
+        },
+        None => AuthResponse {
+            available: false,
+            needs_bootstrap: None,
+            session: None,
+            error: state.init_error.clone(),
+        },
+    }
+}
+
+#[tauri::command]
+fn delete_staff_account(
+    state: tauri::State<'_, AppStorageState>,
+    session_token: String,
+    input: DeleteStaffInput,
+) -> AuthResponse {
+    match &state.manager {
+        Some(manager) => match manager.delete_staff_account(&session_token, input) {
             Ok(()) => AuthResponse {
                 available: true,
                 needs_bootstrap: None,
@@ -1898,6 +2385,13 @@ pub struct StoreSettingsResponse {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct LaunchAtStartupResponse {
+    pub available: bool,
+    pub status: Option<LaunchAtStartupStatus>,
+    pub error: Option<StorageError>,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct WorkspaceOpsResponse {
     pub available: bool,
     pub snapshot: Option<WorkspaceOpsSnapshot>,
@@ -1953,6 +2447,73 @@ fn save_store_settings(
             available: false,
             settings: None,
             error: state.init_error.clone(),
+        },
+    }
+}
+
+#[tauri::command]
+fn get_launch_at_startup_status(
+    state: tauri::State<'_, AppStorageState>,
+    session_token: String,
+) -> LaunchAtStartupResponse {
+    let Some(manager) = &state.manager else {
+        return LaunchAtStartupResponse {
+            available: false,
+            status: None,
+            error: state.init_error.clone(),
+        };
+    };
+    if let Err(error) = manager.require_role(&session_token, "STAFF") {
+        return LaunchAtStartupResponse {
+            available: false,
+            status: None,
+            error: Some(error),
+        };
+    }
+    match autostart::get_status() {
+        Ok(status) => LaunchAtStartupResponse {
+            available: true,
+            status: Some(status),
+            error: None,
+        },
+        Err(error) => LaunchAtStartupResponse {
+            available: false,
+            status: None,
+            error: Some(error),
+        },
+    }
+}
+
+#[tauri::command]
+fn set_launch_at_startup(
+    state: tauri::State<'_, AppStorageState>,
+    session_token: String,
+    enabled: bool,
+) -> LaunchAtStartupResponse {
+    let Some(manager) = &state.manager else {
+        return LaunchAtStartupResponse {
+            available: false,
+            status: None,
+            error: state.init_error.clone(),
+        };
+    };
+    if let Err(error) = manager.require_role(&session_token, "ADMIN") {
+        return LaunchAtStartupResponse {
+            available: false,
+            status: None,
+            error: Some(error),
+        };
+    }
+    match autostart::set_enabled(enabled) {
+        Ok(status) => LaunchAtStartupResponse {
+            available: true,
+            status: Some(status),
+            error: None,
+        },
+        Err(error) => LaunchAtStartupResponse {
+            available: false,
+            status: None,
+            error: Some(error),
         },
     }
 }
@@ -2293,6 +2854,110 @@ async fn run_cloud_sync_now(
             error: state.init_error.clone(),
         }),
     }
+}
+
+fn loyalty_manager<'a>(
+    state: &'a tauri::State<'_, AppStorageState>,
+) -> Result<&'a Arc<StorageManager>, StorageError> {
+    state.manager.as_ref().ok_or_else(|| {
+        state
+            .init_error
+            .clone()
+            .unwrap_or_else(|| StorageError::QueryFailed("Lưu trữ chưa sẵn sàng".into()))
+    })
+}
+
+#[tauri::command]
+async fn loyalty_get_rules(
+    state: tauri::State<'_, AppStorageState>,
+    session_token: String,
+) -> Result<LoyaltyRuleRefresh, StorageError> {
+    let manager = loyalty_manager(&state)?;
+    manager.require_role(&session_token, "STAFF")?;
+    manager.loyalty_refresh_rules_status().await
+}
+
+#[tauri::command]
+fn loyalty_lookup_customer(
+    state: tauri::State<'_, AppStorageState>,
+    session_token: String,
+    phone: String,
+) -> Result<Option<LoyaltyCustomer>, StorageError> {
+    let manager = loyalty_manager(&state)?;
+    manager.require_role(&session_token, "STAFF")?;
+    manager.loyalty_lookup_customer(&phone)
+}
+
+#[tauri::command]
+fn loyalty_create_customer(
+    state: tauri::State<'_, AppStorageState>,
+    session_token: String,
+    phone: String,
+    display_name: Option<String>,
+) -> Result<LoyaltyCustomer, StorageError> {
+    let manager = loyalty_manager(&state)?;
+    manager.require_role(&session_token, "STAFF")?;
+    let created = manager.loyalty_create_customer(&phone, display_name.as_deref())?;
+    trigger_background_cloud_sync(manager, "loyalty_create_customer");
+    Ok(created)
+}
+
+#[tauri::command]
+fn loyalty_attach_customer(
+    state: tauri::State<'_, AppStorageState>,
+    session_token: String,
+    order_id: String,
+    customer_id: Option<String>,
+) -> Result<LoyaltyOrderSelection, StorageError> {
+    let manager = loyalty_manager(&state)?;
+    manager.require_role(&session_token, "STAFF")?;
+    manager.loyalty_attach_customer(&order_id, customer_id.as_deref())
+}
+
+#[tauri::command]
+fn loyalty_set_redeem(
+    state: tauri::State<'_, AppStorageState>,
+    session_token: String,
+    order_id: String,
+    points: i64,
+) -> Result<LoyaltyOrderSelection, StorageError> {
+    let manager = loyalty_manager(&state)?;
+    manager.require_role(&session_token, "STAFF")?;
+    manager.loyalty_set_redeem(&order_id, points)
+}
+
+#[tauri::command]
+fn loyalty_member_card(
+    state: tauri::State<'_, AppStorageState>,
+    session_token: String,
+    customer_id: String,
+) -> Result<LoyaltyMemberCard, StorageError> {
+    let manager = loyalty_manager(&state)?;
+    manager.require_role(&session_token, "STAFF")?;
+    manager.loyalty_member_card(&customer_id)
+}
+
+#[tauri::command]
+fn loyalty_sync_status(
+    state: tauri::State<'_, AppStorageState>,
+    session_token: String,
+) -> Result<LoyaltySyncStatus, StorageError> {
+    let manager = loyalty_manager(&state)?;
+    manager.require_role(&session_token, "STAFF")?;
+    manager.loyalty_sync_status()
+}
+
+#[tauri::command]
+fn loyalty_cancel_zero_total_order(
+    state: tauri::State<'_, AppStorageState>,
+    session_token: String,
+    order_id: String,
+    reason: String,
+) -> Result<String, StorageError> {
+    let manager = loyalty_manager(&state)?;
+    let cancel_id = manager.loyalty_cancel_zero_total_order(&session_token, &order_id, &reason)?;
+    trigger_background_cloud_sync(manager, "loyalty_cancel_zero_total_order");
+    Ok(cancel_id)
 }
 
 #[tauri::command]
@@ -3062,17 +3727,169 @@ fn initialize_storage_for_app(app: &tauri::AppHandle) -> AppStorageState {
     }
 }
 
+// ---- Table management from the POS "Quản trị" screen (Claude, 2026-12-16; see cloud_admin_tables.rs) ----
+
+fn cloud_admin_manager(
+    state: &tauri::State<'_, AppStorageState>,
+) -> Result<Arc<StorageManager>, cloud_admin_tables::CloudAdminError> {
+    state.manager.clone().ok_or_else(|| cloud_admin_tables::CloudAdminError {
+        kind: "SERVER".into(),
+        message: "Lưu trữ trên máy chưa sẵn sàng.".into(),
+    })
+}
+
+#[tauri::command]
+fn cloud_admin_status(
+    state: tauri::State<'_, AppStorageState>,
+    sessions: tauri::State<'_, cloud_admin_tables::CloudAdminSessions>,
+    session_token: String,
+) -> Result<cloud_admin_tables::CloudAdminStatus, cloud_admin_tables::CloudAdminError> {
+    let manager = cloud_admin_manager(&state)?;
+    sessions.status(&manager, &session_token)
+}
+
+#[tauri::command]
+async fn cloud_admin_login(
+    state: tauri::State<'_, AppStorageState>,
+    sessions: tauri::State<'_, cloud_admin_tables::CloudAdminSessions>,
+    session_token: String,
+    username: String,
+    password: String,
+) -> Result<cloud_admin_tables::CloudAdminStatus, cloud_admin_tables::CloudAdminError> {
+    let manager = cloud_admin_manager(&state)?;
+    sessions.login(&manager, &session_token, &username, &password).await
+}
+
+#[tauri::command]
+async fn cloud_admin_logout(
+    state: tauri::State<'_, AppStorageState>,
+    sessions: tauri::State<'_, cloud_admin_tables::CloudAdminSessions>,
+    session_token: String,
+) -> Result<cloud_admin_tables::CloudAdminStatus, cloud_admin_tables::CloudAdminError> {
+    let manager = cloud_admin_manager(&state)?;
+    sessions.logout(&manager, &session_token).await
+}
+
+#[tauri::command]
+async fn cloud_admin_list_tables(
+    state: tauri::State<'_, AppStorageState>,
+    sessions: tauri::State<'_, cloud_admin_tables::CloudAdminSessions>,
+    session_token: String,
+) -> Result<Vec<cloud_admin_tables::CloudTable>, cloud_admin_tables::CloudAdminError> {
+    let manager = cloud_admin_manager(&state)?;
+    sessions.list_tables(&manager, &session_token).await
+}
+
+#[tauri::command]
+async fn cloud_admin_save_table(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppStorageState>,
+    sessions: tauri::State<'_, cloud_admin_tables::CloudAdminSessions>,
+    session_token: String,
+    table_id: Option<String>,
+    input: cloud_admin_tables::CloudTableInput,
+) -> Result<cloud_admin_tables::CloudTable, cloud_admin_tables::CloudAdminError> {
+    let manager = cloud_admin_manager(&state)?;
+    let saved = sessions
+        .save_table(&manager, &session_token, table_id.as_deref(), &input)
+        .await?;
+    // Pull right away so the counter screen sees the new or changed table without waiting.
+    trigger_background_table_pull(&app, &manager, "cloud_admin_save_table");
+    Ok(saved)
+}
+
+#[tauri::command]
+async fn cloud_admin_get_loyalty_rule(
+    state: tauri::State<'_, AppStorageState>,
+    sessions: tauri::State<'_, cloud_admin_tables::CloudAdminSessions>,
+    session_token: String,
+) -> Result<Option<cloud_admin_tables::CloudLoyaltyRule>, cloud_admin_tables::CloudAdminError> {
+    let manager = cloud_admin_manager(&state)?;
+    sessions.get_loyalty_rule(&manager, &session_token).await
+}
+
+#[tauri::command]
+async fn cloud_admin_save_loyalty_rule(
+    state: tauri::State<'_, AppStorageState>,
+    sessions: tauri::State<'_, cloud_admin_tables::CloudAdminSessions>,
+    session_token: String,
+    input: cloud_admin_tables::CloudLoyaltyRuleInput,
+) -> Result<cloud_admin_tables::CloudLoyaltyRule, cloud_admin_tables::CloudAdminError> {
+    let manager = cloud_admin_manager(&state)?;
+    let saved = sessions.save_loyalty_rule(&manager, &session_token, &input).await?;
+    // Refresh this POS's rule cache now so the counter can earn/redeem straight away.
+    if let Err(error) = manager.loyalty_refresh_rules_status().await {
+        eprintln!("[BREWPOS_LOYALTY] rule refresh after save failed: {error}");
+    }
+    Ok(saved)
+}
+
+#[tauri::command]
+async fn cloud_admin_list_loyalty_customers(
+    state: tauri::State<'_, AppStorageState>,
+    sessions: tauri::State<'_, cloud_admin_tables::CloudAdminSessions>,
+    session_token: String,
+    query: String,
+) -> Result<Vec<cloud_admin_tables::CustomerRow>, cloud_admin_tables::CloudAdminError> {
+    let manager = cloud_admin_manager(&state)?;
+    sessions.list_loyalty_customers(&manager, &session_token, &query).await
+}
+
+#[tauri::command]
+async fn cloud_admin_get_loyalty_customer(
+    state: tauri::State<'_, AppStorageState>,
+    sessions: tauri::State<'_, cloud_admin_tables::CloudAdminSessions>,
+    session_token: String,
+    customer_id: String,
+) -> Result<cloud_admin_tables::CustomerDetail, cloud_admin_tables::CloudAdminError> {
+    let manager = cloud_admin_manager(&state)?;
+    sessions.get_loyalty_customer(&manager, &session_token, &customer_id).await
+}
+
+#[tauri::command]
+async fn cloud_admin_reveal_loyalty_phone(
+    state: tauri::State<'_, AppStorageState>,
+    sessions: tauri::State<'_, cloud_admin_tables::CloudAdminSessions>,
+    session_token: String,
+    customer_id: String,
+) -> Result<String, cloud_admin_tables::CloudAdminError> {
+    let manager = cloud_admin_manager(&state)?;
+    sessions.reveal_loyalty_phone(&manager, &session_token, &customer_id).await
+}
+
+#[tauri::command]
+async fn cloud_admin_adjust_loyalty_points(
+    state: tauri::State<'_, AppStorageState>,
+    sessions: tauri::State<'_, cloud_admin_tables::CloudAdminSessions>,
+    session_token: String,
+    input: cloud_admin_tables::PointAdjustment,
+) -> Result<cloud_admin_tables::AdjustmentResult, cloud_admin_tables::CloudAdminError> {
+    let manager = cloud_admin_manager(&state)?;
+    sessions.adjust_loyalty_points(&manager, &session_token, &input).await
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
             let storage_state = initialize_storage_for_app(app.handle());
             app.manage(storage_state);
+            app.manage(cloud_admin_tables::CloudAdminSessions::default());
             let backup_app = app.handle().clone();
             std::thread::spawn(move || loop {
                 if let Some(manager) = &backup_app.state::<AppStorageState>().manager {
-                    if let Err(error) = manager.run_scheduled_backup_if_due() {
-                        eprintln!("[BREWPOS_BACKUP] scheduled backup failed: {error}");
+                    match manager.run_scheduled_backup_if_due() {
+                        Ok(Some(_)) => {
+                            if let Err(error) =
+                                tauri::async_runtime::block_on(manager.run_cloud_backup_cycle())
+                            {
+                                eprintln!(
+                                    "[BREWPOS_BACKUP] cloud upload after scheduled backup failed: {error}"
+                                );
+                            }
+                        }
+                        Ok(None) => {}
+                        Err(error) => eprintln!("[BREWPOS_BACKUP] scheduled backup failed: {error}"),
                     }
                 }
                 std::thread::sleep(std::time::Duration::from_secs(3600));
@@ -3122,6 +3939,17 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_app_info,
+            cloud_admin_status,
+            cloud_admin_login,
+            cloud_admin_logout,
+            cloud_admin_list_tables,
+            cloud_admin_save_table,
+            cloud_admin_get_loyalty_rule,
+            cloud_admin_save_loyalty_rule,
+            cloud_admin_list_loyalty_customers,
+            cloud_admin_get_loyalty_customer,
+            cloud_admin_reveal_loyalty_phone,
+            cloud_admin_adjust_loyalty_points,
             auth_status,
             bootstrap_admin,
             login_staff,
@@ -3131,6 +3959,7 @@ pub fn run() {
             list_staff_accounts,
             reset_staff_pin,
             set_staff_active,
+            delete_staff_account,
             list_print_jobs,
             get_receipt_preview,
             request_receipt_reprint,
@@ -3143,6 +3972,9 @@ pub fn run() {
             get_backup_health,
             configure_backup_destination,
             run_backup_now,
+            list_local_backups,
+            pick_backup_directory,
+            pick_backup_file,
             restore_backup_preview,
             export_encrypted_backup,
             preview_encrypted_backup_restore,
@@ -3171,6 +4003,8 @@ pub fn run() {
             open_bank_portal_url,
             get_store_settings,
             save_store_settings,
+            get_launch_at_startup_status,
+            set_launch_at_startup,
             get_workspace_ops_data,
             save_workspace_ops_data,
             fetch_demo_sheet_tabs,
@@ -3182,8 +4016,19 @@ pub fn run() {
             configure_cloud_sync,
             run_cloud_sync_now,
             refund_payment,
+            loyalty_get_rules,
+            loyalty_lookup_customer,
+            loyalty_create_customer,
+            loyalty_attach_customer,
+            loyalty_set_redeem,
+            loyalty_member_card,
+            loyalty_sync_status,
+            loyalty_cancel_zero_total_order,
             get_sales_history,
             get_shift_opening_context,
+            approve_shift_review,
+            export_receipt_pdf,
+            export_document_pdf,
             open_cash_shift,
             handover_cash_shift,
             get_open_cash_shift,

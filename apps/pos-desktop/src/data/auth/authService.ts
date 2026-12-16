@@ -190,3 +190,10 @@ export async function setStaffActive(staffId: string, isActive: boolean): Promis
     input: { staff_id: staffId, is_active: isActive },
   }));
 }
+
+export async function deleteStaffAccount(staffId: string): Promise<void> {
+  requireSuccess(await invoke<AuthResponse>('delete_staff_account', {
+    sessionToken: getActiveSessionToken(),
+    input: { staff_id: staffId },
+  }));
+}

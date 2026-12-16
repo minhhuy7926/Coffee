@@ -1,0 +1,148 @@
+//! Save receipts and shift reports as PDF files while the shop has no printer.
+//!
+//! Uses the Microsoft Edge that ships with Windows in headless mode
+//! (`--print-to-pdf`), so no extra dependency is bundled. The PDF is written to
+//! `Documents\BrewPOS\...` and opened with the default PDF viewer.
+
+use crate::storage::printing::PrinterPort;
+use std::path::{Path, PathBuf};
+use uuid::Uuid;
+
+/// Locate msedge.exe in the standard install folders.
+pub fn find_edge() -> Option<PathBuf> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    for var in ["ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"] {
+        if let Ok(base) = std::env::var(var) {
+            candidates.push(Path::new(&base).join("Microsoft\\Edge\\Application\\msedge.exe"));
+        }
+    }
+    candidates.into_iter().find(|p| p.is_file())
+}
+
+/// Keep only characters that are safe in a Windows file name.
+pub fn safe_file_stem(raw: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '-' })
+        .collect();
+    let trimmed = cleaned.trim_matches('-');
+    let stem: String = trimmed.chars().take(80).collect();
+    if stem.is_empty() {
+        "BrewPOS".to_string()
+    } else {
+        stem
+    }
+}
+
+fn html_escape(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+/// Wrap the plain-text receipt in a page sized like the thermal roll.
+pub fn receipt_text_to_html(content: &str, paper_width_mm: i64) -> String {
+    let width_mm: f64 = if paper_width_mm == 58 { 58.0 } else { 80.0 };
+    let margin_mm = 4.0;
+    let usable_mm = width_mm - margin_mm * 2.0;
+    let lines: Vec<&str> = content.lines().collect();
+    let longest = lines.iter().map(|l| l.chars().count()).max().unwrap_or(32).max(24) as f64;
+    // Monospace glyphs are ~0.55em wide; fit the longest line into the roll width.
+    let font_mm = (usable_mm / (longest * 0.55)).min(3.4);
+    let line_mm = font_mm * 1.3;
+    let height_mm = (lines.len() as f64 * line_mm + margin_mm * 2.0 + 6.0).max(60.0);
+    format!(
+        "<!doctype html><html lang=\"vi\"><head><meta charset=\"utf-8\"><title>Hoá đơn</title>\
+<style>@page{{size:{width_mm}mm {height_mm:.1}mm;margin:{margin_mm}mm}}\
+html,body{{margin:0;padding:0}}\
+pre{{margin:0;font-family:Consolas,'Courier New',monospace;font-size:{font_mm:.2}mm;line-height:1.3;white-space:pre;color:#000}}\
+</style></head><body><pre>{}</pre></body></html>",
+        html_escape(content)
+    )
+}
+
+/// Render an HTML document to a PDF file with headless Edge.
+pub fn html_to_pdf(html: &str, out_path: &Path) -> Result<(), String> {
+    let edge = find_edge().ok_or_else(|| {
+        "Không tìm thấy Microsoft Edge trên máy để tạo file PDF.".to_string()
+    })?;
+    if let Some(dir) = out_path.parent() {
+        std::fs::create_dir_all(dir).map_err(|err| format!("Không tạo được thư mục lưu PDF: {err}"))?;
+    }
+    let work_dir = std::env::temp_dir().join("brewpos-pdf");
+    std::fs::create_dir_all(&work_dir).map_err(|err| format!("Không tạo được thư mục tạm: {err}"))?;
+    let html_path = work_dir.join(format!("{}.html", Uuid::new_v4()));
+    std::fs::write(&html_path, html.as_bytes())
+        .map_err(|err| format!("Không ghi được tệp tạm: {err}"))?;
+    let profile_dir = work_dir.join("edge-profile");
+    let url = format!(
+        "file:///{}",
+        html_path.to_string_lossy().replace('\\', "/")
+    );
+    let mut cmd = std::process::Command::new(edge);
+    cmd.arg("--headless=new")
+        .arg("--disable-gpu")
+        .arg("--no-first-run")
+        .arg("--no-default-browser-check")
+        .arg("--disable-extensions")
+        .arg("--no-pdf-header-footer")
+        .arg(format!("--user-data-dir={}", profile_dir.to_string_lossy()))
+        .arg(format!("--print-to-pdf={}", out_path.to_string_lossy()))
+        .arg(url);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let _ = std::fs::remove_file(out_path);
+    let output = cmd.output();
+    let _ = std::fs::remove_file(&html_path);
+    let output = output.map_err(|err| format!("Không chạy được Edge để tạo PDF: {err}"))?;
+    let ok = out_path
+        .metadata()
+        .map(|m| m.len() > 0)
+        .unwrap_or(false);
+    if !ok {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let tail: String = stderr.lines().last().unwrap_or("").chars().take(200).collect();
+        return Err(format!("Tạo file PDF thất bại. {tail}").trim().to_string());
+    }
+    Ok(())
+}
+
+/// Open a file with its default Windows app (the PDF viewer).
+pub fn open_with_default_app(path: &Path) {
+    let _ = std::process::Command::new("explorer").arg(path).spawn();
+}
+
+/// Print port that saves the receipt as a PDF instead of sending it to a printer.
+pub struct PdfFilePrinter {
+    pub out_path: PathBuf,
+}
+
+impl PrinterPort for PdfFilePrinter {
+    fn send(&self, content: &str, paper_width_mm: i64) -> Result<(), String> {
+        html_to_pdf(&receipt_text_to_html(content, paper_width_mm), &self.out_path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn file_stem_is_sanitised() {
+        assert_eq!(safe_file_stem("HoaDon ORD-0022/..\\x"), "HoaDon-ORD-0022----x");
+        assert_eq!(safe_file_stem("***"), "BrewPOS");
+    }
+
+    #[test]
+    fn receipt_html_escapes_and_sizes_page() {
+        let html = receipt_text_to_html("A <b>&\nTrà sữa  45.000 đ", 58);
+        assert!(html.contains("A &lt;b&gt;&amp;"));
+        assert!(html.contains("size:58mm"));
+        assert!(html.contains("Trà sữa"));
+    }
+}

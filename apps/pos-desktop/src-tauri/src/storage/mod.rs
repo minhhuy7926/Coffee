@@ -10,6 +10,7 @@ pub mod diagnostics;
 pub mod encrypted_backup;
 pub mod error;
 pub mod labels;
+pub mod loyalty;
 pub mod menu_cache;
 pub mod migrations;
 pub mod orders;
@@ -28,21 +29,22 @@ pub mod workspace;
 mod tests;
 
 pub use auth::{
-    BootstrapAdminInput, CreateStaffInput, LoginInput, LoginResult, ResetStaffPinInput,
-    SessionIdentity, SetStaffActiveInput, StaffAccountSummary,
+    BootstrapAdminInput, CreateStaffInput, DeleteStaffInput, LoginInput, LoginResult,
+    ResetStaffPinInput, SessionIdentity, SetStaffActiveInput, StaffAccountSummary,
 };
 pub use backup::{
-    BackupEncryptionStatus, BackupHealth, BackupManifest, EncryptedRestorePreview, RestorePreview,
+    BackupEncryptionStatus, BackupEntrySummary, BackupHealth, BackupManifest,
+    EncryptedRestorePreview, RestorePreview,
 };
 pub use catalog::{
     CatalogCategory, CatalogProduct, CatalogSnapshot, CatalogState, CatalogVariant,
     CreateProductInput, UpdateProductInput, MAX_CATALOG_PRICE_VND,
 };
 pub use catalog_seed::{
-    ensure_initial_catalog_seeded, is_safe_relative_image_path, seed_catalog_from_json,
-    SeedOutcome, CATALOG_SEEDED_AT_KEY, CATALOG_SEED_SOURCE_KEY, CATALOG_SEED_SOURCE_PHOTODATA,
-    CATALOG_SEED_STATE_EXISTING_PRESERVED, CATALOG_SEED_STATE_KEY, CATALOG_SEED_STATE_SEEDED,
-    CATALOG_SEED_VERSION_KEY, PHOTODATA_MANIFEST_JSON,
+    ensure_initial_catalog_seeded, is_safe_product_image_path, is_safe_relative_image_path,
+    seed_catalog_from_json, SeedOutcome, CATALOG_SEEDED_AT_KEY, CATALOG_SEED_SOURCE_KEY,
+    CATALOG_SEED_SOURCE_PHOTODATA, CATALOG_SEED_STATE_EXISTING_PRESERVED, CATALOG_SEED_STATE_KEY,
+    CATALOG_SEED_STATE_SEEDED, CATALOG_SEED_VERSION_KEY, PHOTODATA_MANIFEST_JSON,
 };
 pub use cloud_sync_config::{
     CloudSyncIndicator, CloudSyncNowOutcome, CloudSyncStatus, ConfigureCloudSyncInput,

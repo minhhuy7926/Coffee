@@ -39,7 +39,6 @@ impl StorageManager {
             || reason.len() > 256
             || key.is_empty()
             || key.len() > 128
-            || !(1..=MAX_ORDER_MONEY_VND).contains(&input.amount_vnd)
         {
             return Err(StorageError::ValidationFailed(
                 "Invalid refund request".into(),
@@ -54,6 +53,21 @@ impl StorageManager {
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|err| map_rusqlite_error(err, "Begin refund"))?;
+        let points_only_sale: bool = tx
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM zero_total_sales WHERE order_id=?1)",
+                [order_id],
+                |row| row.get(0),
+            )
+            .map_err(|err| map_rusqlite_error(err, "Check zero-total refund"))?;
+        if points_only_sale {
+            return Err(StorageError::ValidationFailed(
+                "Đơn 0 ₫ không hoàn tiền; dùng Hủy đơn để trả điểm".into(),
+            ));
+        }
+        if !(1..=MAX_ORDER_MONEY_VND).contains(&input.amount_vnd) {
+            return Err(StorageError::ValidationFailed("Invalid refund request".into()));
+        }
         let prior: Option<(String, String, i64, String)> = tx
             .query_row(
                 "SELECT r.request_hash,r.event_id,r.amount_vnd,x.status FROM refund_actions r
@@ -165,6 +179,7 @@ impl StorageManager {
                 [order_id],
             ).map_err(|err| map_rusqlite_error(err, "Mark order fully refunded"))?;
         }
+        crate::storage::loyalty::record_refund_loyalty(&tx, order_id, &event_id, remaining_after)?;
         tx.commit()
             .map_err(|err| map_rusqlite_error(err, "Commit refund"))?;
         Ok(RefundPaymentResult {

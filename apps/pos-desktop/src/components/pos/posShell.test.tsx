@@ -82,20 +82,13 @@ describe('BrewPOS Interactive Cart, Modifiers & Search UI with SQLite Catalog (B
     expect(screen.getByRole('complementary', { name: 'Giỏ hàng' })).toHaveTextContent('Đen đá');
   });
 
-  it('starts with an empty interactive cart (0 ₫), disabled clear/payment CTAs, and supports minimal card -> customize add + quantity controls + 1->0 remove', async () => {
+  it('hides the order rail until an item is added, keeps Đơn chờ accessible, and supports minimal card -> customize add + quantity controls + 1->0 remove', async () => {
     render(<POSShellPage />);
 
     expect(await screen.findByText('Sẵn sàng bán')).toBeInTheDocument();
     expect(await screen.findByText('Lưu trên máy · 10 nhóm · 55 món')).toBeInTheDocument();
-    expect(screen.getByText('Chưa có món trong đơn')).toBeInTheDocument();
-    expect(screen.getAllByText('0\u00A0₫', { normalizer: (s) => s }).length).toBeGreaterThanOrEqual(
-      1,
-    );
-    expect(screen.getByRole('button', { name: 'Xóa đơn' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: /^Thanh toán/ })).toBeDisabled();
-    expect(
-      screen.getByText(/Lưu đơn & ghi nhận doanh thu trên máy/),
-    ).toBeInTheDocument();
+    expect(screen.queryByRole('complementary', { name: 'Giỏ hàng' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Đơn chờ (0)' })).toBeInTheDocument();
 
     // Select minimal card Đen đá -> opens Customize dialog with Size, Sugar, Ice & Topping options
     const addDenDaBtn = await screen.findByRole('button', { name: 'Chọn món Đen đá' });
@@ -125,8 +118,7 @@ describe('BrewPOS Interactive Cart, Modifiers & Search UI with SQLite Catalog (B
     expect(within(orderPanel).getByText('1 món · Đơn mới')).toBeInTheDocument();
 
     fireEvent.click(decBtn);
-    expect(within(orderPanel).getByText('Chưa có món trong đơn')).toBeInTheDocument();
-    expect(within(orderPanel).getByRole('button', { name: 'Xóa đơn' })).toBeDisabled();
+    expect(screen.queryByRole('complementary', { name: 'Giỏ hàng' })).not.toBeInTheDocument();
   });
 
   it('opens Customize Dialog with SQLite toppings, sugar/ice levels & Vietnamese notes, keeps separate config lines, and supports cancel & edit', async () => {
@@ -141,16 +133,18 @@ describe('BrewPOS Interactive Cart, Modifiers & Search UI with SQLite Catalog (B
     const dialog = screen.getByRole('dialog');
     expect(within(dialog).getByText(/Tùy chỉnh: Trà sữa trân châu đường đen/)).toBeInTheDocument();
 
-    // Cancel without adding
+    // Cancel without adding keeps order rail hidden
     fireEvent.click(within(dialog).getByRole('button', { name: 'Hủy' }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(screen.getByText('Chưa có món trong đơn')).toBeInTheDocument();
+    expect(screen.queryByRole('complementary', { name: 'Giỏ hàng' })).not.toBeInTheDocument();
 
     // Reopen, toggle Trân châu dẻo (+7.000 ₫), set qty = 2, add Vietnamese note
     fireEvent.click(customizeBtn);
     const activeDialog = screen.getByRole('dialog');
+    fireEvent.click(within(activeDialog).getByText('Topping thêm'));
     fireEvent.click(within(activeDialog).getByRole('button', { name: /Trân châu dẻo/ }));
     fireEvent.click(within(activeDialog).getByRole('button', { name: 'Tăng số lượng' }));
+    fireEvent.click(within(activeDialog).getByText('Thêm ghi chú'));
     fireEvent.change(within(activeDialog).getByLabelText(/Ghi chú món/), {
       target: { value: 'Ít đá, 70% đường' },
     });
@@ -165,8 +159,13 @@ describe('BrewPOS Interactive Cart, Modifiers & Search UI with SQLite Catalog (B
     // Also verify selecting 50% đường & 25% đá inside Customize Dialog
     fireEvent.click(customizeBtn);
     const levelDialog = screen.getByRole('dialog');
-    fireEvent.click(within(levelDialog).getByRole('button', { name: '50% đường' }));
-    fireEvent.click(within(levelDialog).getByRole('button', { name: '25% đá' }));
+    const sugar = within(levelDialog).getByRole('combobox', { name: /Mức đường/ }) as HTMLSelectElement;
+    expect(Array.from(sugar.options, option => option.value)).toEqual(['0', '25', '50', '75', '100']);
+    expect(sugar).toHaveValue('100');
+    fireEvent.change(sugar, { target: { value: '61' } });
+    expect(sugar).toHaveValue('100');
+    fireEvent.change(sugar, { target: { value: '50' } });
+    fireEvent.change(within(levelDialog).getByRole('combobox', { name: /Mức đá/ }), { target: { value: '25' } });
     fireEvent.click(within(levelDialog).getByRole('button', { name: /Thêm vào đơn — 40\.000/ }));
 
     const orderPanel = screen.getByRole('complementary', { name: 'Giỏ hàng' });
@@ -204,10 +203,10 @@ describe('BrewPOS Interactive Cart, Modifiers & Search UI with SQLite Catalog (B
     fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Hủy' }));
     expect(within(orderPanel).getByText('Đen đá')).toBeInTheDocument();
 
-    // Confirm clear -> resets cart to 0 while keeping active search "den" and category Cà phê!
+    // Confirm clear -> hides empty order rail while keeping active search "den" and category Cà phê!
     fireEvent.click(within(orderPanel).getByRole('button', { name: 'Xóa đơn' }));
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Xóa tất cả' }));
-    expect(within(orderPanel).getByText('Chưa có món trong đơn')).toBeInTheDocument();
+    expect(screen.queryByRole('complementary', { name: 'Giỏ hàng' })).not.toBeInTheDocument();
     expect(searchInput).toHaveValue('den');
     expect(screen.getByRole('heading', { name: 'Cà phê' })).toBeInTheDocument();
   });

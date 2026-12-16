@@ -4,8 +4,6 @@ import {
   ArrowRight,
   Banknote,
   CheckCircle2,
-  Clock,
-  Coffee,
   LogOut,
   Moon,
   RefreshCw,
@@ -25,6 +23,7 @@ import {
 import { parseCashTenderInput } from '../../domain/checkout';
 import { formatVnd } from '../../utils/formatMoney';
 import { Alert, Badge, Button, Input } from '../ui';
+import { BrewPosLogo } from '../ui/BrewPosLogo';
 import './shiftOpening.css';
 
 export interface ShiftOpeningGateProps {
@@ -194,6 +193,7 @@ export function ShiftOpeningGate({
   const [customStartHm, setCustomStartHm] = useState('08:00');
   const [customEndHm, setCustomEndHm] = useState('16:00');
   const [openingCashRaw, setOpeningCashRaw] = useState('');
+  const [showOpeningNote, setShowOpeningNote] = useState(false);
   const [openingNote, setOpeningNote] = useState('');
   const openKeyRef = useRef(createClientSaveKey());
 
@@ -367,11 +367,9 @@ export function ShiftOpeningGate({
       <div className="shift-gate-frame">
         <header className="shift-gate-header">
           <div className="shift-gate-brand">
-            <span className="shift-gate-brand__mark" aria-hidden="true">
-              <Coffee size={20} strokeWidth={1.75} />
-            </span>
+            <BrewPosLogo size={36} />
             <span className="shift-gate-brand__name" translate="no">
-              Brew<span className="shift-gate-brand__pill">POS</span>
+              BrewPOS
             </span>
           </div>
 
@@ -637,15 +635,12 @@ export function ShiftOpeningGate({
               <div className="shift-gate-heading">
                 <div>
                   <h1 id="shift-gate-title">Kiểm tra và mở ca làm việc</h1>
-                  <p>
-                    Chọn ca làm, đếm tiền mặt thực có trong két và xác nhận trước khi bắt đầu bán hàng.
-                  </p>
                 </div>
                 <Badge variant="neutral">Chưa có ca mở</Badge>
               </div>
 
               <div className="shift-gate-section">
-                <div className="shift-gate-section__label">1. Chọn ca làm việc</div>
+                <div className="shift-gate-section__label">Ca làm việc</div>
                 <div className="shift-gate-presets" role="radiogroup" aria-label="Chọn ca làm việc">
                   {SHIFT_PRESETS.map((preset) => {
                     const selected = shiftType === preset.code;
@@ -716,12 +711,12 @@ export function ShiftOpeningGate({
               </div>
 
               <div className="shift-gate-section">
-                <div className="shift-gate-section__label">2. Kiểm đếm tiền quỹ đầu ca</div>
+                <div className="shift-gate-section__label">Quỹ tiền mặt đầu ca</div>
 
                 {context.last_closed_shift ? (
                   <div className="shift-gate-reference">
                     <div className="shift-gate-reference__head">
-                      <span>Mốc chốt ca trước (chỉ để tham khảo)</span>
+                      <span>Mốc chốt ca trước</span>
                       <strong className="tabular-nums">
                         {formatVnd(context.last_closed_shift.counted_cash_vnd)}
                       </strong>
@@ -758,37 +753,43 @@ export function ShiftOpeningGate({
                       openKeyRef.current = createClientSaveKey();
                       setFormError(null);
                     }}
-                    helperText="Số nguyên VND >= 0. Không cộng tiền ngân hàng."
+                    helperText="Chỉ đếm tiền mặt, kể cả khi két trống (0 ₫)."
                     required
                   />
 
-                  <Input
-                    id="opening-note-input"
-                    label={
-                      openingHasVariance
-                        ? 'Lý do chênh lệch đầu ca (bắt buộc)'
-                        : 'Ghi chú mở ca (tùy chọn)'
-                    }
-                    value={openingNote}
-                    maxLength={240}
-                    disabled={submitting}
-                    required={openingHasVariance}
-                    placeholder={
-                      openingHasVariance
-                        ? 'Ví dụ: Chủ quán rút 300.000 ₫ đầu ngày…'
-                        : 'Ví dụ: Đủ tiền lẻ 10k, 20k…'
-                    }
-                    helperText={
-                      openingHasVariance
-                        ? 'Bắt buộc khi lệch so với mốc ca trước.'
-                        : 'Lưu nguyên văn vào sổ ca trên máy.'
-                    }
-                    onChange={(e) => {
-                      setOpeningNote(e.target.value);
-                      openKeyRef.current = createClientSaveKey();
-                      setFormError(null);
-                    }}
-                  />
+                  {openingHasVariance || showOpeningNote || openingNote.length > 0 ? (
+                    <Input
+                      id="opening-note-input"
+                      label={
+                        openingHasVariance
+                          ? 'Lý do chênh lệch đầu ca (bắt buộc)'
+                          : 'Ghi chú mở ca (tùy chọn)'
+                      }
+                      value={openingNote}
+                      maxLength={240}
+                      disabled={submitting}
+                      required={openingHasVariance}
+                      placeholder={
+                        openingHasVariance
+                          ? 'Ví dụ: Chủ quán rút 300.000 ₫ đầu ngày…'
+                          : 'Ví dụ: Đủ tiền lẻ 10k, 20k…'
+                      }
+                      helperText={
+                        openingHasVariance
+                          ? 'Bắt buộc khi lệch so với mốc ca trước.'
+                          : 'Lưu nguyên văn vào sổ ca trên máy.'
+                      }
+                      onChange={(e) => {
+                        setOpeningNote(e.target.value);
+                        openKeyRef.current = createClientSaveKey();
+                        setFormError(null);
+                      }}
+                    />
+                  ) : (
+                    <Button type="button" variant="ghost" disabled={submitting} onClick={() => setShowOpeningNote(true)}>
+                      Thêm ghi chú mở ca
+                    </Button>
+                  )}
                 </div>
 
                 {parsedOpeningVnd !== null && referenceVnd !== null && (
@@ -817,11 +818,8 @@ export function ShiftOpeningGate({
                 )}
               </div>
 
-              <div className="shift-gate-review" aria-label="Tóm tắt trước khi mở ca">
-                <div className="shift-gate-review__title">
-                  <Clock size={15} strokeWidth={1.75} aria-hidden="true" />
-                  <span>Xác nhận thông tin mở ca (giờ mở thực tế được ghi tự động khi xác nhận)</span>
-                </div>
+              <details className="shift-gate-review">
+                <summary>Xem tóm tắt mở ca</summary>
                 <dl className="shift-gate-summary-grid">
                   <div>
                     <dt>Người trực chính</dt>
@@ -853,14 +851,11 @@ export function ShiftOpeningGate({
                     </dd>
                   </div>
                 </dl>
-              </div>
+              </details>
 
               {formError && <Alert variant="error" title="Không thể mở ca" message={formError} />}
 
               <div className="shift-gate-actions">
-                <Button type="button" variant="secondary" onClick={onLogout} disabled={submitting}>
-                  Đăng xuất
-                </Button>
                 {context.current_staff.role === 'ADMIN' && (
                   <Button
                     type="button"

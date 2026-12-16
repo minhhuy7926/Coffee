@@ -3,9 +3,11 @@ import { CircleAlert, FileText, Printer, RefreshCw } from 'lucide-react';
 import { createClientSaveKey } from '../../data/orders';
 import {
   dispatchPrintJob,
+  exportReceiptPdf,
   getReceiptPreview,
   listPrintJobs,
   listWindowsPrinters,
+  PDF_PRINTER_OPTION,
   requestReceiptReprint,
   type PrintJobDto,
   type SystemPrinterDto,
@@ -13,6 +15,17 @@ import {
 import { Alert, Badge, Button, Dialog, EmptyState, type BadgeVariant } from '../ui';
 
 const SAVED_PRINTER_KEY = 'brewpos_selected_printer';
+
+/** OneNote, Print to PDF, XPS and Fax are Windows' built-in virtual printers, not receipt printers. */
+function isVirtualPrinter(name: string): boolean {
+  const lower = name.toLowerCase();
+  return (
+    lower.includes('onenote') ||
+    lower.includes('pdf') ||
+    lower.includes('xps') ||
+    lower === 'fax'
+  );
+}
 
 export interface PrintQueueDialogProps {
   readonly open: boolean;
@@ -64,13 +77,15 @@ export function PrintQueueDialog({ open, onClose }: PrintQueueDialogProps) {
       setJobs(nextJobs);
       setPrinters(nextPrinters);
       setSelectedPrinter((prev) => {
-        if (prev && nextPrinters.some((p) => p.name === prev)) return prev;
-        const pdfOrDefault =
-          nextPrinters.find((p) => p.is_default)?.name ??
-          nextPrinters.find((p) => p.name.toLowerCase().includes('pdf'))?.name ??
-          nextPrinters[0]?.name ??
-          prev;
-        return pdfOrDefault;
+        if (prev === PDF_PRINTER_OPTION) return prev;
+        if (prev && nextPrinters.some((p) => p.name === prev && !isVirtualPrinter(p.name))) return prev;
+        // Use a real receipt printer if one is installed, otherwise save bills as PDF files.
+        const realPrinters = nextPrinters.filter((p) => !isVirtualPrinter(p.name));
+        return (
+          realPrinters.find((p) => p.is_default)?.name ??
+          realPrinters[0]?.name ??
+          PDF_PRINTER_OPTION
+        );
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Không thể tải hàng đợi in.');
@@ -105,6 +120,20 @@ export function PrintQueueDialog({ open, onClose }: PrintQueueDialogProps) {
 
   const handlePrintNow = (job: PrintJobDto) => {
     if (busy) return;
+    if (selectedPrinter === PDF_PRINTER_OPTION) {
+      setBusy(true);
+      setError(null);
+      setNotice(null);
+      void exportReceiptPdf(job.print_job_id)
+        .then(async (result) => {
+          if (result.job) setSelected(result.job);
+          setNotice(`Đã lưu hóa đơn PDF và mở file: ${result.pdf_path ?? ''}`);
+          await refresh();
+        })
+        .catch((err) => setError(err instanceof Error ? err.message : 'Không tạo được file PDF.'))
+        .finally(() => setBusy(false));
+      return;
+    }
     if (!selectedPrinter.trim()) {
       setError('Vui lòng chọn máy in Windows trước khi in (có thể chọn Microsoft Print to PDF để in thử).');
       return;
@@ -149,35 +178,29 @@ export function PrintQueueDialog({ open, onClose }: PrintQueueDialogProps) {
       open={open}
       onClose={onClose}
       title="In hóa đơn & Hàng đợi in"
-      description="Chọn máy in Windows (58 mm / 80 mm) hoặc Microsoft Print to PDF để in thử."
+      description="Chưa có máy in thì chọn “Lưu file PDF”: bấm In hóa đơn sẽ tạo file PDF và mở ra."
       busy={busy}
       className="pos-print-dialog"
     >
       <div className="pos-print">
-        <Alert
-          variant="info"
-          title="Hỗ trợ máy in nhiệt Windows & in thử PDF"
-          message="Chưa có máy in nhiệt? Hãy chọn Microsoft Print to PDF để lưu hóa đơn ra file PDF và kiểm tra trực tiếp bố cục 58 mm / 80 mm."
-        />
         {notice && <Alert variant="success" title="In hóa đơn" message={notice} />}
         {error && <Alert variant="error" title="Không thể hoàn tất" message={error} />}
 
         <div className="pos-print__toolbar">
-          <label htmlFor="windows-printer-select">Máy in Windows:</label>
+          <label htmlFor="windows-printer-select">In ra:</label>
           <select
             id="windows-printer-select"
             value={selectedPrinter}
             onChange={(event) => handleSelectPrinter(event.target.value)}
           >
-            {printers.length === 0 ? (
-              <option value="">Không tìm thấy máy in Windows</option>
-            ) : (
-              printers.map((p) => (
+            <option value={PDF_PRINTER_OPTION}>Lưu file PDF (chưa có máy in)</option>
+            {printers
+              .filter((p) => !isVirtualPrinter(p.name))
+              .map((p) => (
                 <option key={p.name} value={p.name}>
                   {p.name}{p.is_default ? ' (Mặc định)' : ''}
                 </option>
-              ))
-            )}
+              ))}
           </select>
           <Button
             variant="ghost"

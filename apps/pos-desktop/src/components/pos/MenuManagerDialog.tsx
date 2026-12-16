@@ -1,7 +1,20 @@
-import { useMemo, useState, type FormEvent } from 'react';
-import { Ban, CheckCircle2, EyeOff, Pencil, Plus, Save, Search } from 'lucide-react';
+import { useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import {
+  Ban,
+  CheckCircle2,
+  EyeOff,
+  ImagePlus,
+  Pencil,
+  Plus,
+  RotateCcw,
+  Save,
+  Search,
+} from 'lucide-react';
 import {
   createCatalogProductInSqlite,
+  isSafeCustomImageDataUrl,
+  readAndCompressProductImage,
+  resolveProductImageUrl,
   updateCatalogProductInSqlite,
   type MenuCategory,
   type MenuItem,
@@ -9,12 +22,108 @@ import {
 import { formatVnd } from '../../utils/formatMoney';
 import { Alert, Badge, Button, Dialog, EmptyState, Input } from '../ui';
 
+function safeResolveImageUrl(rawPath: string | undefined, fallbackSrc?: string): string {
+  if (rawPath) {
+    try {
+      return resolveProductImageUrl(rawPath);
+    } catch {
+      // Fall back to existing resolved URL or bundled default image
+    }
+  }
+  return fallbackSrc || '/photodata/images/coffee/den_da.jpg';
+}
+
 export interface MenuManagerDialogProps {
   readonly open: boolean;
   readonly categories: readonly MenuCategory[];
   readonly items: readonly MenuItem[];
   readonly onClose: () => void;
   readonly onCatalogChanged: () => void;
+}
+
+interface ProductImageFieldProps {
+  readonly inputId: string;
+  readonly label: string;
+  readonly previewSrc: string;
+  readonly buttonLabel: string;
+  readonly hasCustomImage: boolean;
+  readonly resetLabel: string;
+  readonly disabled: boolean;
+  readonly onFileSelected: (file: File) => void;
+  readonly onReset: () => void;
+}
+
+function ProductImageField({
+  inputId,
+  label,
+  previewSrc,
+  buttonLabel,
+  hasCustomImage,
+  resetLabel,
+  disabled,
+  onFileSelected,
+  onReset,
+}: ProductImageFieldProps) {
+  const inputRef = useRef<HTMLInputElement | null>(null);
+
+  const handleFileChange = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (file) {
+      onFileSelected(file);
+    }
+  };
+
+  return (
+    <div className="pos-dialog-select-group">
+      <label htmlFor={inputId} className="pos-dialog-select-label">
+        {label}
+      </label>
+      <div className="pos-menu-image-field">
+        <div className="pos-menu-image-field__preview">
+          <img src={previewSrc} alt="Xem trước ảnh món" className="pos-menu-image-field__img" />
+        </div>
+        <div className="pos-menu-image-field__controls">
+          <input
+            ref={inputRef}
+            id={inputId}
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+            disabled={disabled}
+            onChange={handleFileChange}
+            className="pos-sr-only"
+          />
+          <div className="pos-dialog-card__actions">
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              disabled={disabled}
+              leadingIcon={<ImagePlus size={16} strokeWidth={1.75} aria-hidden="true" />}
+              onClick={() => inputRef.current?.click()}
+            >
+              {buttonLabel}
+            </Button>
+            {hasCustomImage && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={disabled}
+                leadingIcon={<RotateCcw size={16} strokeWidth={1.75} aria-hidden="true" />}
+                onClick={onReset}
+              >
+                {resetLabel}
+              </Button>
+            )}
+          </div>
+          <p className="pos-menu-image-field__hint">
+            Hỗ trợ JPG, PNG, WebP (dưới 5 MB). Tự tối ưu 360×360 lưu offline.
+          </p>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 export function MenuManagerDialog({
@@ -31,10 +140,16 @@ export function MenuManagerDialog({
   const [editName, setEditName] = useState('');
   const [editPrice, setEditPrice] = useState('');
   const [editCategoryId, setEditCategoryId] = useState('');
+  const [editImagePath, setEditImagePath] = useState('');
 
   const [newCategoryId, setNewCategoryId] = useState(categories[0]?.id ?? 'coffee');
   const [newName, setNewName] = useState('');
   const [newPrice, setNewPrice] = useState('');
+  const [newImageDataUrl, setNewImageDataUrl] = useState<string | null>(null);
+  const [newImageSize, setNewImageSize] = useState<{ width: number; height: number }>({
+    width: 640,
+    height: 640,
+  });
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -64,8 +179,28 @@ export function MenuManagerDialog({
     setEditName(item.name);
     setEditPrice(String(item.priceVnd));
     setEditCategoryId(item.categoryId);
+    setEditImagePath(item.rawImagePath || 'images/coffee/den_da.jpg');
     setError(null);
     setNotice(null);
+  };
+
+  const handleSelectImageFile = async (file: File, target: 'create' | 'edit') => {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const processed = await readAndCompressProductImage(file);
+      if (target === 'create') {
+        setNewImageDataUrl(processed.dataUrl);
+        setNewImageSize({ width: processed.width, height: processed.height });
+      } else {
+        setEditImagePath(processed.dataUrl);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Không thể xử lý hình ảnh đã chọn.');
+    } finally {
+      setBusy(false);
+    }
   };
 
   const handleSaveEdit = (item: MenuItem) => {
@@ -83,7 +218,7 @@ export function MenuManagerDialog({
       name: editName.trim(),
       base_price_vnd: parsedPrice,
       currency: 'VND',
-      image_path: item.rawImagePath || 'images/coffee/den_da.jpg',
+      image_path: editImagePath || item.rawImagePath || 'images/coffee/den_da.jpg',
       is_active: true,
       is_available: item.isAvailable !== false,
     })
@@ -160,6 +295,7 @@ export function MenuManagerDialog({
       items[0]?.rawImagePath ||
       'images/coffee/den_da.jpg';
     const productId = `custom_${Date.now()}`;
+    const hasUploadedImage = Boolean(newImageDataUrl);
 
     setBusy(true);
     setError(null);
@@ -170,10 +306,10 @@ export function MenuManagerDialog({
       name: newName.trim(),
       base_price_vnd: parsedPrice,
       currency: 'VND',
-      image_path: sampleImage,
-      image_width: 640,
-      image_height: 640,
-      image_source: 'pos_custom',
+      image_path: newImageDataUrl || sampleImage,
+      image_width: hasUploadedImage ? newImageSize.width : 640,
+      image_height: hasUploadedImage ? newImageSize.height : 640,
+      image_source: hasUploadedImage ? 'pos_upload' : 'pos_custom',
       ai_generated: false,
       is_active: true,
       is_available: true,
@@ -183,12 +319,22 @@ export function MenuManagerDialog({
         setNotice(`Đã thêm món "${newName.trim()}" (${formatVnd(parsedPrice)}) vào thực đơn.`);
         setNewName('');
         setNewPrice('');
+        setNewImageDataUrl(null);
+        setNewImageSize({ width: 640, height: 640 });
         setTab('list');
         onCatalogChanged();
       })
       .catch((err) => setError(err instanceof Error ? err.message : 'Không thể thêm món mới.'))
       .finally(() => setBusy(false));
   };
+
+  const defaultCreateImageRaw =
+    items.find((i) => i.categoryId === (newCategoryId || categories[0]?.id) && i.rawImagePath)
+      ?.rawImagePath ||
+    items[0]?.rawImagePath ||
+    'images/coffee/den_da.jpg';
+  const createPreviewSrc =
+    newImageDataUrl || safeResolveImageUrl(defaultCreateImageRaw, items[0]?.imageSrc);
 
   return (
     <Dialog
@@ -272,6 +418,20 @@ export function MenuManagerDialog({
               placeholder="Ví dụ: 35000…"
               required
             />
+            <ProductImageField
+              inputId="new-product-image"
+              label="Hình ảnh sản phẩm"
+              previewSrc={createPreviewSrc}
+              buttonLabel={newImageDataUrl ? 'Chọn ảnh khác' : 'Chọn ảnh…'}
+              hasCustomImage={Boolean(newImageDataUrl)}
+              resetLabel="Dùng ảnh mặc định"
+              disabled={busy}
+              onFileSelected={(file) => void handleSelectImageFile(file, 'create')}
+              onReset={() => {
+                setNewImageDataUrl(null);
+                setNewImageSize({ width: 640, height: 640 });
+              }}
+            />
             <Button
               type="submit"
               variant="primary"
@@ -333,6 +493,25 @@ export function MenuManagerDialog({
                             disabled={busy}
                             onChange={(e) => setEditPrice(e.target.value)}
                           />
+                          <ProductImageField
+                            inputId={`edit-product-image-${item.id}`}
+                            label="Hình ảnh sản phẩm"
+                            previewSrc={safeResolveImageUrl(
+                              editImagePath || item.rawImagePath || 'images/coffee/den_da.jpg',
+                              item.imageSrc,
+                            )}
+                            buttonLabel="Đổi ảnh"
+                            hasCustomImage={
+                              isSafeCustomImageDataUrl(editImagePath) ||
+                              editImagePath !== (item.rawImagePath || 'images/coffee/den_da.jpg')
+                            }
+                            resetLabel="Khôi phục ảnh gốc"
+                            disabled={busy}
+                            onFileSelected={(file) => void handleSelectImageFile(file, 'edit')}
+                            onReset={() =>
+                              setEditImagePath(item.rawImagePath || 'images/coffee/den_da.jpg')
+                            }
+                          />
                           <div className="pos-dialog-card__actions">
                             <Button
                               variant="primary"
@@ -352,14 +531,24 @@ export function MenuManagerDialog({
                         </div>
                       ) : (
                         <div className="pos-dialog-card--row pos-dialog-toolbar">
-                          <div>
-                            <div className="pos-dialog-card__title">
-                              <span>{item.name}</span>
-                              {isSoldOut && <Badge variant="warning">Hết hàng</Badge>}
-                            </div>
-                            <div className="pos-dialog-card__meta">
-                              {item.categoryName} ·{' '}
-                              <strong className="tabular-nums">{formatVnd(item.priceVnd)}</strong>
+                          <div className="pos-menu-list-item-main">
+                            <img
+                              src={
+                                item.imageSrc ||
+                                safeResolveImageUrl(item.rawImagePath || 'images/coffee/den_da.jpg')
+                              }
+                              alt={item.name}
+                              className="pos-menu-list-thumb"
+                            />
+                            <div>
+                              <div className="pos-dialog-card__title">
+                                <span>{item.name}</span>
+                                {isSoldOut && <Badge variant="warning">Hết hàng</Badge>}
+                              </div>
+                              <div className="pos-dialog-card__meta">
+                                {item.categoryName} ·{' '}
+                                <strong className="tabular-nums">{formatVnd(item.priceVnd)}</strong>
+                              </div>
                             </div>
                           </div>
                           <div className="pos-dialog-card__actions">

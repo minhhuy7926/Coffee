@@ -23,8 +23,10 @@ export function OrderItem({ line, onIncrement, onDecrement, onEdit, onRemove }: 
 
   const modifierSummary = [
     line.size ? line.size.label : '',
-    ...line.modifiers.map((mod) =>
-      mod.priceVnd > 0 ? `${mod.name} (+${formatVnd(mod.priceVnd)})` : mod.name,
+    ...line.modifiers.filter(mod => mod.id !== 'sugar_100' && mod.id !== 'ice_100').map((mod) =>
+      mod.priceVnd > 0
+        ? `${mod.name}${(mod.quantity ?? 1) > 1 ? ` ×${mod.quantity}` : ''} (+${formatVnd(mod.priceVnd * (mod.quantity ?? 1))})`
+        : mod.name,
     ),
   ]
     .filter(Boolean)
@@ -54,9 +56,9 @@ export function OrderItem({ line, onIncrement, onDecrement, onEdit, onRemove }: 
             <p className="pos-order-item__name" title={line.productName}>
               {line.productName}
             </p>
-            <div className="pos-order-item__unit-price">
+            {line.quantity > 1 && <div className="pos-order-item__unit-price">
               {formatVnd(unitPriceVnd)} × {line.quantity}
-            </div>
+            </div>}
             {modifierSummary && (
               <div className="pos-order-item__modifiers" title={modifierSummary}>
                 {modifierSummary}

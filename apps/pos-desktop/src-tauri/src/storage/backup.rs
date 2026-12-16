@@ -2,7 +2,8 @@ use crate::storage::cloud_backup::{
     CLOUD_BACKUP_LAST_ERROR_KEY, CLOUD_BACKUP_LAST_ID_KEY, CLOUD_BACKUP_STATUS_KEY,
 };
 use crate::storage::encrypted_backup::{
-    check_backup_passphrase, decrypt_backup_to_new_database, encrypt_verified_backup,
+    check_backup_passphrase, clear_persisted_passphrase, decrypt_backup_to_new_database,
+    encrypt_verified_backup, has_persisted_passphrase, save_persisted_passphrase,
     validate_passphrase, EncryptedBackupArtifact,
 };
 use crate::storage::error::{map_rusqlite_error, StorageError};
@@ -32,6 +33,7 @@ const ENCRYPTED_SHA_KEY_PREFIX: &str = "backup_encrypted_sha_";
 #[derive(Debug, Clone, Serialize)]
 pub struct BackupEncryptionStatus {
     pub armed_for_this_launch: bool,
+    pub persisted_on_device: bool,
     pub status: String,
     pub last_encrypted_backup_id: Option<String>,
     pub last_error: Option<String>,
@@ -83,6 +85,29 @@ pub struct EncryptedRestorePreview {
     pub ledger_amount_vnd: i64,
     pub outbox_count: i64,
     pub source_sha256: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct BackupEntrySummary {
+    pub backup_id: String,
+    pub manifest_path: String,
+    pub database_path: String,
+    pub created_at: String,
+    pub size_bytes: u64,
+}
+
+fn normalize_display_path(path: &Path) -> String {
+    let raw = path.to_string_lossy();
+    #[cfg(windows)]
+    {
+        if let Some(unc) = raw.strip_prefix(r"\\?\UNC\") {
+            return format!(r"\\{unc}");
+        }
+        if let Some(stripped) = raw.strip_prefix(r"\\?\") {
+            return stripped.to_string();
+        }
+    }
+    raw.into_owned()
 }
 
 fn io_error(context: &str, err: impl std::fmt::Display) -> StorageError {
@@ -233,6 +258,7 @@ impl StorageManager {
             .is_some();
         Ok(BackupEncryptionStatus {
             armed_for_this_launch: armed,
+            persisted_on_device: has_persisted_passphrase(self.db_path()),
             status: self
                 .get_metadata(ENCRYPTION_STATUS_KEY)?
                 .unwrap_or_else(|| "PASSPHRASE_REQUIRED".into()),
@@ -310,6 +336,7 @@ impl StorageManager {
                 }
             }
         }
+        save_persisted_passphrase(self.db_path(), passphrase)?;
         *self
             .backup_passphrase
             .lock()
@@ -327,6 +354,7 @@ impl StorageManager {
             .backup_passphrase
             .lock()
             .map_err(|_| StorageError::LockPoisoned)? = None;
+        clear_persisted_passphrase(self.db_path())?;
         self.backup_encryption_status(session_token)
     }
 
@@ -478,7 +506,23 @@ impl StorageManager {
             .backup_lock
             .lock()
             .map_err(|_| StorageError::LockPoisoned)?;
-        let destination = fs::canonicalize(directory)
+        let raw_dir = directory.to_string_lossy().trim().to_string();
+        if raw_dir.is_empty() {
+            return Err(StorageError::ValidationFailed(
+                "Backup destination must be a directory".into(),
+            ));
+        }
+        let requested_path = Path::new(&raw_dir);
+        if requested_path.exists() && !requested_path.is_dir() {
+            return Err(StorageError::ValidationFailed(
+                "Backup destination must be a directory".into(),
+            ));
+        }
+        if !requested_path.exists() {
+            fs::create_dir_all(requested_path)
+                .map_err(|e| io_error("Backup destination unavailable", e))?;
+        }
+        let destination = fs::canonicalize(requested_path)
             .map_err(|e| io_error("Backup destination unavailable", e))?;
         if !destination.is_dir() {
             return Err(StorageError::ValidationFailed(
@@ -497,11 +541,11 @@ impl StorageManager {
         let probe = destination.join(format!(".brewpos-probe-{}", Uuid::new_v4()));
         create_private_file(&probe, "Backup destination not writable")?;
         fs::remove_file(&probe).map_err(|e| io_error("Remove backup probe", e))?;
-        let changed =
-            self.get_metadata(DEST_KEY)?.as_deref() != Some(destination.to_string_lossy().as_ref());
+        let display_destination = normalize_display_path(&destination);
+        let changed = self.get_metadata(DEST_KEY)?.as_deref() != Some(display_destination.as_str());
         if changed {
             self.write_backup_metadata(&[
-                (DEST_KEY, destination.to_string_lossy().as_ref()),
+                (DEST_KEY, display_destination.as_str()),
                 (STATUS_KEY, "CONFIGURED_NO_BACKUP"),
                 (LAST_ID_KEY, ""),
                 (LAST_AT_KEY, ""),
@@ -511,8 +555,68 @@ impl StorageManager {
         self.backup_health()
     }
 
+    pub fn list_local_backups(
+        &self,
+        session_token: &str,
+    ) -> Result<Vec<BackupEntrySummary>, StorageError> {
+        self.require_role(session_token, "ADMIN")?;
+        let Some(dest) = self
+            .get_metadata(DEST_KEY)?
+            .filter(|value| !value.trim().is_empty())
+        else {
+            return Ok(Vec::new());
+        };
+        let dir = Path::new(&dest);
+        if !dir.is_dir() {
+            return Ok(Vec::new());
+        }
+        let entries = fs::read_dir(dir).map_err(|e| io_error("List backup directory", e))?;
+        let mut items = Vec::new();
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            let Some(file_name) = path.file_name().and_then(|value| value.to_str()) else {
+                continue;
+            };
+            if !file_name.starts_with("brewpos-") || !file_name.ends_with(".json") {
+                continue;
+            }
+            let Ok(raw_manifest) = fs::read_to_string(&path) else {
+                continue;
+            };
+            let Ok(manifest) = serde_json::from_str::<BackupManifest>(&raw_manifest) else {
+                continue;
+            };
+            if manifest.file_name.trim().is_empty()
+                || manifest.file_name.contains("..")
+                || manifest.file_name.contains('/')
+                || manifest.file_name.contains('\\')
+            {
+                continue;
+            }
+            let database_file = dir.join(&manifest.file_name);
+            if !database_file.is_file() {
+                continue;
+            }
+            items.push(BackupEntrySummary {
+                backup_id: manifest.backup_id,
+                manifest_path: normalize_display_path(&path),
+                database_path: normalize_display_path(&database_file),
+                created_at: manifest.created_at,
+                size_bytes: manifest.bytes,
+            });
+        }
+        items.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+        Ok(items)
+    }
+
     pub fn backup_health(&self) -> Result<BackupHealth, StorageError> {
-        let destination = self.get_metadata(DEST_KEY)?;
+        let destination = self
+            .get_metadata(DEST_KEY)?
+            .filter(|value| !value.trim().is_empty())
+            .map(|value| normalize_display_path(Path::new(&value)));
         let last_backup_at = self
             .get_metadata(LAST_AT_KEY)?
             .filter(|value| !value.is_empty());

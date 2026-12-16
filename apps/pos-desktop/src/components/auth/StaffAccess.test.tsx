@@ -43,6 +43,8 @@ describe('BP-13 staff access UI (Admin + Staff strong password login)', () => {
     const onAuthenticated = vi.fn();
     render(<StaffAccess onAuthenticated={onAuthenticated} />);
 
+    expect(await screen.findByRole('tab', { name: /Nhân viên/ })).toHaveAttribute('aria-selected', 'true');
+    fireEvent.click(screen.getByRole('tab', { name: /Quản trị viên/ }));
     const username = await screen.findByLabelText(/Tên đăng nhập/);
     const password = screen.getByLabelText(/^Mật khẩu/);
     expect(username).toHaveValue('');
@@ -85,6 +87,7 @@ describe('BP-13 staff access UI (Admin + Staff strong password login)', () => {
     const onAuthenticated = vi.fn();
     render(<StaffAccess onAuthenticated={onAuthenticated} />);
 
+    fireEvent.click(await screen.findByRole('tab', { name: /Quản trị viên/ }));
     fireEvent.change(await screen.findByLabelText(/Tên đăng nhập/), {
       target: { value: 'staff01' },
     });

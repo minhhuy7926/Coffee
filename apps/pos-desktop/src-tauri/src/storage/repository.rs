@@ -30,6 +30,7 @@ pub struct StorageManager {
     pub(crate) backup_lock: Mutex<()>,
     pub(crate) backup_passphrase: Mutex<Option<Zeroizing<String>>>,
     pub(crate) backup_upload_in_flight: AtomicBool,
+    pub(crate) loyalty_refresh_lock: tauri::async_runtime::Mutex<()>,
     pub(crate) sync_in_flight: AtomicBool,
     pub(crate) sync_rerun_requested: AtomicBool,
     pub(crate) menu_pull_in_flight: AtomicBool,
@@ -77,6 +78,7 @@ impl StorageManager {
             backup_lock: Mutex::new(()),
             backup_passphrase: Mutex::new(None),
             backup_upload_in_flight: AtomicBool::new(false),
+            loyalty_refresh_lock: Default::default(),
             sync_in_flight: AtomicBool::new(false),
             sync_rerun_requested: AtomicBool::new(false),
             menu_pull_in_flight: AtomicBool::new(false),
@@ -87,6 +89,17 @@ impl StorageManager {
         manager.recover_inflight_print_jobs()?;
         if let Err(err) = manager.recover_missing_label_print_jobs() {
             eprintln!("[BrewPOS] Non-fatal label queue recovery warning on startup: {err}");
+        }
+        match crate::storage::encrypted_backup::load_persisted_passphrase(manager.db_path()) {
+            Ok(Some(secret)) => {
+                if let Ok(mut slot) = manager.backup_passphrase.lock() {
+                    *slot = Some(secret);
+                }
+            }
+            Ok(None) => {}
+            Err(err) => {
+                eprintln!("[BREWPOS_BACKUP] Non-fatal persisted passphrase warning on startup: {err}");
+            }
         }
         Ok(manager)
     }

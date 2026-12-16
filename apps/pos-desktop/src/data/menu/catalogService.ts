@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { getActiveSessionToken, handleAuthError } from '../auth/authService';
-import { isSafePhotodataImagePath, resolvePhotodataImageUrl } from './imageResolver';
+import { isSafeProductImagePath, resolveProductImageUrl } from './imageResolver';
 import type { MenuCategory, MenuItem, MenuVariant } from './types';
 
 export interface CatalogVariantDto {
@@ -162,7 +162,7 @@ export function mapCatalogSnapshotToMenu(snapshot: CatalogSnapshotDto): LoadedCa
           `Sản phẩm "${product.name}" không sử dụng đơn vị VND.`,
         );
       }
-      if (!isSafePhotodataImagePath(product.image_path)) {
+      if (!isSafeProductImagePath(product.image_path)) {
         throw new CatalogLoadError(
           'INVALID_IMAGE_PATH',
           `Sản phẩm "${product.name}" có đường dẫn ảnh không hợp lệ ("${product.image_path}").`,
@@ -178,7 +178,7 @@ export function mapCatalogSnapshotToMenu(snapshot: CatalogSnapshotDto): LoadedCa
         priceVnd: product.base_price_vnd,
         currency: 'VND',
         rawImagePath: product.image_path,
-        imageSrc: resolvePhotodataImageUrl(product.image_path),
+        imageSrc: resolveProductImageUrl(product.image_path),
         imageWidth: product.image_width,
         imageHeight: product.image_height,
         imageSource: product.image_source,

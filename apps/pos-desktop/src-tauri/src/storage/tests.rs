@@ -3489,6 +3489,16 @@ fn sepay_rbac_and_end_to_end_verification_commits_only_on_real_bank_match() {
     // Create two orders: ORD-0001 (30.000 VND) and ORD-0002 (30.000 VND)
     let order1 = save_cash_test_order(&manager, "sepay-ord-1");
     let order2 = save_cash_test_order(&manager, "sepay-ord-2");
+    {
+        let conn = manager.conn.lock().expect("db lock");
+        conn.execute("INSERT INTO loyalty_rule_cache(rule_version,earn_unit_vnd,point_value_vnd,min_redeem_points,max_redeem_percent,expiry_months,is_active) VALUES(1,10000,500,20,100,12,1)",[]).expect("loyalty rule");
+    }
+    let member = manager
+        .loyalty_create_customer("0912345678", None)
+        .expect("loyalty member");
+    manager
+        .loyalty_attach_customer(&order1.order_id, Some(&member.customer_id))
+        .expect("attach member");
     let code1 = order1.order_code.replace('-', "");
     let code2 = order2.order_code.replace('-', "");
 
@@ -3555,6 +3565,14 @@ fn sepay_rbac_and_end_to_end_verification_commits_only_on_real_bank_match() {
     assert!(pending.payment.is_none());
     assert_eq!(
         manager
+            .loyalty_member_card(&member.customer_id)
+            .expect("pending card")
+            .customer
+            .balance,
+        0
+    );
+    assert_eq!(
+        manager
             .get_order_detail(&order1.order_id)
             .unwrap()
             .unwrap()
@@ -3589,6 +3607,14 @@ fn sepay_rbac_and_end_to_end_verification_commits_only_on_real_bank_match() {
     assert_eq!(mismatch.status, "AMOUNT_MISMATCH");
     assert_eq!(mismatch.observed_amount_vnd, Some(25_000));
     assert!(mismatch.payment.is_none());
+    assert_eq!(
+        manager
+            .loyalty_member_card(&member.customer_id)
+            .expect("mismatch card")
+            .customer
+            .balance,
+        0
+    );
     assert_eq!(
         manager
             .get_order_detail(&order1.order_id)
@@ -3626,6 +3652,11 @@ fn sepay_rbac_and_end_to_end_verification_commits_only_on_real_bank_match() {
     assert_eq!(confirmed.matched_reference.as_deref(), Some("SEPAY:49682"));
     let payment = confirmed.payment.expect("committed payment");
     assert_eq!(payment.amount_vnd, 30_000);
+    let card = manager
+        .loyalty_member_card(&member.customer_id)
+        .expect("confirmed card");
+    assert_eq!(card.customer.balance, 3);
+    assert_eq!(card.entries.len(), 1);
     assert_eq!(
         manager
             .get_order_detail(&order1.order_id)
@@ -3669,6 +3700,45 @@ fn sepay_rbac_and_end_to_end_verification_commits_only_on_real_bank_match() {
             .status,
         OrderStatus::Open
     );
+
+    let confirmed_again =
+        tauri::async_runtime::block_on(manager.verify_sepay_qr_payment_with_endpoint(
+            &staff.session_token,
+            VerifySepayQrInput {
+                order_id: order1.order_id.clone(),
+                expected_revision: order1.revision,
+            },
+            &endpoint,
+        ))
+        .expect("idempotent confirmed lookup");
+    assert_eq!(confirmed_again.status, "CONFIRMED");
+    assert_eq!(
+        manager
+            .loyalty_member_card(&member.customer_id)
+            .expect("replayed card")
+            .entries
+            .len(),
+        1
+    );
+    let cancelled = save_cash_test_order(&manager, "sepay-late-cancel");
+    manager
+        .transition_order_status(
+            &cancelled.order_id,
+            OrderStatus::Cancelled,
+            Some(cancelled.revision),
+        )
+        .expect("cancel order");
+    assert!(matches!(
+        tauri::async_runtime::block_on(manager.verify_sepay_qr_payment_with_endpoint(
+            &staff.session_token,
+            VerifySepayQrInput {
+                order_id: cancelled.order_id.clone(),
+                expected_revision: cancelled.revision
+            },
+            &endpoint,
+        )),
+        Err(StorageError::InvalidStateTransition { .. })
+    ));
 
     server.join().expect("mock sepay thread join");
 
@@ -4278,6 +4348,33 @@ fn p0_migration_v13_preserves_v12_shifts_and_enforces_session_staff_midnight_var
     assert_eq!(closed.closed_by_staff_id.as_deref(), Some("cashier02"));
     assert_eq!(closed.closed_by_name_snapshot, "Thu ngân B");
     assert!(closed.needs_admin_review);
+
+    // Owner 16/12/2026: Admin approves the variance; staff cannot, and the closed row stays immutable.
+    assert!(matches!(
+        manager.approve_shift_review(&staff2.session_token, &closed.shift_id),
+        Err(StorageError::Unauthorized(_))
+    ));
+    let reviewed = manager
+        .approve_shift_review(&admin.session_token, &closed.shift_id)
+        .expect("admin approves shift review");
+    assert!(!reviewed.needs_admin_review);
+    assert!(reviewed.reviewed_at.is_some());
+    assert_eq!(reviewed.counted_cash_vnd, closed.counted_cash_vnd);
+    assert_eq!(reviewed.variance_vnd, closed.variance_vnd);
+    let again = manager
+        .approve_shift_review(&admin.session_token, &closed.shift_id)
+        .expect("second approval is a no-op");
+    assert_eq!(again.reviewed_at, reviewed.reviewed_at);
+    let ctx = manager
+        .get_shift_opening_context(&admin.session_token)
+        .expect("admin context");
+    let listed = ctx
+        .recent_shifts
+        .iter()
+        .find(|s| s.shift_id == closed.shift_id)
+        .expect("reviewed shift listed");
+    assert!(!listed.needs_admin_review);
+    assert!(listed.reviewed_by_name.is_some());
 }
 
 #[test]
@@ -6659,7 +6756,6 @@ fn slice_1c_migration_v13_to_v14_preserves_orders_payments_and_adds_tables_and_l
     assert!(diag.integrity_ok);
     assert_eq!(diag.foreign_key_violations, 0);
     assert_eq!(diag.schema_version, LATEST_SCHEMA_VERSION);
-    assert_eq!(LATEST_SCHEMA_VERSION, 14);
 
     // Pre-v14 orders MUST have service_mode == 'UNKNOWN' (never falsely labeled TAKEAWAY)
     let legacy_open = manager
@@ -7199,4 +7295,354 @@ fn slice_1c_label_queue_quantity_idempotency_immutability_and_no_receipt_dispatc
         reloaded_labels[0].payload.service_label,
         "Tại quán · Bàn 01"
     );
+}
+
+#[test]
+fn backup_destination_auto_creates_nested_directory_and_lists_backups() {
+    let dir = TempDir::new().expect("temp dir");
+    let db = dir.path().join("live.sqlite");
+    let nested_backup_dir = dir.path().join("SecondaryDrive").join("BrewPOS-Backup");
+    assert!(!nested_backup_dir.exists());
+
+    let manager = StorageManager::open(StorageConfig::new(db)).expect("open live WAL database");
+    manager
+        .bootstrap_admin(BootstrapAdminInput {
+            staff_id: None,
+            display_name: "Quản lý".into(),
+            pin: "Admin@123".into(),
+        })
+        .expect("bootstrap");
+    let admin = manager
+        .login_staff(LoginInput {
+            staff_id: "admin".into(),
+            pin: "Admin@123".into(),
+        })
+        .expect("login");
+
+    let health = manager
+        .configure_backup_destination(&admin.session_token, &nested_backup_dir)
+        .expect("configure auto-created destination");
+    assert!(nested_backup_dir.is_dir());
+    let dest = health.destination.expect("configured destination path");
+    assert!(!dest.starts_with(r"\\?\"));
+
+    let manifest = manager
+        .run_backup_now(&admin.session_token)
+        .expect("run backup");
+    let backups = manager
+        .list_local_backups(&admin.session_token)
+        .expect("list local backups");
+    assert_eq!(backups.len(), 1);
+    assert_eq!(backups[0].backup_id, manifest.backup_id);
+    assert!(!backups[0].manifest_path.starts_with(r"\\?\"));
+    assert!(std::path::Path::new(&backups[0].manifest_path).is_file());
+    assert!(std::path::Path::new(&backups[0].database_path).is_file());
+}
+
+#[test]
+fn catalog_accepts_offline_raster_data_url_and_rejects_svg() {
+    let dir = TempDir::new().expect("temp dir");
+    let manager =
+        StorageManager::open(StorageConfig::new(dir.path().join("catalog.sqlite"))).expect("open");
+
+    let created = manager
+        .create_product(CreateProductInput {
+            id: "custom_latte_upload".into(),
+            category_id: "coffee".into(),
+            name: "Latte Tùy Chỉnh".into(),
+            base_price_vnd: 48_000,
+            currency: "VND".into(),
+            image_path: "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD=".into(),
+            image_width: 360,
+            image_height: 360,
+            image_source: "pos_upload".into(),
+            ai_generated: false,
+            is_active: true,
+            is_available: true,
+            sort_order: 99,
+        })
+        .expect("create product with uploaded data url");
+    assert_eq!(created.id, "custom_latte_upload");
+
+    let rejected = manager.create_product(CreateProductInput {
+        id: "custom_svg_rejected".into(),
+        category_id: "coffee".into(),
+        name: "SVG Bị Chặn".into(),
+        base_price_vnd: 30_000,
+        currency: "VND".into(),
+        image_path: "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=".into(),
+        image_width: 360,
+        image_height: 360,
+        image_source: "pos_upload".into(),
+        ai_generated: false,
+        is_active: true,
+        is_available: true,
+        sort_order: 100,
+    });
+    assert!(rejected.is_err());
+}
+
+#[test]
+fn v16_keeps_closed_v15_orders_and_blocks_new_mixed_zero_sales() {
+    let mut db = Connection::open_in_memory().expect("open fixture");
+    run_migrations_with_specs(&mut db, &MIGRATIONS[..15]).expect("install v15");
+    db.execute_batch("
+        INSERT INTO loyalty_customers(customer_id,phone_e164,created_by)
+            VALUES ('customer-test','+84900000000','fixture');
+        INSERT INTO loyalty_rule_cache(rule_version,earn_unit_vnd,point_value_vnd,min_redeem_points,max_redeem_percent,expiry_months)
+            VALUES (1,10000,500,20,100,12);
+    ").expect("seed customer and rule");
+    for id in ["closed-v15", "open-v15"] {
+        db.execute("INSERT INTO orders(order_id,order_code,status,revision,currency,line_count,total_quantity,subtotal_vnd,discount_vnd,total_vnd,note)
+            VALUES (?1,?1,'OPEN',1,'VND',1,1,30000,30000,0,'')", [id]).unwrap();
+        db.execute("INSERT INTO order_loyalty(order_id,customer_id,base_discount_vnd,redeem_points,redeem_value_vnd,rule_version)
+            VALUES (?1,'customer-test',10000,40,20000,1)", [id]).unwrap();
+        db.execute("INSERT INTO zero_total_sales(order_id,event_id,idempotency_key,request_hash,payload_hash,payload_json)
+            VALUES (?1,?1,?1,?2,?2,'{}')", params![id, "a".repeat(64)]).unwrap();
+    }
+    let close = "UPDATE orders SET status='PAID',revision=revision+1 WHERE order_id=?1";
+    db.execute(close, ["closed-v15"]).expect("v15 accepts mixed sale");
+    run_migrations(&mut db).expect("upgrade from v15");
+    let err = db.execute(close, ["open-v15"]).expect_err("mixed sale rejected");
+    assert!(err.to_string().contains("full redemption without promotions"), "{err}");
+    let history: Vec<(String, String, i64)> = db.prepare(
+        "SELECT o.order_id,o.status,l.redeem_value_vnd FROM orders o JOIN order_loyalty l USING(order_id) ORDER BY o.order_id"
+    ).unwrap().query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+        .unwrap().collect::<Result<_, _>>().unwrap();
+    assert_eq!(history, vec![("closed-v15".into(),"PAID".into(),20000), ("open-v15".into(),"OPEN".into(),20000)]);
+}
+
+#[test]
+fn backup_passphrase_persists_via_dpapi_across_restart_and_clears_on_disarm() {
+    let dir = TempDir::new().expect("temp dir");
+    let db = dir.path().join("live-dpapi.sqlite");
+    let backup_dir = dir.path().join("backup-dpapi");
+    std::fs::create_dir(&backup_dir).expect("backup directory");
+
+    let passphrase = "set-once-recovery-phrase-2026";
+    {
+        let manager = StorageManager::open(StorageConfig::new(db.clone())).expect("open db");
+        manager
+            .bootstrap_admin(BootstrapAdminInput {
+                staff_id: None,
+                display_name: "Quản lý".into(),
+                pin: "Admin@123".into(),
+            })
+            .expect("bootstrap");
+        let admin = manager
+            .login_staff(LoginInput {
+                staff_id: "admin".into(),
+                pin: "Admin@123".into(),
+            })
+            .expect("login");
+        manager
+            .configure_backup_destination(&admin.session_token, &backup_dir)
+            .expect("configure");
+        let armed = manager
+            .arm_backup_encryption(&admin.session_token, passphrase)
+            .expect("arm encryption once");
+        assert!(armed.armed_for_this_launch);
+        assert_eq!(armed.persisted_on_device, cfg!(windows));
+
+        let dpapi_path = super::encrypted_backup::persisted_passphrase_path(&db).expect("dpapi path");
+        if cfg!(windows) {
+            assert!(dpapi_path.is_file());
+            let protected = std::fs::read(&dpapi_path).expect("read dpapi file");
+            assert!(
+                !protected
+                    .windows(passphrase.len())
+                    .any(|w| w == passphrase.as_bytes()),
+                "DPAPI file must never store plaintext passphrase"
+            );
+        }
+
+        let conn = manager.conn.lock().expect("db lock");
+        let leaked_count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM app_metadata WHERE meta_value LIKE ?1",
+                [format!("%{passphrase}%")],
+                |row| row.get(0),
+            )
+            .expect("check app_metadata");
+        assert_eq!(leaked_count, 0, "passphrase must never be stored in SQLite");
+    }
+
+    // Simulated app restart: manager opens again without calling arm_backup_encryption
+    {
+        let manager = StorageManager::open(StorageConfig::new(db.clone())).expect("reopen db");
+        let admin = manager
+            .login_staff(LoginInput {
+                staff_id: "admin".into(),
+                pin: "Admin@123".into(),
+            })
+            .expect("login after restart");
+        let status = manager
+            .backup_encryption_status(&admin.session_token)
+            .expect("encryption status after restart");
+        assert_eq!(status.armed_for_this_launch, cfg!(windows));
+        assert_eq!(status.persisted_on_device, cfg!(windows));
+
+        if cfg!(windows) {
+            let manifest = manager.run_backup_now(&admin.session_token).expect("auto-encrypted backup");
+            let encrypted = backup_dir.join(&manifest.file_name).with_extension("sqlite.enc");
+            assert!(encrypted.is_file(), "backup should auto-encrypt across restart");
+            super::encrypted_backup::check_backup_passphrase(&encrypted, passphrase)
+                .expect("encrypted backup matches persisted passphrase");
+        }
+
+        let disarmed = manager
+            .disarm_backup_encryption(&admin.session_token)
+            .expect("disarm encryption");
+        assert!(!disarmed.armed_for_this_launch);
+        assert!(!disarmed.persisted_on_device);
+        let dpapi_path = super::encrypted_backup::persisted_passphrase_path(&db).expect("dpapi path");
+        assert!(!dpapi_path.exists());
+    }
+
+    // Confirm disarm survives restart too
+    {
+        let manager = StorageManager::open(StorageConfig::new(db)).expect("reopen disarmed db");
+        let admin = manager
+            .login_staff(LoginInput {
+                staff_id: "admin".into(),
+                pin: "Admin@123".into(),
+            })
+            .expect("login after disarm restart");
+        let status = manager
+            .backup_encryption_status(&admin.session_token)
+            .expect("status after disarm restart");
+        assert!(!status.armed_for_this_launch);
+        assert!(!status.persisted_on_device);
+    }
+}
+
+#[test]
+fn admin_can_delete_staff_safely_preserving_audit_and_blocking_self_or_open_shift() {
+    let dir = TempDir::new().expect("temp dir");
+    let db = dir.path().join("staff-delete.sqlite");
+    let manager = StorageManager::open(StorageConfig::new(db)).expect("open");
+    manager
+        .bootstrap_admin(BootstrapAdminInput {
+            staff_id: Some("admin".into()),
+            display_name: "Chủ quán".into(),
+            pin: "Admin@1234".into(),
+        })
+        .expect("bootstrap");
+    let admin = manager
+        .login_staff(LoginInput {
+            staff_id: "admin".into(),
+            pin: "Admin@1234".into(),
+        })
+        .expect("admin login");
+    manager
+        .create_staff_account(
+            &admin.session_token,
+            CreateStaffInput {
+                staff_id: "nv01".into(),
+                display_name: "Thu ngân 01".into(),
+                role: "STAFF".into(),
+                pin: "Staff@1234".into(),
+            },
+        )
+        .expect("create staff");
+    let nv = manager
+        .login_staff(LoginInput {
+            staff_id: "nv01".into(),
+            pin: "Staff@1234".into(),
+        })
+        .expect("nv login");
+
+    // Non-admin cannot delete
+    assert!(matches!(
+        manager.delete_staff_account(
+            &nv.session_token,
+            DeleteStaffInput {
+                staff_id: "admin".into(),
+            }
+        ),
+        Err(StorageError::Unauthorized(_))
+    ));
+    // Self-delete blocked
+    assert!(matches!(
+        manager.delete_staff_account(
+            &admin.session_token,
+            DeleteStaffInput {
+                staff_id: "admin".into(),
+            }
+        ),
+        Err(StorageError::ValidationFailed(_))
+    ));
+
+    // Staff opening a shift cannot be deleted until shift closes
+    let shift = manager
+        .open_cash_shift_for_session(
+            &nv.session_token,
+            OpenCashShiftInput {
+                opening_float_vnd: 500_000,
+                idempotency_key: "open-delete-block".into(),
+                shift_type: Some("SANG".into()),
+                planned_start_hm: Some("06:30".into()),
+                planned_end_hm: Some("14:00".into()),
+                opening_note: None,
+            },
+        )
+        .expect("open shift");
+    assert!(matches!(
+        manager.delete_staff_account(
+            &admin.session_token,
+            DeleteStaffInput {
+                staff_id: "nv01".into(),
+            }
+        ),
+        Err(StorageError::ValidationFailed(_))
+    ));
+    let closed_shift = manager
+        .close_cash_shift_for_session(
+            &nv.session_token,
+            CloseCashShiftInput {
+                shift_id: shift.shift_id.clone(),
+                counted_cash_vnd: 500_000,
+                note: "Bàn giao".into(),
+                idempotency_key: "close-delete-unblock".into(),
+            },
+        )
+        .expect("close shift");
+    assert_eq!(closed_shift.status, "SHIFT_CLOSED");
+
+    // Safe delete succeeds after shift closes
+    manager
+        .delete_staff_account(
+            &admin.session_token,
+            DeleteStaffInput {
+                staff_id: "nv01".into(),
+            },
+        )
+        .expect("delete staff");
+
+    // Hidden from both login list & admin staff list
+    let staff_list = manager
+        .list_staff_accounts(&admin.session_token)
+        .expect("list staff");
+    assert!(!staff_list.iter().any(|s| s.staff_id == "nv01"));
+    let login_list = manager.list_login_accounts().expect("list login");
+    assert!(!login_list.iter().any(|s| s.staff_id == "nv01"));
+
+    // Existing session is invalidated and login fails
+    assert!(matches!(
+        manager.require_role(&nv.session_token, "STAFF"),
+        Err(StorageError::Unauthorized(_))
+    ));
+    assert!(matches!(
+        manager.login_staff(LoginInput {
+            staff_id: "nv01".into(),
+            pin: "Staff@1234".into(),
+        }),
+        Err(StorageError::Unauthorized(_))
+    ));
+
+    // Audit & closed shift history preserved in SQLite
+    let reopened = manager
+        .get_cash_shift_summary(&shift.shift_id)
+        .expect("shift summary preserved");
+    assert_eq!(reopened.shift.status, "SHIFT_CLOSED");
 }

@@ -6,17 +6,24 @@ export interface POSLayoutProps {
   readonly header: ReactNode;
   readonly sidebar: ReactNode;
   readonly catalog: ReactNode;
-  readonly orderPanel: ReactNode;
+  readonly orderPanel?: ReactNode;
+  readonly showOrderRail?: boolean;
 }
 
-export function POSLayout({ header, sidebar, catalog, orderPanel }: POSLayoutProps) {
+export function POSLayout({
+  header,
+  sidebar,
+  catalog,
+  orderPanel,
+  showOrderRail = true,
+}: POSLayoutProps) {
   return (
     <div className="pos-shell">
       {header}
-      <main className="pos-workspace">
+      <main className={showOrderRail ? 'pos-workspace' : 'pos-workspace pos-workspace--no-rail'}>
         {sidebar}
         {catalog}
-        {orderPanel}
+        {showOrderRail ? orderPanel : null}
       </main>
     </div>
   );

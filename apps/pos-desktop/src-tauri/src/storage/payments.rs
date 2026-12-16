@@ -49,6 +49,13 @@ struct CashSalePayload<'a> {
     order_snapshot: Option<&'a OrderDetail>,
 }
 
+#[derive(Serialize)]
+struct ZeroTotalOrderSnapshot<'a> {
+    #[serde(flatten)]
+    order: &'a OrderDetail,
+    loyalty_redeem_vnd: i64,
+}
+
 struct PriorPayment {
     result: ConfirmCashPaymentResult,
     request_hash: String,
@@ -73,7 +80,125 @@ impl StorageManager {
         &self,
         input: ConfirmCashPaymentInput,
     ) -> Result<ConfirmCashPaymentResult, StorageError> {
+        if input.tendered_vnd == 0 {
+            return self.confirm_zero_total_loyalty_order(input);
+        }
         self.confirm_cash_payment_inner(input, "CASH", "CASH_SALE", None, None)
+    }
+
+    fn confirm_zero_total_loyalty_order(
+        &self,
+        input: ConfirmCashPaymentInput,
+    ) -> Result<ConfirmCashPaymentResult, StorageError> {
+        let order_id = input.order_id.trim();
+        let key = input.idempotency_key.trim();
+        if order_id.is_empty() || key.is_empty() || key.len() > 128 || input.tendered_vnd != 0 {
+            return Err(StorageError::ValidationFailed(
+                "Đơn điểm 0 ₫ không hợp lệ".into(),
+            ));
+        }
+        let request_hash = sha256_hex(
+            serde_json::to_string(&(order_id, input.expected_revision, 0, key, "CASH_SALE"))
+                .map_err(|e| {
+                    StorageError::QueryFailed(format!("Serialize zero sale request: {e}"))
+                })?
+                .as_bytes(),
+        );
+        let mut conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|e| map_rusqlite_error(e, "Begin zero-total order"))?;
+        let prior:Option<(String,String,String,i64)>=tx.query_row(
+            "SELECT event_id,order_id,request_hash,(SELECT revision FROM orders WHERE orders.order_id=zero_total_sales.order_id) FROM zero_total_sales WHERE idempotency_key=?1",
+            [key],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)),
+        ).optional().map_err(|e|map_rusqlite_error(e,"Find zero-total retry"))?;
+        if let Some((event_id, prior_order, prior_hash, revision)) = prior {
+            if prior_order != order_id || prior_hash != request_hash {
+                return Err(StorageError::ValidationFailed(
+                    "Mã giao dịch đã dùng cho yêu cầu khác".into(),
+                ));
+            }
+            return Ok(ConfirmCashPaymentResult {
+                payment_id: event_id.clone(),
+                order_id: order_id.into(),
+                order_revision: revision,
+                amount_vnd: 0,
+                tendered_vnd: 0,
+                change_vnd: 0,
+                ledger_event_id: event_id,
+                outbox_status: "PENDING_SYNC".into(),
+                auto_print_status: None,
+                auto_print_error: None,
+                label_count: None,
+                label_queue_error: None,
+            });
+        }
+        let (status,revision,subtotal,discount,total):(String,i64,i64,i64,i64)=tx.query_row(
+            "SELECT status,revision,subtotal_vnd,discount_vnd,total_vnd FROM orders WHERE order_id=?1",
+            [order_id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?)),
+        ).map_err(|e|map_rusqlite_error(e,"Read zero-total order"))?;
+        if !matches!(status.as_str(), "DRAFT" | "OPEN") || revision != input.expected_revision {
+            return Err(StorageError::ValidationFailed(
+                "Đơn đã đổi trạng thái hoặc phiên bản".into(),
+            ));
+        }
+        if total != 0 || subtotal <= 0 || discount != subtotal {
+            return Err(StorageError::ValidationFailed(
+                "Chỉ cho phép đơn 0 ₫ được giảm toàn bộ bằng điểm".into(),
+            ));
+        }
+        let valid_redeem:bool=tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM order_loyalty WHERE order_id=?1 AND redeem_points>0 AND base_discount_vnd=0 AND redeem_value_vnd=?2)",
+            params![order_id,subtotal],|r|r.get(0),
+        ).map_err(|e|map_rusqlite_error(e,"Verify full point redemption"))?;
+        if !valid_redeem {
+            return Err(StorageError::ValidationFailed(
+                "Thiếu xác nhận đổi điểm cho toàn bộ hóa đơn".into(),
+            ));
+        }
+        let shift_id: String = tx
+            .query_row(
+                "SELECT shift_id FROM cash_shifts WHERE status='SHIFT_OPEN'",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(|e| map_rusqlite_error(e, "Open a shift before closing zero-total order"))?;
+        let event_id = Uuid::new_v4().to_string();
+        let mut snapshot = load_order_detail_in_conn(&tx, order_id)?
+            .ok_or_else(|| StorageError::NotFound(order_id.into()))?;
+        snapshot.status = OrderStatus::Paid;
+        snapshot.revision += 1;
+        let payload_json=serde_json::json!({"event_id":event_id,"order_id":order_id,"shift_id":shift_id,
+            "event_type":"CASH_SALE","amount_vnd":0,"currency":"VND","service_mode":snapshot.service_mode,
+            "table_id":snapshot.table_id,"table_name_snapshot":snapshot.table_name_snapshot,"order_snapshot": ZeroTotalOrderSnapshot { order: &snapshot, loyalty_redeem_vnd: subtotal }}).to_string();
+        if payload_json.len() > 16_384 {
+            return Err(StorageError::ValidationFailed(
+                "Đơn 0 ₫ quá lớn để đồng bộ đầy đủ".into(),
+            ));
+        }
+        let payload_hash = sha256_hex(payload_json.as_bytes());
+        tx.execute("INSERT INTO zero_total_sales(event_id,order_id,idempotency_key,request_hash,payload_hash,payload_json) VALUES(?1,?2,?3,?4,?5,?6)",
+            params![event_id,order_id,key,request_hash,payload_hash,payload_json])
+            .map_err(|e|map_rusqlite_error(e,"Queue zero-total sale"))?;
+        tx.execute("UPDATE orders SET status='PAID',revision=revision+1,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE order_id=?1 AND revision=?2 AND status IN ('DRAFT','OPEN')",
+            params![order_id,revision]).map_err(|e|map_rusqlite_error(e,"Close zero-total order"))?;
+        crate::storage::loyalty::record_paid_loyalty(&tx, order_id, 0)?;
+        tx.commit()
+            .map_err(|e| map_rusqlite_error(e, "Commit zero-total point order"))?;
+        Ok(ConfirmCashPaymentResult {
+            payment_id: event_id.clone(),
+            order_id: order_id.into(),
+            order_revision: revision + 1,
+            amount_vnd: 0,
+            tendered_vnd: 0,
+            change_vnd: 0,
+            ledger_event_id: event_id,
+            outbox_status: "PENDING_SYNC".into(),
+            auto_print_status: None,
+            auto_print_error: None,
+            label_count: None,
+            label_queue_error: None,
+        })
     }
 
     pub fn confirm_qr_payment(
@@ -360,6 +485,7 @@ impl StorageManager {
                 "Cash payment lost order state race".to_string(),
             ));
         }
+        crate::storage::loyalty::record_paid_loyalty(&tx, order_id, total_vnd)?;
         tx.execute(
             "INSERT INTO print_jobs (print_job_id, order_id, payment_id, job_type, copy_number,
              paper_width_mm, idempotency_key) VALUES (?1, ?2, ?3, 'AUTO_RECEIPT', 0, 80, ?4)",

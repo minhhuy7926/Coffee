@@ -220,27 +220,28 @@ describe('Order Persistence Service & POS Save/Restore UI (BP-10)', () => {
     ).toBeInTheDocument();
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Hủy' }));
 
-    // 3. Reopen ORD-0001 from Unpaid Orders dialog -> snapshot stays 30.000 + 47.000 = 77.000 ₫
-    fireEvent.click(within(orderPanel).getByRole('button', { name: 'Đơn chờ (1)' }));
+    // 3. Reopen ORD-0001 from Unpaid Orders dialog (via catalog toolbar button when rail is hidden) -> snapshot stays 30.000 + 47.000 = 77.000 ₫
+    fireEvent.click(screen.getByRole('button', { name: 'Đơn chờ (1)' }));
     const unpaidDialog = await screen.findByRole('dialog');
     expect(within(unpaidDialog).getByText('ORD-0001')).toBeInTheDocument();
     fireEvent.click(within(unpaidDialog).getByRole('button', { name: 'Mở đơn' }));
 
+    const reopenedPanel = await screen.findByRole('complementary', { name: 'Giỏ hàng' });
     expect(
-      await within(orderPanel).findByText(
+      await within(reopenedPanel).findByText(
         /Đã mở đơn ORD-0001 \(2 món · giữ nguyên giá lúc lưu\)/,
       ),
     ).toBeInTheDocument();
     expect(
-      within(orderPanel).getAllByText('77.000\u00A0₫', { normalizer: (s) => s }).length,
+      within(reopenedPanel).getAllByText('77.000\u00A0₫', { normalizer: (s) => s }).length,
     ).toBeGreaterThanOrEqual(1);
-    expect(within(orderPanel).getByText(/Ghi chú: Ít đá/)).toBeInTheDocument();
+    expect(within(reopenedPanel).getByText(/Ghi chú: Ít đá/)).toBeInTheDocument();
 
     // 4. Modify quantity -> marks Chưa lưu thay đổi and blocks accidental switch via confirmation dialog
-    fireEvent.click(within(orderPanel).getByRole('button', { name: 'Tăng số lượng Đen đá' }));
-    expect(within(orderPanel).getByText('Chưa lưu thay đổi')).toBeInTheDocument();
+    fireEvent.click(within(reopenedPanel).getByRole('button', { name: 'Tăng số lượng Đen đá' }));
+    expect(within(reopenedPanel).getByText('Chưa lưu thay đổi')).toBeInTheDocument();
 
-    fireEvent.click(within(orderPanel).getByRole('button', { name: 'Đơn mới' }));
+    fireEvent.click(within(reopenedPanel).getByRole('button', { name: 'Đơn mới' }));
     const guardDialog = screen.getByRole('dialog');
     expect(within(guardDialog).getByText('Giỏ hiện tại có thay đổi chưa lưu')).toBeInTheDocument();
     fireEvent.click(within(guardDialog).getByRole('button', { name: 'Quay lại lưu đơn' }));
@@ -249,14 +250,14 @@ describe('Order Persistence Service & POS Save/Restore UI (BP-10)', () => {
     vi.mocked(fakeOrderService.saveOrder).mockRejectedValueOnce(
       new OrderStorageError('QUERY_FAILED', 'SQLITE_BUSY simulated'),
     );
-    fireEvent.click(within(orderPanel).getByRole('button', { name: 'Lưu đơn' }));
-    expect(await within(orderPanel).findByText('SQLITE_BUSY simulated')).toBeInTheDocument();
-    expect(within(orderPanel).getByText('Đen đá')).toBeInTheDocument();
+    fireEvent.click(within(reopenedPanel).getByRole('button', { name: 'Lưu đơn' }));
+    expect(await within(reopenedPanel).findByText('SQLITE_BUSY simulated')).toBeInTheDocument();
+    expect(within(reopenedPanel).getByText('Đen đá')).toBeInTheDocument();
 
     // Retry succeeds -> total becomes 2*30000 + 47000 = 107.000 VND (snapshot 30.000 preserved)
-    fireEvent.click(within(orderPanel).getByRole('button', { name: 'Lưu đơn' }));
+    fireEvent.click(within(reopenedPanel).getByRole('button', { name: 'Lưu đơn' }));
     expect(
-      await within(orderPanel).findByText('Đã lưu đơn ORD-0001 (lần 2)'),
+      await within(reopenedPanel).findByText('Đã lưu đơn ORD-0001 (lần 2)'),
     ).toBeInTheDocument();
     const mappedBack = mapOrderDetailToCartState(storedOrders.get('ord-0001')!);
     expect(mappedBack.cart.lines[0].basePriceVnd).toBe(30000);

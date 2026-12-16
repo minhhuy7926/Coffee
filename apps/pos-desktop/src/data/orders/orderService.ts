@@ -68,6 +68,17 @@ export interface OrderLineDetailDto {
   readonly modifiers: readonly OrderLineModifierDetailDto[];
 }
 
+export interface OrderLoyaltySnapshotDto {
+  readonly customer_id?: string | null;
+  readonly phone_masked?: string | null;
+  readonly display_name?: string | null;
+  readonly redeem_points?: number | null;
+  readonly redeem_value_vnd?: number | null;
+  readonly base_discount_vnd?: number | null;
+  readonly rule_version?: number | null;
+  readonly earned_points?: number | null;
+}
+
 export interface OrderDetailDto {
   readonly order_id: string;
   readonly order_code: string;
@@ -87,6 +98,7 @@ export interface OrderDetailDto {
   readonly created_at: string;
   readonly updated_at: string;
   readonly lines: readonly OrderLineDetailDto[];
+  readonly loyalty?: OrderLoyaltySnapshotDto | null;
 }
 
 export interface SaveOrderModifierInputDto {
@@ -509,6 +521,7 @@ export interface PaidOrderRecordDto {
   readonly service_mode?: string;
   readonly table_id?: string | null;
   readonly table_name_snapshot?: string;
+  readonly loyalty_cancelled?: boolean;
 }
 
 export interface SalesHistorySummaryDto {

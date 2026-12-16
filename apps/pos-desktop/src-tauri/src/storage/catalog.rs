@@ -1,5 +1,5 @@
 use crate::storage::catalog_seed::{
-    is_safe_relative_image_path, CATALOG_SEEDED_AT_KEY, CATALOG_SEED_SOURCE_KEY,
+    is_safe_product_image_path, CATALOG_SEEDED_AT_KEY, CATALOG_SEED_SOURCE_KEY,
     CATALOG_SEED_STATE_KEY, CATALOG_SEED_VERSION_KEY,
 };
 use crate::storage::error::{map_rusqlite_error, StorageError};
@@ -131,9 +131,9 @@ fn validate_product_fields(
             currency
         )));
     }
-    if !is_safe_relative_image_path(image_path) {
+    if !is_safe_product_image_path(image_path) {
         return Err(StorageError::ValidationFailed(format!(
-            "Unsafe or invalid relative image_path '{}'",
+            "Unsafe or invalid product image_path '{}'",
             image_path
         )));
     }

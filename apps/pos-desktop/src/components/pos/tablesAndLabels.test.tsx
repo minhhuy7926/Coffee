@@ -46,8 +46,8 @@ function buildSnapshot(): CatalogSnapshotDto {
   };
 }
 
-describe('Slice 1C POS Dining Tables & 50x30 mm Cup Label Preview UI', () => {
-  it('supports Tại quán table selection, preserves disabled table on old unpaid order, and opens 50x30 mm label preview without Đã in', async () => {
+describe('Unified POS checkout without table/service selector & 50x30 mm Cup Label Preview UI', () => {
+  it('merges Mang đi / Tại quán into direct save/checkout, keeps legacy unpaid orders openable without service prompts, and preserves 50x30 mm label preview without Đã in', async () => {
     const savedPayloads: unknown[] = [];
     const oldDineInOrder: OrderDetailDto = {
       order_id: 'ord-old-b01',
@@ -99,12 +99,7 @@ describe('Slice 1C POS Dining Tables & 50x30 mm Cup Label Preview UI', () => {
           revision: (input.expected_revision ?? 0) + 1,
           service_mode: input.service_mode ?? 'TAKEAWAY',
           table_id: input.table_id ?? null,
-          table_name_snapshot:
-            input.table_id === 'tbl_b02'
-              ? 'Bàn 02 - Sân vườn'
-              : input.table_id === 'tbl_b01'
-                ? 'Bàn 01'
-                : '',
+          table_name_snapshot: '',
         };
       }),
       listUnpaidOrders: vi.fn(async () => [
@@ -161,21 +156,13 @@ describe('Slice 1C POS Dining Tables & 50x30 mm Cup Label Preview UI', () => {
 
     const tableCacheStatus: TableCacheStatusDto = {
       last_checked_at: '2026-12-03T01:00:00Z',
-      last_error: 'Không kết nối được Cloud — dùng bộ đệm bàn offline',
-      stale: true,
+      last_error: '',
+      stale: false,
       tables: [
-        {
-          table_id: 'tbl_b01',
-          table_code: 'B01',
-          name: 'Bàn 01 (Đã tắt)',
-          sort_order: 1,
-          is_active: false,
-          updated_at_epoch: 1764723600,
-        },
         {
           table_id: 'tbl_b02',
           table_code: 'B02',
-          name: 'Bàn 02 - Sân vườn',
+          name: 'Bàn 02',
           sort_order: 2,
           is_active: true,
           updated_at_epoch: 1764723600,
@@ -242,56 +229,35 @@ describe('Slice 1C POS Dining Tables & 50x30 mm Cup Label Preview UI', () => {
       />,
     );
 
-    // 1. Add item and switch to Tại quán -> require explicit table choice; disabled Bàn 01 is unavailable.
+    // 1. Neither Mang đi, Tại quán, nor table selector appears; unified save/checkout works directly
     fireEvent.click(await screen.findByRole('button', { name: /Đen đá/i }));
     fireEvent.click(await screen.findByRole('button', { name: /Thêm vào đơn/i }));
 
-    fireEvent.click(screen.getByRole('button', { name: /Tại quán/i }));
-    const select = screen.getByLabelText(/Bàn phục vụ/i) as HTMLSelectElement;
-    expect(within(select).queryByText(/Bàn 01 \(Đã tắt\)/i)).toBeNull();
-    expect(select.value).toBe('');
-    expect(screen.getByRole('button', { name: /Lưu đơn/i })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: /Mang đi/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Tại quán/i })).toBeNull();
+    expect(screen.queryByLabelText(/Bàn phục vụ/i)).toBeNull();
 
-    // Selecting empty table option blocks save & checkout
-    fireEvent.change(select, { target: { value: '' } });
-    expect(screen.getByRole('button', { name: /Lưu đơn/i })).toBeDisabled();
-    expect(
-      screen.getByText(/Vui lòng chọn bàn đang bật trước khi lưu hoặc thanh toán/i),
-    ).toBeInTheDocument();
-
-    // Select Bàn 02 and save -> payload has DINE_IN + tbl_b02
-    fireEvent.change(select, { target: { value: 'tbl_b02' } });
-    fireEvent.click(screen.getByRole('button', { name: /Lưu đơn/i }));
+    const saveBtn = screen.getByRole('button', { name: /Lưu đơn/i });
+    expect(saveBtn).toBeEnabled();
+    fireEvent.click(saveBtn);
     await waitFor(() => expect(savedPayloads.length).toBe(1));
     expect(savedPayloads[0]).toMatchObject({
-      service_mode: 'DINE_IN',
-      table_id: 'tbl_b02',
+      service_mode: 'TAKEAWAY',
+      table_id: null,
     });
 
-    // 2. Open unpaid orders -> pre-v14 UNKNOWN order shows 'Chưa rõ (đơn cũ)' (NOT Mang đi!),
-    //    and disabled Bàn 01 order preserves 'Bàn 01' snapshot!
+    // 2. Open unpaid orders -> no Mang đi/Tại quán badges; opening legacy UNKNOWN order works cleanly without errors
     fireEvent.click(screen.getByRole('button', { name: /Đơn chờ/i }));
-    expect(await screen.findByText(/Tại quán · Bàn 01/i)).toBeInTheDocument();
-    expect(screen.getByText('Chưa rõ (đơn cũ)')).toBeInTheDocument();
+    expect(screen.queryByText(/Tại quán · Bàn 01/i)).toBeNull();
+    expect(screen.queryByText('Chưa rõ (đơn cũ)')).toBeNull();
 
     const openBtns = screen.getAllByRole('button', { name: /Mở đơn/i });
     fireEvent.click(openBtns[1]!);
     await waitFor(() =>
       expect(screen.getByText(/Đang chỉnh sửa đơn ORD-0005/i)).toBeInTheDocument(),
     );
-    expect(screen.getByText(/Đơn cũ trước cập nhật/i)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Lưu đơn/i })).toBeDisabled();
-
-    // Open ORD-0099 (disabled Bàn 01) -> preserves 'Bàn 01' snapshot!
-    fireEvent.click(screen.getByRole('button', { name: /Đơn chờ/i }));
-    const openBtnsAfter = await screen.findAllByRole('button', { name: /Mở đơn/i });
-    fireEvent.click(openBtnsAfter[0]!);
-    await waitFor(() =>
-      expect(screen.getByText(/Đang chỉnh sửa đơn ORD-0099/i)).toBeInTheDocument(),
-    );
-    expect(
-      within(screen.getByLabelText(/Bàn phục vụ/i)).getByText(/Bàn 01 \(đã tắt · giữ đơn cũ\)/i),
-    ).toBeInTheDocument();
+    expect(screen.queryByText(/Đơn cũ trước cập nhật/i)).toBeNull();
+    expect(screen.getByRole('button', { name: /Thanh toán/i })).toBeEnabled();
 
     // 3. Open Tem ly (50x30) dialog -> shows Chờ in tem -> Đánh dấu đã xem trước -> Đã xem trước (NEVER Đã in!)
     fireEvent.click(screen.getByRole('button', { name: /Xem trước tem ly 50×30 mm/i }));

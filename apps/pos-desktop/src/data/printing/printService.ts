@@ -69,3 +69,37 @@ export async function requestReceiptReprint(orderId: string, paperWidthMm: 58 | 
   if (!response.job) throw new Error('Không nhận được yêu cầu in lại.');
   return response.job;
 }
+
+/** Printer choice that saves the bill as a PDF file instead of printing. */
+export const PDF_PRINTER_OPTION = '__brewpos_pdf__';
+
+export interface PdfExportResultDto {
+  readonly ok: boolean;
+  readonly pdf_path: string | null;
+  readonly job: PrintJobDto | null;
+  readonly error: string | null;
+}
+
+/** Save a bill as PDF (Documents\\BrewPOS\\HoaDon) and open it. A pending bill leaves the queue. */
+export async function exportReceiptPdf(jobId: string): Promise<PdfExportResultDto> {
+  if (!isTauriRuntime()) throw new Error('Lưu PDF chỉ khả dụng trong BrewPOS Terminal.');
+  const result = await invoke<PdfExportResultDto>('export_receipt_pdf', {
+    sessionToken: getActiveSessionToken(),
+    jobId,
+  });
+  if (!result.ok) throw new Error(result.error || 'Không tạo được file PDF.');
+  return result;
+}
+
+/** Save a document built on screen (A4 shift report) as PDF and open it. */
+export async function exportDocumentPdf(kind: 'shift-report', fileStem: string, html: string): Promise<string> {
+  if (!isTauriRuntime()) throw new Error('Lưu PDF chỉ khả dụng trong BrewPOS Terminal.');
+  const result = await invoke<PdfExportResultDto>('export_document_pdf', {
+    sessionToken: getActiveSessionToken(),
+    kind,
+    fileStem,
+    html,
+  });
+  if (!result.ok || !result.pdf_path) throw new Error(result.error || 'Không tạo được file PDF.');
+  return result.pdf_path;
+}

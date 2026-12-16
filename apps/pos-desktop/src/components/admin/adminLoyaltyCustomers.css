@@ -1,0 +1,83 @@
+.members button, .members input {
+  min-height: var(--size-touch-min);
+  min-width: var(--size-touch-min);
+}
+.members-login { max-width: 30rem; }
+.members-search, .members-adjust {
+  display: grid;
+  align-items: end;
+  gap: var(--space-3);
+}
+.members-search { grid-template-columns: minmax(0, 28rem) auto auto; justify-content: start; }
+.members-adjust {
+  grid-template-columns: auto minmax(8rem, 1fr) minmax(12rem, 3fr) auto;
+  background: var(--color-bg-subtle);
+  border-radius: var(--radius-md);
+  padding: var(--space-4);
+}
+.members-adjust [role="group"] { display: flex; gap: var(--space-1); }
+.members-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.members-bar h2, .members-reason, .members td { overflow-wrap: anywhere; }
+.members-bar h2 { margin: 0; font-size: var(--font-size-lg); }
+.members-balance {
+  color: var(--color-brand-accent);
+  font-size: var(--font-size-xl);
+}
+.members td { padding-block: var(--space-2); font-variant-numeric: tabular-nums; }
+.members tbody tr:hover { background: var(--color-brand-subtle); }
+.members td:nth-child(2), .members th { white-space: nowrap; }
+.members-credit { color: var(--color-success); }
+.members-debit { color: var(--color-danger); }
+@media (max-width: 1080px) {
+  .members-adjust { grid-template-columns: auto 1fr; }
+  .members-adjust > :nth-child(3) { grid-column: 1 / -1; }
+}
+
+@media (max-height: 800px) {
+  .members.dadmin-stack { gap: var(--space-2); }
+  .members .dadmin-card { padding: var(--space-3); gap: var(--space-2); }
+  .members .dadmin-table td { padding-block: var(--space-1); }
+}
+
+@media (max-width: 767px) {
+  .members .members-search { grid-template-columns: 1fr 1fr; }
+  .members-search > :first-child, .members-adjust > :last-child { grid-column: 1 / -1; }
+  .members .dadmin-table { min-width: 0; display: block; }
+  .members .dadmin-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+    overflow: hidden;
+  }
+  .members .dadmin-table tbody { display: block; }
+  .members .dadmin-table tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: var(--space-1) var(--space-2);
+    align-items: center;
+    padding: var(--space-3);
+    border-bottom: 1px solid var(--color-border-subtle);
+  }
+  .members .dadmin-table td {
+    padding: var(--space-0);
+    white-space: normal;
+    border: none;
+  }
+  .members .dadmin-table td:first-child { font-weight: var(--font-weight-semibold); }
+  .members .dadmin-table td:nth-child(2) { grid-column: 1; }
+  .members .dadmin-table td.is-num { grid-column: 2; grid-row: 1; }
+  .members .dadmin-table td.is-num::after { content: ' điểm'; }
+  .members .members-list td:nth-child(4) {
+    color: var(--color-text-secondary);
+    font-size: var(--font-size-xs);
+  }
+  .members .members-list td:nth-child(4)::before { content: 'Mua có điểm · '; }
+  .members .members-list td:last-child { grid-column: 2; grid-row: 2 / 4; }
+}
