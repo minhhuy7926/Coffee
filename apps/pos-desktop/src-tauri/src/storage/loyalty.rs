@@ -147,6 +147,7 @@ fn customer_in_conn(
     })).transpose()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn add_entry(
     tx: &Transaction<'_>,
     customer_id: &str,

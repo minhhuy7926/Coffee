@@ -23,7 +23,13 @@ pub fn find_edge() -> Option<PathBuf> {
 pub fn safe_file_stem(raw: &str) -> String {
     let cleaned: String = raw
         .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '-' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '-'
+            }
+        })
         .collect();
     let trimmed = cleaned.trim_matches('-');
     let stem: String = trimmed.chars().take(80).collect();
@@ -47,7 +53,12 @@ pub fn receipt_text_to_html(content: &str, paper_width_mm: i64) -> String {
     let margin_mm = 4.0;
     let usable_mm = width_mm - margin_mm * 2.0;
     let lines: Vec<&str> = content.lines().collect();
-    let longest = lines.iter().map(|l| l.chars().count()).max().unwrap_or(32).max(24) as f64;
+    let longest = lines
+        .iter()
+        .map(|l| l.chars().count())
+        .max()
+        .unwrap_or(32)
+        .max(24) as f64;
     // Monospace glyphs are ~0.55em wide; fit the longest line into the roll width.
     let font_mm = (usable_mm / (longest * 0.55)).min(3.4);
     let line_mm = font_mm * 1.3;
@@ -64,22 +75,20 @@ pre{{margin:0;font-family:Consolas,'Courier New',monospace;font-size:{font_mm:.2
 
 /// Render an HTML document to a PDF file with headless Edge.
 pub fn html_to_pdf(html: &str, out_path: &Path) -> Result<(), String> {
-    let edge = find_edge().ok_or_else(|| {
-        "Không tìm thấy Microsoft Edge trên máy để tạo file PDF.".to_string()
-    })?;
+    let edge = find_edge()
+        .ok_or_else(|| "Không tìm thấy Microsoft Edge trên máy để tạo file PDF.".to_string())?;
     if let Some(dir) = out_path.parent() {
-        std::fs::create_dir_all(dir).map_err(|err| format!("Không tạo được thư mục lưu PDF: {err}"))?;
+        std::fs::create_dir_all(dir)
+            .map_err(|err| format!("Không tạo được thư mục lưu PDF: {err}"))?;
     }
     let work_dir = std::env::temp_dir().join("brewpos-pdf");
-    std::fs::create_dir_all(&work_dir).map_err(|err| format!("Không tạo được thư mục tạm: {err}"))?;
+    std::fs::create_dir_all(&work_dir)
+        .map_err(|err| format!("Không tạo được thư mục tạm: {err}"))?;
     let html_path = work_dir.join(format!("{}.html", Uuid::new_v4()));
     std::fs::write(&html_path, html.as_bytes())
         .map_err(|err| format!("Không ghi được tệp tạm: {err}"))?;
     let profile_dir = work_dir.join("edge-profile");
-    let url = format!(
-        "file:///{}",
-        html_path.to_string_lossy().replace('\\', "/")
-    );
+    let url = format!("file:///{}", html_path.to_string_lossy().replace('\\', "/"));
     let mut cmd = std::process::Command::new(edge);
     cmd.arg("--headless=new")
         .arg("--disable-gpu")
@@ -100,13 +109,16 @@ pub fn html_to_pdf(html: &str, out_path: &Path) -> Result<(), String> {
     let output = cmd.output();
     let _ = std::fs::remove_file(&html_path);
     let output = output.map_err(|err| format!("Không chạy được Edge để tạo PDF: {err}"))?;
-    let ok = out_path
-        .metadata()
-        .map(|m| m.len() > 0)
-        .unwrap_or(false);
+    let ok = out_path.metadata().map(|m| m.len() > 0).unwrap_or(false);
     if !ok {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        let tail: String = stderr.lines().last().unwrap_or("").chars().take(200).collect();
+        let tail: String = stderr
+            .lines()
+            .last()
+            .unwrap_or("")
+            .chars()
+            .take(200)
+            .collect();
         return Err(format!("Tạo file PDF thất bại. {tail}").trim().to_string());
     }
     Ok(())
@@ -124,7 +136,10 @@ pub struct PdfFilePrinter {
 
 impl PrinterPort for PdfFilePrinter {
     fn send(&self, content: &str, paper_width_mm: i64) -> Result<(), String> {
-        html_to_pdf(&receipt_text_to_html(content, paper_width_mm), &self.out_path)
+        html_to_pdf(
+            &receipt_text_to_html(content, paper_width_mm),
+            &self.out_path,
+        )
     }
 }
 
@@ -134,7 +149,10 @@ mod tests {
 
     #[test]
     fn file_stem_is_sanitised() {
-        assert_eq!(safe_file_stem("HoaDon ORD-0022/..\\x"), "HoaDon-ORD-0022----x");
+        assert_eq!(
+            safe_file_stem("HoaDon ORD-0022/..\\x"),
+            "HoaDon-ORD-0022----x"
+        );
         assert_eq!(safe_file_stem("***"), "BrewPOS");
     }
 

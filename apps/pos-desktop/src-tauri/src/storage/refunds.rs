@@ -66,7 +66,9 @@ impl StorageManager {
             ));
         }
         if !(1..=MAX_ORDER_MONEY_VND).contains(&input.amount_vnd) {
-            return Err(StorageError::ValidationFailed("Invalid refund request".into()));
+            return Err(StorageError::ValidationFailed(
+                "Invalid refund request".into(),
+            ));
         }
         let prior: Option<(String, String, i64, String)> = tx
             .query_row(

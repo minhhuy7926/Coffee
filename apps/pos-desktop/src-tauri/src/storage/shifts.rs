@@ -851,7 +851,9 @@ impl StorageManager {
             ));
         }
         let reviewed_at: String = conn
-            .query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now')", [], |row| row.get(0))
+            .query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now')", [], |row| {
+                row.get(0)
+            })
             .map_err(|err| map_rusqlite_error(err, "Read review time"))?;
         let record = ShiftReviewRecord {
             staff_id: admin.staff_id.clone(),

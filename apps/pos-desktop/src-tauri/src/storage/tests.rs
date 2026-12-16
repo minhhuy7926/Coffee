@@ -7401,15 +7401,28 @@ fn v16_keeps_closed_v15_orders_and_blocks_new_mixed_zero_sales() {
             VALUES (?1,?1,?1,?2,?2,'{}')", params![id, "a".repeat(64)]).unwrap();
     }
     let close = "UPDATE orders SET status='PAID',revision=revision+1 WHERE order_id=?1";
-    db.execute(close, ["closed-v15"]).expect("v15 accepts mixed sale");
+    db.execute(close, ["closed-v15"])
+        .expect("v15 accepts mixed sale");
     run_migrations(&mut db).expect("upgrade from v15");
-    let err = db.execute(close, ["open-v15"]).expect_err("mixed sale rejected");
-    assert!(err.to_string().contains("full redemption without promotions"), "{err}");
+    let err = db
+        .execute(close, ["open-v15"])
+        .expect_err("mixed sale rejected");
+    assert!(
+        err.to_string()
+            .contains("full redemption without promotions"),
+        "{err}"
+    );
     let history: Vec<(String, String, i64)> = db.prepare(
         "SELECT o.order_id,o.status,l.redeem_value_vnd FROM orders o JOIN order_loyalty l USING(order_id) ORDER BY o.order_id"
     ).unwrap().query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
         .unwrap().collect::<Result<_, _>>().unwrap();
-    assert_eq!(history, vec![("closed-v15".into(),"PAID".into(),20000), ("open-v15".into(),"OPEN".into(),20000)]);
+    assert_eq!(
+        history,
+        vec![
+            ("closed-v15".into(), "PAID".into(), 20000),
+            ("open-v15".into(), "OPEN".into(), 20000)
+        ]
+    );
 }
 
 #[test]
@@ -7444,7 +7457,8 @@ fn backup_passphrase_persists_via_dpapi_across_restart_and_clears_on_disarm() {
         assert!(armed.armed_for_this_launch);
         assert_eq!(armed.persisted_on_device, cfg!(windows));
 
-        let dpapi_path = super::encrypted_backup::persisted_passphrase_path(&db).expect("dpapi path");
+        let dpapi_path =
+            super::encrypted_backup::persisted_passphrase_path(&db).expect("dpapi path");
         if cfg!(windows) {
             assert!(dpapi_path.is_file());
             let protected = std::fs::read(&dpapi_path).expect("read dpapi file");
@@ -7483,9 +7497,16 @@ fn backup_passphrase_persists_via_dpapi_across_restart_and_clears_on_disarm() {
         assert_eq!(status.persisted_on_device, cfg!(windows));
 
         if cfg!(windows) {
-            let manifest = manager.run_backup_now(&admin.session_token).expect("auto-encrypted backup");
-            let encrypted = backup_dir.join(&manifest.file_name).with_extension("sqlite.enc");
-            assert!(encrypted.is_file(), "backup should auto-encrypt across restart");
+            let manifest = manager
+                .run_backup_now(&admin.session_token)
+                .expect("auto-encrypted backup");
+            let encrypted = backup_dir
+                .join(&manifest.file_name)
+                .with_extension("sqlite.enc");
+            assert!(
+                encrypted.is_file(),
+                "backup should auto-encrypt across restart"
+            );
             super::encrypted_backup::check_backup_passphrase(&encrypted, passphrase)
                 .expect("encrypted backup matches persisted passphrase");
         }
@@ -7495,7 +7516,8 @@ fn backup_passphrase_persists_via_dpapi_across_restart_and_clears_on_disarm() {
             .expect("disarm encryption");
         assert!(!disarmed.armed_for_this_launch);
         assert!(!disarmed.persisted_on_device);
-        let dpapi_path = super::encrypted_backup::persisted_passphrase_path(&db).expect("dpapi path");
+        let dpapi_path =
+            super::encrypted_backup::persisted_passphrase_path(&db).expect("dpapi path");
         assert!(!dpapi_path.exists());
     }
 

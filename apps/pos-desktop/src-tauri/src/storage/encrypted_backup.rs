@@ -529,7 +529,10 @@ pub(crate) fn save_persisted_passphrase(
             fs::create_dir_all(parent).map_err(|error| io("Create DPAPI directory", error))?;
         }
         let protected = dpapi::protect(passphrase.as_bytes())?;
-        let partial = parent.join(format!(".{PERSISTED_PASSPHRASE_FILE}.{}.partial", Uuid::new_v4()));
+        let partial = parent.join(format!(
+            ".{PERSISTED_PASSPHRASE_FILE}.{}.partial",
+            Uuid::new_v4()
+        ));
         let write_result = (|| -> Result<(), StorageError> {
             let mut file = private_file(&partial)?;
             file.write_all(&protected)
@@ -565,8 +568,8 @@ pub(crate) fn load_persisted_passphrase(
         if !target.is_file() {
             return Ok(None);
         }
-        let protected = fs::read(&target)
-            .map_err(|error| io("Read protected backup passphrase", error))?;
+        let protected =
+            fs::read(&target).map_err(|error| io("Read protected backup passphrase", error))?;
         let mut raw = dpapi::unprotect(&protected)?;
         let decoded = Zeroizing::new(
             String::from_utf8(std::mem::take(&mut *raw))

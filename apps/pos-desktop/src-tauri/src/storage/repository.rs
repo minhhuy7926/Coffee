@@ -98,7 +98,9 @@ impl StorageManager {
             }
             Ok(None) => {}
             Err(err) => {
-                eprintln!("[BREWPOS_BACKUP] Non-fatal persisted passphrase warning on startup: {err}");
+                eprintln!(
+                    "[BREWPOS_BACKUP] Non-fatal persisted passphrase warning on startup: {err}"
+                );
             }
         }
         Ok(manager)

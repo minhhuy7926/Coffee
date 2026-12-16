@@ -14,7 +14,7 @@ use brewpos_terminal_lib::storage::{
 };
 use rusqlite::{Connection, OpenFlags};
 use serde_json::{json, Value};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 const PIN: &str = "E2e@Test1234";
 
@@ -22,18 +22,21 @@ fn env(name: &str) -> String {
     std::env::var(name).unwrap_or_else(|_| panic!("missing {name}"))
 }
 
-fn open(dir: &PathBuf) -> StorageManager {
+fn open(dir: &Path) -> StorageManager {
     StorageManager::open(StorageConfig::new(dir.join("pos.sqlite"))).expect("open POS SQLite")
 }
 
 fn login(manager: &StorageManager) -> String {
     manager
-        .login_staff(LoginInput { staff_id: "admin".into(), pin: PIN.into() })
+        .login_staff(LoginInput {
+            staff_id: "admin".into(),
+            pin: PIN.into(),
+        })
         .expect("admin login")
         .session_token
 }
 
-fn read_only(dir: &PathBuf) -> Connection {
+fn read_only(dir: &Path) -> Connection {
     Connection::open_with_flags(dir.join("pos.sqlite"), OpenFlags::SQLITE_OPEN_READ_ONLY)
         .expect("read-only SQLite")
 }
@@ -81,7 +84,12 @@ fn line(qty: i64, key: &str) -> SaveOrderLineInput {
     }
 }
 
-fn new_order(manager: &StorageManager, key: &str, qty: i64, discount: i64) -> brewpos_terminal_lib::storage::OrderDetail {
+fn new_order(
+    manager: &StorageManager,
+    key: &str,
+    qty: i64,
+    discount: i64,
+) -> brewpos_terminal_lib::storage::OrderDetail {
     manager
         .save_draft_or_open_order(SaveOrderInput {
             order_id: None,
@@ -130,11 +138,18 @@ fn earn_points(manager: &StorageManager, phone: &str, points: i64, key: &str) ->
         })
         .expect("pay earning order");
     let sync_result = sync(manager);
-    (customer.customer_id, json!({ "earn_order_id": order.order_id, "paid_vnd": paid, "sync": sync_result }))
+    (
+        customer.customer_id,
+        json!({ "earn_order_id": order.order_id, "paid_vnd": paid, "sync": sync_result }),
+    )
 }
 
 fn balance(manager: &StorageManager, customer_id: &str) -> i64 {
-    manager.loyalty_member_card(customer_id).expect("member card").customer.balance
+    manager
+        .loyalty_member_card(customer_id)
+        .expect("member card")
+        .customer
+        .balance
 }
 
 fn emit(value: Value) {
@@ -152,27 +167,40 @@ fn pos_zero_total_worker_e2e() {
             std::fs::create_dir_all(&dir).expect("dir");
             let manager = open(&dir);
             manager
-                .bootstrap_admin(BootstrapAdminInput { staff_id: None, display_name: "Quản lý E2E".into(), pin: PIN.into() })
+                .bootstrap_admin(BootstrapAdminInput {
+                    staff_id: None,
+                    display_name: "Quản lý E2E".into(),
+                    pin: PIN.into(),
+                })
                 .expect("bootstrap admin");
             let admin = login(&manager);
             manager
-                .configure_cloud_sync(&admin, ConfigureCloudSyncInput {
-                    base_url: env("BREWPOS_E2E_URL"),
-                    bearer_token: Some(env("BREWPOS_E2E_DEVICE_TOKEN")),
-                    clear_token: false,
-                    auto_sync_enabled: Some(false),
-                })
+                .configure_cloud_sync(
+                    &admin,
+                    ConfigureCloudSyncInput {
+                        base_url: env("BREWPOS_E2E_URL"),
+                        bearer_token: Some(env("BREWPOS_E2E_DEVICE_TOKEN")),
+                        clear_token: false,
+                        auto_sync_enabled: Some(false),
+                    },
+                )
                 .expect("configure local Worker");
             let rule = tauri::async_runtime::block_on(manager.loyalty_refresh_rules())
                 .expect("refresh rules")
                 .expect("Cloud rule must be cached");
             let combo = phase == "combo_setup";
             // Earning shift, then a clean shift with a 100.000 ₫ float for the 0 ₫ order.
-            manager.open_cash_shift(0, &format!("{phase}-earn-shift")).expect("earn shift");
+            manager
+                .open_cash_shift(0, &format!("{phase}-earn-shift"))
+                .expect("earn shift");
             let points = if combo { 40 } else { 80 };
             let phone = if combo { "0912000789" } else { "0912000456" };
-            let (customer_id, earn) = earn_points(&manager, phone, points, &format!("{phase}-earn"));
-            let earn_shift = manager.get_open_cash_shift().expect("read shift").expect("open shift");
+            let (customer_id, earn) =
+                earn_points(&manager, phone, points, &format!("{phase}-earn"));
+            let earn_shift = manager
+                .get_open_cash_shift()
+                .expect("read shift")
+                .expect("open shift");
             manager
                 .close_cash_shift(CloseCashShiftInput {
                     shift_id: earn_shift.shift.shift_id.clone(),
@@ -181,16 +209,25 @@ fn pos_zero_total_worker_e2e() {
                     idempotency_key: format!("{phase}-close-earn"),
                 })
                 .expect("close earning shift");
-            let shift = manager.open_cash_shift(100000, &format!("{phase}-zero-shift")).expect("zero shift");
+            let shift = manager
+                .open_cash_shift(100000, &format!("{phase}-zero-shift"))
+                .expect("zero shift");
             // Main case: one 30.000 ₫ cup, redeem 60 points. Combo case: 10.000 ₫ promotion + 40 points.
-            let order = new_order(&manager, &format!("{phase}-zero"), 1, if combo { 10000 } else { 0 });
+            let order = new_order(
+                &manager,
+                &format!("{phase}-zero"),
+                1,
+                if combo { 10000 } else { 0 },
+            );
             manager
                 .loyalty_attach_customer(&order.order_id, Some(&customer_id))
                 .expect("attach");
             let redeem = if combo { 40 } else { 60 };
             let selection = manager.loyalty_set_redeem(&order.order_id, redeem);
             let selection_json = match &selection {
-                Ok(s) => json!({ "ok": true, "redeem_value_vnd": s.redeem_value_vnd, "total_vnd": s.total_vnd, "revision": s.order_revision }),
+                Ok(s) => {
+                    json!({ "ok": true, "redeem_value_vnd": s.redeem_value_vnd, "total_vnd": s.total_vnd, "revision": s.order_revision })
+                }
                 Err(e) => json!({ "ok": false, "error": e.to_string() }),
             };
             let state = json!({
@@ -209,7 +246,9 @@ fn pos_zero_total_worker_e2e() {
             }));
         }
         "offline_pay" | "combo_pay" => {
-            let state: Value = serde_json::from_str(&std::fs::read_to_string(&state_path).expect("state")).expect("state json");
+            let state: Value =
+                serde_json::from_str(&std::fs::read_to_string(&state_path).expect("state"))
+                    .expect("state json");
             let manager = open(&dir);
             let order_id = state["order_id"].as_str().unwrap();
             let pay = manager.confirm_cash_payment(ConfirmCashPaymentInput {
@@ -219,7 +258,9 @@ fn pos_zero_total_worker_e2e() {
                 idempotency_key: format!("{phase}-zero-pay"),
             });
             let pay_json = match &pay {
-                Ok(p) => json!({ "ok": true, "amount_vnd": p.amount_vnd, "change_vnd": p.change_vnd, "event_id": p.ledger_event_id, "outbox_status": p.outbox_status }),
+                Ok(p) => {
+                    json!({ "ok": true, "amount_vnd": p.amount_vnd, "change_vnd": p.change_vnd, "event_id": p.ledger_event_id, "outbox_status": p.outbox_status })
+                }
                 Err(e) => json!({ "ok": false, "error": e.to_string() }),
             };
             // The Worker is stopped during offline_pay: this cycle must keep everything queued.
@@ -234,25 +275,41 @@ fn pos_zero_total_worker_e2e() {
             }));
         }
         "reconnect" => {
-            let state: Value = serde_json::from_str(&std::fs::read_to_string(&state_path).expect("state")).expect("state json");
+            let state: Value =
+                serde_json::from_str(&std::fs::read_to_string(&state_path).expect("state"))
+                    .expect("state json");
             let order_id = state["order_id"].as_str().unwrap().to_string();
             let customer_id = state["customer_id"].as_str().unwrap().to_string();
             // Wait out the retry back-off that the offline attempt scheduled.
             let next_retry: i64 = read_only(&dir)
-                .query_row("SELECT MAX(next_retry_at_ms) FROM zero_total_sales", [], |r| r.get(0))
+                .query_row(
+                    "SELECT MAX(next_retry_at_ms) FROM zero_total_sales",
+                    [],
+                    |r| r.get(0),
+                )
                 .expect("retry time");
-            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_millis() as i64;
             if next_retry > now {
-                std::thread::sleep(std::time::Duration::from_millis((next_retry - now + 500) as u64));
+                std::thread::sleep(std::time::Duration::from_millis(
+                    (next_retry - now + 500) as u64,
+                ));
             }
             let manager = open(&dir);
             let first = sync(&manager);
             let second = sync(&manager);
             let admin = login(&manager);
-            let refund = manager.refund_payment(&admin, RefundPaymentInput {
-                order_id: order_id.clone(), amount_vnd: 1000, reason: "Thử hoàn tiền đơn 0 ₫".into(),
-                idempotency_key: "e2e-zero-refund".into(),
-            });
+            let refund = manager.refund_payment(
+                &admin,
+                RefundPaymentInput {
+                    order_id: order_id.clone(),
+                    amount_vnd: 1000,
+                    reason: "Thử hoàn tiền đơn 0 ₫".into(),
+                    idempotency_key: "e2e-zero-refund".into(),
+                },
+            );
             let conn = read_only(&dir);
             emit(json!({
                 "phase": phase, "sync_first": first, "sync_second": second,
@@ -272,13 +329,23 @@ fn pos_zero_total_worker_e2e() {
             }));
         }
         "cancel" => {
-            let state: Value = serde_json::from_str(&std::fs::read_to_string(&state_path).expect("state")).expect("state json");
+            let state: Value =
+                serde_json::from_str(&std::fs::read_to_string(&state_path).expect("state"))
+                    .expect("state json");
             let order_id = state["order_id"].as_str().unwrap().to_string();
             let customer_id = state["customer_id"].as_str().unwrap().to_string();
             let manager = open(&dir);
             let admin = login(&manager);
-            let first = manager.loyalty_cancel_zero_total_order(&admin, &order_id, "Khách đổi ý, hủy đơn thử");
-            let second = manager.loyalty_cancel_zero_total_order(&admin, &order_id, "Khách đổi ý, hủy đơn thử");
+            let first = manager.loyalty_cancel_zero_total_order(
+                &admin,
+                &order_id,
+                "Khách đổi ý, hủy đơn thử",
+            );
+            let second = manager.loyalty_cancel_zero_total_order(
+                &admin,
+                &order_id,
+                "Khách đổi ý, hủy đơn thử",
+            );
             let sync_first = sync(&manager);
             let sync_second = sync(&manager);
             let conn = read_only(&dir);
@@ -296,7 +363,9 @@ fn pos_zero_total_worker_e2e() {
             }));
         }
         "combo_sync" => {
-            let state: Value = serde_json::from_str(&std::fs::read_to_string(&state_path).expect("state")).expect("state json");
+            let state: Value =
+                serde_json::from_str(&std::fs::read_to_string(&state_path).expect("state"))
+                    .expect("state json");
             let order_id = state["order_id"].as_str().unwrap().to_string();
             let manager = open(&dir);
             let first = sync(&manager);

@@ -356,7 +356,7 @@ export function createDemoLoyaltyService(
     byId.set(c.customer_id, c);
   }
 
-  let currentOrderSubtotal = 30000;
+  const currentOrderSubtotal = 30000;
   let currentOrderRevision = 1;
   let attachedCustomerId: string | null = null;
   let redeemedPoints = 0;

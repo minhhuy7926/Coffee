@@ -17,9 +17,8 @@ use storage::{
     CloudSyncNowOutcome, CloudSyncStatus, ConfigureCloudSyncInput, ConfigurePayosInput,
     ConfigureSepayInput, ConfirmCashPaymentInput, ConfirmCashPaymentResult, CreatePayosQrInput,
     CreateProductInput, CreateStaffInput, DeleteStaffInput, EncryptedBackupArtifact,
-    EncryptedRestorePreview,
-    HandoverCashShiftInput, IntegrityReport, LabelPrintJob, LoginInput, LoginResult,
-    MenuCacheStatus, OpenCashShiftInput, OrderDetail, OrderSummary, PayosConfigStatus,
+    EncryptedRestorePreview, HandoverCashShiftInput, IntegrityReport, LabelPrintJob, LoginInput,
+    LoginResult, MenuCacheStatus, OpenCashShiftInput, OrderDetail, OrderSummary, PayosConfigStatus,
     PayosConnectionTestResult, PayosQrPaymentLink, PrintJob, RawDemoSheetCsvBundle,
     RecordCashMovementInput, RefundPaymentInput, RefundPaymentResult, ReprintInput,
     ResetStaffPinInput, RestorePreview, SalesHistorySummary, SaveOrderInput, SaveOrderLineInput,
@@ -1130,7 +1129,12 @@ pub struct PdfExportResponse {
 
 impl PdfExportResponse {
     fn fail(message: impl Into<String>) -> Self {
-        Self { ok: false, pdf_path: None, job: None, error: Some(message.into()) }
+        Self {
+            ok: false,
+            pdf_path: None,
+            job: None,
+            error: Some(message.into()),
+        }
     }
 }
 
@@ -1184,11 +1188,17 @@ async fn export_receipt_pdf(
     let out_path = brewpos_documents_dir(&app, "HoaDon").join(format!("{stem}.pdf"));
     let result = tauri::async_runtime::spawn_blocking(move || {
         if job.status == "PRINT_PENDING" {
-            let printer = pdf_export::PdfFilePrinter { out_path: out_path.clone() };
+            let printer = pdf_export::PdfFilePrinter {
+                out_path: out_path.clone(),
+            };
             match manager.dispatch_print_job(&job.print_job_id, &printer) {
                 Ok(done) if done.status == "PRINTED" => (Some(done), Ok(out_path)),
                 Ok(done) => {
-                    let msg = if done.last_error.is_empty() { "Tạo file PDF thất bại.".to_string() } else { done.last_error.clone() };
+                    let msg = if done.last_error.is_empty() {
+                        "Tạo file PDF thất bại.".to_string()
+                    } else {
+                        done.last_error.clone()
+                    };
                     (Some(done), Err(msg))
                 }
                 Err(error) => (None, Err(error.to_string())),
@@ -1210,9 +1220,19 @@ async fn export_receipt_pdf(
     Ok(match result {
         (job, Ok(path)) => {
             pdf_export::open_with_default_app(&path);
-            PdfExportResponse { ok: true, pdf_path: Some(path.to_string_lossy().into_owned()), job, error: None }
+            PdfExportResponse {
+                ok: true,
+                pdf_path: Some(path.to_string_lossy().into_owned()),
+                job,
+                error: None,
+            }
         }
-        (job, Err(msg)) => PdfExportResponse { ok: false, pdf_path: None, job, error: Some(msg) },
+        (job, Err(msg)) => PdfExportResponse {
+            ok: false,
+            pdf_path: None,
+            job,
+            error: Some(msg),
+        },
     })
 }
 
@@ -1242,13 +1262,19 @@ async fn export_document_pdf(
     let stem = pdf_export::safe_file_stem(&format!("{file_stem}-{}", pdf_timestamp()));
     let out_path = brewpos_documents_dir(&app, folder).join(format!("{stem}.pdf"));
     let target = out_path.clone();
-    let result = tauri::async_runtime::spawn_blocking(move || pdf_export::html_to_pdf(&html, &target))
-        .await
-        .map_err(|err| err.to_string())?;
+    let result =
+        tauri::async_runtime::spawn_blocking(move || pdf_export::html_to_pdf(&html, &target))
+            .await
+            .map_err(|err| err.to_string())?;
     Ok(match result {
         Ok(()) => {
             pdf_export::open_with_default_app(&out_path);
-            PdfExportResponse { ok: true, pdf_path: Some(out_path.to_string_lossy().into_owned()), job: None, error: None }
+            PdfExportResponse {
+                ok: true,
+                pdf_path: Some(out_path.to_string_lossy().into_owned()),
+                job: None,
+                error: None,
+            }
         }
         Err(msg) => PdfExportResponse::fail(msg),
     })
@@ -1269,10 +1295,22 @@ fn approve_shift_review(
 ) -> ShiftReviewResponse {
     match &state.manager {
         Some(manager) => match manager.approve_shift_review(&session_token, &shift_id) {
-            Ok(shift) => ShiftReviewResponse { available: true, shift: Some(shift), error: None },
-            Err(error) => ShiftReviewResponse { available: false, shift: None, error: Some(error) },
+            Ok(shift) => ShiftReviewResponse {
+                available: true,
+                shift: Some(shift),
+                error: None,
+            },
+            Err(error) => ShiftReviewResponse {
+                available: false,
+                shift: None,
+                error: Some(error),
+            },
         },
-        None => ShiftReviewResponse { available: false, shift: None, error: state.init_error.clone() },
+        None => ShiftReviewResponse {
+            available: false,
+            shift: None,
+            error: state.init_error.clone(),
+        },
     }
 }
 
@@ -3732,10 +3770,13 @@ fn initialize_storage_for_app(app: &tauri::AppHandle) -> AppStorageState {
 fn cloud_admin_manager(
     state: &tauri::State<'_, AppStorageState>,
 ) -> Result<Arc<StorageManager>, cloud_admin_tables::CloudAdminError> {
-    state.manager.clone().ok_or_else(|| cloud_admin_tables::CloudAdminError {
-        kind: "SERVER".into(),
-        message: "Lưu trữ trên máy chưa sẵn sàng.".into(),
-    })
+    state
+        .manager
+        .clone()
+        .ok_or_else(|| cloud_admin_tables::CloudAdminError {
+            kind: "SERVER".into(),
+            message: "Lưu trữ trên máy chưa sẵn sàng.".into(),
+        })
 }
 
 #[tauri::command]
@@ -3757,7 +3798,9 @@ async fn cloud_admin_login(
     password: String,
 ) -> Result<cloud_admin_tables::CloudAdminStatus, cloud_admin_tables::CloudAdminError> {
     let manager = cloud_admin_manager(&state)?;
-    sessions.login(&manager, &session_token, &username, &password).await
+    sessions
+        .login(&manager, &session_token, &username, &password)
+        .await
 }
 
 #[tauri::command]
@@ -3816,7 +3859,9 @@ async fn cloud_admin_save_loyalty_rule(
     input: cloud_admin_tables::CloudLoyaltyRuleInput,
 ) -> Result<cloud_admin_tables::CloudLoyaltyRule, cloud_admin_tables::CloudAdminError> {
     let manager = cloud_admin_manager(&state)?;
-    let saved = sessions.save_loyalty_rule(&manager, &session_token, &input).await?;
+    let saved = sessions
+        .save_loyalty_rule(&manager, &session_token, &input)
+        .await?;
     // Refresh this POS's rule cache now so the counter can earn/redeem straight away.
     if let Err(error) = manager.loyalty_refresh_rules_status().await {
         eprintln!("[BREWPOS_LOYALTY] rule refresh after save failed: {error}");
@@ -3832,7 +3877,9 @@ async fn cloud_admin_list_loyalty_customers(
     query: String,
 ) -> Result<Vec<cloud_admin_tables::CustomerRow>, cloud_admin_tables::CloudAdminError> {
     let manager = cloud_admin_manager(&state)?;
-    sessions.list_loyalty_customers(&manager, &session_token, &query).await
+    sessions
+        .list_loyalty_customers(&manager, &session_token, &query)
+        .await
 }
 
 #[tauri::command]
@@ -3843,7 +3890,9 @@ async fn cloud_admin_get_loyalty_customer(
     customer_id: String,
 ) -> Result<cloud_admin_tables::CustomerDetail, cloud_admin_tables::CloudAdminError> {
     let manager = cloud_admin_manager(&state)?;
-    sessions.get_loyalty_customer(&manager, &session_token, &customer_id).await
+    sessions
+        .get_loyalty_customer(&manager, &session_token, &customer_id)
+        .await
 }
 
 #[tauri::command]
@@ -3854,7 +3903,9 @@ async fn cloud_admin_reveal_loyalty_phone(
     customer_id: String,
 ) -> Result<String, cloud_admin_tables::CloudAdminError> {
     let manager = cloud_admin_manager(&state)?;
-    sessions.reveal_loyalty_phone(&manager, &session_token, &customer_id).await
+    sessions
+        .reveal_loyalty_phone(&manager, &session_token, &customer_id)
+        .await
 }
 
 #[tauri::command]
@@ -3865,7 +3916,9 @@ async fn cloud_admin_adjust_loyalty_points(
     input: cloud_admin_tables::PointAdjustment,
 ) -> Result<cloud_admin_tables::AdjustmentResult, cloud_admin_tables::CloudAdminError> {
     let manager = cloud_admin_manager(&state)?;
-    sessions.adjust_loyalty_points(&manager, &session_token, &input).await
+    sessions
+        .adjust_loyalty_points(&manager, &session_token, &input)
+        .await
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]

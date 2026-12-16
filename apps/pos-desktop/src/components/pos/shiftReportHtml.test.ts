@@ -51,7 +51,7 @@ describe('A4 shift handover report', () => {
     expect(html).toContain('BẢN NHÁP');
     expect(html).toContain('Quán &lt;Cà phê&gt;');
     expect(html).toContain('Thiếu so với sổ');
-    expect(html).toMatch(/-10\.000 ₫/);
+    expect(html).toMatch(/-10\.000\u00a0₫/);
     expect(html).toContain('Người nhận ca');
   });
 
