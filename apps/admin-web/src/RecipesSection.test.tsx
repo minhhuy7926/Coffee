@@ -181,63 +181,13 @@ describe('Công thức tab inside Kho (IngredientsPanel)', () => {
     expect(screen.getByRole('button', { name: /Trà đào/ })).toHaveTextContent('1 nguyên liệu');
   });
 
-  it('seeds starter recipes via 404 fallback on un-updated Worker and refreshes Kho', async () => {
-    const stockItems: {
-      item_id: string;
-      name: string;
-      category: 'INGREDIENTS' | 'SUPPLIES';
-      unit: string;
-      current_stock: number;
-      max_stock: number;
-      last_unit_cost_vnd: number;
-      supplier: string;
-      updated_at_epoch: number;
-    }[] = [];
-    const ingredients: {
-      ingredient_id: string;
-      name: string;
-      unit: 'g' | 'ml' | 'cai';
-      reorder_threshold_milli: number;
-      is_active: boolean;
-      updated_at_epoch: number;
-    }[] = [];
-    const recipes: {
-      product_id: string;
-      variant_id: string;
-      ingredient_id: string;
-      quantity_milli: number;
-      updated_at_epoch: number;
-    }[] = [];
-
-    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
-      if (url.endsWith('/inventory/stock') && (!init?.method || init.method === 'GET')) {
+  it('shows honest Windows POS sync guidance when Cloud has zero configured recipes', async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.endsWith('/inventory/stock')) {
         return new Response(
-          JSON.stringify({ low_stock_threshold_percent: 20, items: stockItems, movements: [] }),
+          JSON.stringify({ low_stock_threshold_percent: 20, items: [], movements: [] }),
           { status: 200 },
         );
-      }
-      if (url.endsWith('/inventory/stock') && init?.method === 'POST') {
-        const body = JSON.parse(String(init.body ?? '{}')) as {
-          name: string;
-          category: 'INGREDIENTS' | 'SUPPLIES';
-          unit: string;
-          current_stock: number;
-          max_stock: number;
-          last_unit_cost_vnd: number;
-        };
-        const created = {
-          item_id: `stk-${stockItems.length + 1}`,
-          name: body.name,
-          category: body.category,
-          unit: body.unit,
-          current_stock: body.current_stock,
-          max_stock: body.max_stock,
-          last_unit_cost_vnd: body.last_unit_cost_vnd,
-          supplier: '',
-          updated_at_epoch: 1797500000,
-        };
-        stockItems.push(created);
-        return new Response(JSON.stringify({ item: created }), { status: 201 });
       }
       if (url.endsWith('/menu/catalog')) {
         return new Response(
@@ -264,8 +214,8 @@ describe('Công thức tab inside Kho (IngredientsPanel)', () => {
       if (url.endsWith('/inventory/config')) {
         return new Response(
           JSON.stringify({
-            ingredients,
-            recipes,
+            ingredients: [],
+            recipes: [],
             costing_status: 'NOT_READY',
             stock_status: 'NOT_CONFIGURED',
             message: '',
@@ -273,51 +223,16 @@ describe('Công thức tab inside Kho (IngredientsPanel)', () => {
           { status: 200 },
         );
       }
-      if (url.endsWith('/inventory/seed-recipes')) {
-        return new Response(JSON.stringify({ error: { code: 'NOT_FOUND' } }), { status: 404 });
-      }
-      if (url.endsWith('/inventory/ingredients') && init?.method === 'POST') {
-        const body = JSON.parse(String(init.body ?? '{}')) as { name: string; unit: 'g' | 'ml' | 'cai' };
-        const created = {
-          ingredient_id: `ing-${ingredients.length + 1}`,
-          name: body.name,
-          unit: body.unit,
-          reorder_threshold_milli: 0,
-          is_active: true,
-          updated_at_epoch: 1797500000,
-        };
-        ingredients.push(created);
-        return new Response(JSON.stringify({ ingredient: created }), { status: 201 });
-      }
-      if (url.endsWith('/inventory/recipes/coffee_01') && init?.method === 'PUT') {
-        const body = JSON.parse(String(init.body ?? '{}')) as {
-          variant_id: string;
-          lines: { ingredient_id: string; quantity_milli: number }[];
-        };
-        for (const line of body.lines) {
-          recipes.push({
-            product_id: 'coffee_01',
-            variant_id: body.variant_id,
-            ingredient_id: line.ingredient_id,
-            quantity_milli: line.quantity_milli,
-            updated_at_epoch: 1797500000,
-          });
-        }
-        return new Response(JSON.stringify({ product_id: 'coffee_01', lines: body.lines }), { status: 200 });
-      }
       return new Response(JSON.stringify({}), { status: 404 });
     });
     vi.stubGlobal('fetch', fetchMock);
 
     render(<IngredientsPanel />);
     fireEvent.click(screen.getByRole('button', { name: 'Công thức' }));
-    const seedButton = await screen.findByRole('button', { name: 'Nạp công thức mẫu' });
-    fireEvent.click(seedButton);
 
-    expect(await screen.findByText(/Đã nạp 55 nguyên liệu và 1 công thức mẫu/)).toBeVisible();
-    const denDaRow = screen.getByRole('button', { name: /Đen đá/ });
-    expect(denDaRow).toHaveTextContent('5 nguyên liệu');
-    expect(denDaRow).toHaveTextContent('22% vốn');
-    expect(denDaRow).toHaveTextContent('Vốn ~6.725');
+    expect(
+      await screen.findByText(/Chưa nhận công thức từ máy POS Windows/),
+    ).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Nạp công thức mẫu' })).toBeNull();
   });
 });

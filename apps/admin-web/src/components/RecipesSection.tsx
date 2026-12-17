@@ -3,12 +3,10 @@ import {
   AlertTriangle,
   BookOpen,
   ChevronRight,
-  Loader2,
   Plus,
   RefreshCw,
   Search,
   Trash2,
-  Wand2,
 } from 'lucide-react';
 import {
   createInventoryStockItem,
@@ -16,7 +14,6 @@ import {
   loadMenuCatalog,
   saveInventoryIngredient,
   saveInventoryRecipe,
-  seedInventoryRecipes,
   type AdminInventoryStockItem,
   type InventoryDraftConfig,
   type InventoryIngredientDraft,
@@ -24,12 +21,6 @@ import {
   type MenuProduct,
 } from '../api';
 import { SYNTHETIC_MENU } from '../demoFixtures';
-import {
-  normalizeVnKey,
-  RECIPE_SEED_INGREDIENTS,
-  RECIPE_SEED_RECIPES,
-  seedRecipesFallbackViaLiveApi,
-} from '../recipeSeed';
 import { BottomSheet } from './BottomSheet';
 
 interface RecipeLineDraft {
@@ -40,6 +31,10 @@ interface RecipeLineDraft {
 type RecipeFilter = 'all' | 'configured' | 'missing';
 
 const money = (value: number) => `${new Intl.NumberFormat('vi-VN').format(value)}\u00a0₫`;
+
+function normalizeVnKey(value: string): string {
+  return value.normalize('NFC').trim().toLowerCase().replace(/\s+/g, ' ');
+}
 
 function stockMatchForIngredient(
   ingredient: InventoryIngredientDraft | undefined,
@@ -96,12 +91,12 @@ function estimateLineCostVnd(
     stockUnit === 'cai' ||
     stockUnit === 'quả' ||
     stockUnit === 'qua' ||
+    stockUnit === 'hũ' ||
+    stockUnit === 'hu' ||
     stockUnit === 'hộp' ||
     stockUnit === 'hop' ||
     stockUnit === 'gói' ||
-    stockUnit === 'goi' ||
-    stockUnit === 'hũ' ||
-    stockUnit === 'hu'
+    stockUnit === 'goi'
   ) {
     multiplier = qty;
   }
@@ -131,8 +126,6 @@ export function RecipesSection({
       : null,
   );
   const [loading, setLoading] = useState(!demoMode);
-  const [seeding, setSeeding] = useState(false);
-  const [seedProgress, setSeedProgress] = useState<{ done: number; total: number } | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [search, setSearch] = useState('');
@@ -240,28 +233,6 @@ export function RecipesSection({
     return Math.round(pcts.reduce((acc, v) => acc + v, 0) / pcts.length);
   }, [products, recipeSummaryByProduct]);
 
-  const canSeedStarter = useMemo(() => {
-    if (demoMode || !config || !menu) return false;
-    const ingNames = new Set(config.ingredients.map((item) => normalizeVnKey(item.name)));
-    const stockNames = new Set(stockItems.map((item) => normalizeVnKey(item.name)));
-    const hasMissingIngOrStock = RECIPE_SEED_INGREDIENTS.some(
-      (seed) => !ingNames.has(normalizeVnKey(seed.name)) || !stockNames.has(normalizeVnKey(seed.name)),
-    );
-    if (hasMissingIngOrStock) return true;
-
-    const configuredProductIds = new Set(
-      config.recipes.filter((r) => r.variant_id === '').map((r) => r.product_id),
-    );
-    const productById = new Set(products.map((p) => p.id));
-    const productByName = new Map(products.map((p) => [normalizeVnKey(p.name), p.id]));
-    return RECIPE_SEED_RECIPES.some((seed) => {
-      const matched = productById.has(seed.productId)
-        ? seed.productId
-        : productByName.get(normalizeVnKey(seed.productName));
-      return Boolean(matched && !configuredProductIds.has(matched));
-    });
-  }, [config, demoMode, menu, products, stockItems]);
-
   const filteredProducts = useMemo(() => {
     const q = normalizeVnKey(search);
     return products.filter((product) => {
@@ -275,46 +246,6 @@ export function RecipesSection({
       );
     });
   }, [categoryNameById, filter, products, recipeSummaryByProduct, search]);
-
-  async function handleSeedStarter() {
-    if (seeding || demoMode || !menu || !config) return;
-    setSeeding(true);
-    setSeedProgress(null);
-    setError('');
-    setNotice('');
-    try {
-      let summary = await seedInventoryRecipes();
-      if (summary === null) {
-        summary = await seedRecipesFallbackViaLiveApi({
-          products,
-          stockItems,
-          currentConfig: config,
-          onProgress: (done, total) => setSeedProgress({ done, total }),
-        });
-      }
-      const [nextMenu, nextConfig] = await Promise.all([loadMenuCatalog(), loadInventoryDraftConfig()]);
-      setMenu(nextMenu);
-      setConfig(nextConfig);
-      onStockChanged?.();
-
-      if (
-        summary.added_stock_items === 0 &&
-        summary.added_ingredients === 0 &&
-        summary.added_recipes === 0
-      ) {
-        setNotice('Bộ công thức mẫu đã có đủ trên Cloud (không ghi đè công thức bạn đã sửa).');
-      } else {
-        setNotice(
-          `Đã nạp ${Math.max(summary.added_stock_items, summary.added_ingredients)} nguyên liệu và ${summary.added_recipes} công thức mẫu (giữ nguyên món đã sửa). Nhớ nhập tồn đầu ở tab Kho.`,
-        );
-      }
-    } catch (failure) {
-      setError(failure instanceof Error ? failure.message : 'Không nạp được bộ công thức mẫu.');
-    } finally {
-      setSeeding(false);
-      setSeedProgress(null);
-    }
-  }
 
   function openProductRecipe(product: MenuProduct, nextVariantId = '', source = config) {
     setSelectedProduct(product);
@@ -518,33 +449,12 @@ export function RecipesSection({
               Chưa có ({products.length - configuredCount})
             </button>
           </div>
-          {canSeedStarter && (
-            <button
-              type="button"
-              className="admin-secondary-button admin-stock-action-btn"
-              onClick={() => void handleSeedStarter()}
-              disabled={loading || seeding}
-            >
-              {seeding ? (
-                <Loader2 size={16} strokeWidth={1.75} className="admin-spin" aria-hidden="true" />
-              ) : (
-                <Wand2 size={16} strokeWidth={1.75} aria-hidden="true" />
-              )}
-              <span>
-                {seeding
-                  ? seedProgress
-                    ? `Đang nạp ${seedProgress.done}/${seedProgress.total}…`
-                    : 'Đang nạp mẫu…'
-                  : 'Nạp công thức mẫu'}
-              </span>
-            </button>
-          )}
           <button
             type="button"
             className="admin-secondary-button admin-icon-button"
             aria-label="Làm mới công thức"
             onClick={() => void refresh()}
-            disabled={loading || seeding}
+            disabled={loading}
           >
             <RefreshCw size={17} strokeWidth={1.75} className={loading ? 'admin-spin' : undefined} aria-hidden="true" />
           </button>
@@ -587,6 +497,15 @@ export function RecipesSection({
             </section>
           </div>
 
+          {!demoMode && products.length > 0 && configuredCount === 0 && (
+            <p className="admin-sync-quiet" role="status">
+              <AlertTriangle size={15} strokeWidth={1.75} aria-hidden="true" />
+              <span>
+                Chưa nhận công thức từ máy POS Windows. Mở app POS Windows và đồng bộ Cloud để cập nhật kho và công thức thật lên iPhone.
+              </span>
+            </p>
+          )}
+
           <section className="admin-section admin-section--inset" aria-labelledby="recipes-list-heading">
             <div className="admin-section-heading">
               <h2 id="recipes-list-heading">
@@ -599,17 +518,6 @@ export function RecipesSection({
               <div className="admin-empty-state">
                 <BookOpen size={28} strokeWidth={1.75} aria-hidden="true" />
                 <strong>{products.length === 0 ? 'Chưa có món trong thực đơn' : 'Không tìm thấy món phù hợp'}</strong>
-                {products.length > 0 && canSeedStarter && (
-                  <button
-                    type="button"
-                    className="admin-primary-button"
-                    onClick={() => void handleSeedStarter()}
-                    disabled={seeding}
-                  >
-                    <Wand2 size={16} strokeWidth={1.75} aria-hidden="true" />
-                    <span>Nạp 55 công thức mẫu</span>
-                  </button>
-                )}
               </div>
             ) : (
               <div className="admin-ios-list">
