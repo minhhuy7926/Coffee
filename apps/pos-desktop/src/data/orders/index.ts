@@ -1,5 +1,6 @@
 export {
   OrderStorageError,
+  cancelUnpaidOrderInSqlite,
   confirmCashPaymentInSqlite,
   confirmQrPaymentInSqlite,
   createClientSaveKey,

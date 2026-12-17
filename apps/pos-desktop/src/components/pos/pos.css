@@ -1763,6 +1763,22 @@
   flex-shrink: 0;
 }
 
+@media (max-width: 560px) {
+  .pos-unpaid-item {
+    flex-wrap: wrap;
+  }
+
+  .pos-unpaid-item__actions {
+    width: 100%;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+  }
+
+  .pos-unpaid-item__actions .bp-money {
+    margin-right: auto;
+  }
+}
+
 /* === 8. SHARED POS MANAGEMENT & DIALOG SURFACES === */
 .pos-checkout__qr-box {
   display: flex;

@@ -1,4 +1,4 @@
-import { ClipboardList, FolderOpen, Plus, RotateCcw } from 'lucide-react';
+import { ClipboardList, FolderOpen, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import type { OrderSummaryDto } from '../../data/orders';
 import { Alert, Badge, Button, Dialog, EmptyState, MoneyDisplay } from '../ui';
 
@@ -8,10 +8,12 @@ export interface UnpaidOrdersDialogProps {
   readonly activeOrderId: string | null;
   readonly loading: boolean;
   readonly openingOrderId: string | null;
+  readonly deletingOrderId: string | null;
   readonly errorMessage: string | null;
   readonly onClose: () => void;
   readonly onRefresh: () => void;
   readonly onSelectOrder: (orderId: string) => void;
+  readonly onDeleteOrder: (order: OrderSummaryDto) => void;
   readonly onStartNewOrder: () => void;
 }
 
@@ -34,10 +36,12 @@ export function UnpaidOrdersDialog({
   activeOrderId,
   loading,
   openingOrderId,
+  deletingOrderId,
   errorMessage,
   onClose,
   onRefresh,
   onSelectOrder,
+  onDeleteOrder,
   onStartNewOrder,
 }: UnpaidOrdersDialogProps) {
   return (
@@ -133,6 +137,16 @@ export function UnpaidOrdersDialog({
                       onClick={() => onSelectOrder(order.order_id)}
                     >
                       Mở đơn
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      disabled={deletingOrderId !== null || openingOrderId !== null}
+                      leadingIcon={<Trash2 size={15} strokeWidth={1.75} />}
+                      aria-label={`Xóa đơn chờ ${order.display_code ?? order.order_code}`}
+                      onClick={() => onDeleteOrder(order)}
+                    >
+                      Xóa
                     </Button>
                   </div>
                 </div>
