@@ -1266,10 +1266,10 @@ export function POSShellPage({
         setClientSaveKey(createClientSaveKey());
         setSaveNotice({
           type: 'success',
-          message: `Đã mở đơn ${detail.order_code} (${detail.total_quantity} món · giữ nguyên giá lúc lưu)`,
+          message: `Đã mở đơn ${detail.display_code ?? detail.order_code} (${detail.total_quantity} món · giữ nguyên giá lúc lưu)`,
         });
         setErrorBanner(null);
-        setFeedbackMessage(`Đang chỉnh sửa đơn ${detail.order_code}`);
+        setFeedbackMessage(`Đang chỉnh sửa đơn ${detail.display_code ?? detail.order_code}`);
         setUnpaidDialogOpen(false);
         setPendingSwitchAction(null);
       } catch (err) {
@@ -1395,8 +1395,8 @@ export function POSShellPage({
           type: 'success',
           message:
             changedDuringSave || payloadWasOlder
-              ? `Đã lưu đơn ${saved.order_code}; giỏ hiện tại còn thay đổi chưa lưu.`
-              : `Đã lưu đơn ${saved.order_code} (lần ${saved.revision})`,
+              ? `Đã lưu đơn ${saved.display_code ?? saved.order_code}; giỏ hiện tại còn thay đổi chưa lưu.`
+              : `Đã lưu đơn ${saved.display_code ?? saved.order_code} (lần ${saved.revision})`,
         });
       }
       await refreshUnpaidOrders();
@@ -1598,7 +1598,7 @@ export function POSShellPage({
           tenderedVnd === 0,
       );
 
-      const paidOrderCode = orderForPayment.orderCode;
+      const paidOrderCode = orderForPayment.displayCode ?? orderForPayment.orderCode;
       cartSessionRef.current += 1;
       cartVersionRef.current += 1;
       pendingCreatePayloadRef.current = null;
@@ -1638,7 +1638,7 @@ export function POSShellPage({
         labelQueueError: payment.label_queue_error ?? null,
         serviceMode: 'TAKEAWAY',
         tableNameSnapshot: '',
-        createdAt: new Date().toISOString(),
+        createdAt: orderForPayment.createdAt,
         lines: receiptLines,
         loyalty:
           snapshotLoyaltyCustomer && snapshotLoyaltySelection && snapshotLoyaltySelection.redeem_points > 0
@@ -1671,6 +1671,8 @@ export function POSShellPage({
     return {
       orderId: orderMeta.orderId,
       orderCode: orderMeta.orderCode,
+      displayCode: orderMeta.displayCode,
+      createdAt: orderMeta.createdAt,
       revision: orderMeta.revision,
       totalVnd: effectiveTotal,
     };
@@ -1687,7 +1689,7 @@ export function POSShellPage({
 
       if (result.status === 'CONFIRMED' && result.payment) {
         const payment = result.payment;
-        const paidOrderCode = preparedOrder.orderCode;
+        const paidOrderCode = preparedOrder.displayCode ?? preparedOrder.orderCode;
         const receiptLines = mapCartLinesToReceiptPreview(cart.lines);
         const snapshotSubtotalVnd = cartTotals.subtotalVnd;
         const snapshotLoyaltySelection = loyaltySelection;
@@ -1739,7 +1741,7 @@ export function POSShellPage({
             verificationSource: 'SEPAY',
             serviceMode: 'TAKEAWAY',
             tableNameSnapshot: '',
-            createdAt: new Date().toISOString(),
+            createdAt: preparedOrder.createdAt,
             lines: receiptLines,
             loyalty:
               snapshotLoyaltyCustomer &&
@@ -1810,7 +1812,7 @@ export function POSShellPage({
         bankReference.trim(),
       );
 
-      const paidOrderCode = orderForPayment.orderCode;
+      const paidOrderCode = orderForPayment.displayCode ?? orderForPayment.orderCode;
       cartSessionRef.current += 1;
       cartVersionRef.current += 1;
       pendingCreatePayloadRef.current = null;
@@ -1852,7 +1854,7 @@ export function POSShellPage({
         verificationSource: 'MANUAL',
         serviceMode: 'TAKEAWAY',
         tableNameSnapshot: '',
-        createdAt: new Date().toISOString(),
+        createdAt: orderForPayment.createdAt,
         lines: receiptLines,
         loyalty:
           snapshotLoyaltyCustomer &&
@@ -2048,7 +2050,7 @@ export function POSShellPage({
           />
           <CheckoutDialog
             open={checkoutDialogOpen}
-            cartOrderCode={activeOrder?.orderCode ?? cart.orderCode}
+            cartOrderCode={activeOrder?.displayCode ?? activeOrder?.orderCode ?? cart.orderCode}
             totals={cartTotals}
             initialTenderInput={initialCheckoutTender}
             storeSettings={storeSettings}

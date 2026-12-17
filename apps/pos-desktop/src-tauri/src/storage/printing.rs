@@ -387,7 +387,10 @@ impl StorageManager {
         if job.job_type == "REPRINT" {
             lines.push("=== BẢN SAO ===".to_string());
         }
-        lines.push(format!("Mã đơn: {}", order.order_code));
+        lines.push(format!(
+            "Mã đơn: {} · {}",
+            order.order_day, order.display_code
+        ));
         lines.push(rule.clone());
         for item in &order.lines {
             lines.push(format!(

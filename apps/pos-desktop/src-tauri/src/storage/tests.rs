@@ -1217,6 +1217,46 @@ impl PrinterPort for AcceptedPrinter {
 }
 
 #[test]
+fn daily_order_numbers_upgrade_and_cross_local_midnight() {
+    let mut db = Connection::open_in_memory().unwrap();
+    run_migrations_with_specs(&mut db, &MIGRATIONS[..16]).unwrap();
+    let insert = |db: &Connection, id: &str, created_at: &str| {
+        db.execute(
+            "INSERT INTO orders(order_id, order_code, status, line_count, total_quantity,
+             subtotal_vnd, total_vnd, created_at) VALUES (?1, 'ORD-' || ?1, 'DRAFT', 1, 1, 100, 100, ?2)",
+            [id, created_at],
+        ).unwrap();
+    };
+    insert(&db, "legacy", "2026-12-16T16:59:59Z");
+    run_migrations(&mut db).unwrap();
+    insert(&db, "held", "2026-12-16T16:59:59Z");
+    db.execute(
+        "UPDATE orders SET status='CANCELLED' WHERE order_id='held'",
+        [],
+    )
+    .unwrap();
+    insert(&db, "second", "2026-12-16T16:59:59Z");
+    insert(&db, "next", "2026-12-16T17:00:00Z");
+    let mut query = db.prepare(
+        "SELECT order_day || ' ' || display_code FROM orders_for_display ORDER BY creation_rowid",
+    ).unwrap();
+    let labels: Vec<String> = query
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(
+        labels,
+        [
+            "2026-12-16 ORD-legacy",
+            "2026-12-16 OR001",
+            "2026-12-16 OR002",
+            "2026-12-17 OR001"
+        ]
+    );
+}
+
+#[test]
 fn manual_qr_migration_preserves_existing_v11_data() {
     let dir = TempDir::new().expect("temp dir");
     let path = dir.path().join("upgrade.sqlite");
@@ -1400,6 +1440,7 @@ fn tc_bp14_02_reprints_never_create_new_payment_or_revenue() {
         .receipt_preview(&first.print_job_id)
         .expect("58mm preview");
     assert!(preview.contains("BẢN SAO"));
+    assert!(preview.contains(&format!("{} · OR001", order.order_day)));
     assert!(preview.contains("30.000 đ"));
     assert!(preview.lines().all(|line| line.chars().count() <= 32));
     let raw = Connection::open(path).expect("read db");
@@ -2324,6 +2365,7 @@ fn tc_bp10_01_save_edit_reopen_and_multi_order_isolation() {
             .expect("save order 1");
         order_1_id = saved_1.order_id.clone();
         assert_eq!(saved_1.order_code, "ORD-0001");
+        assert_eq!(saved_1.display_code, "OR001");
         assert_eq!(saved_1.status, OrderStatus::Open);
         assert_eq!(saved_1.revision, 1);
         assert_eq!(saved_1.total_quantity, 3);
@@ -2346,6 +2388,7 @@ fn tc_bp10_01_save_edit_reopen_and_multi_order_isolation() {
             .expect("idempotent retry");
         assert_eq!(dup_retry.order_id, order_1_id);
         assert_eq!(dup_retry.order_code, "ORD-0001");
+        assert_eq!(dup_retry.display_code, saved_1.display_code);
 
         // Order 2: independent draft order
         let saved_2 = manager
@@ -2363,6 +2406,7 @@ fn tc_bp10_01_save_edit_reopen_and_multi_order_isolation() {
             .expect("save order 2");
         order_2_id = saved_2.order_id.clone();
         assert_eq!(saved_2.order_code, "ORD-0002");
+        assert_eq!(saved_2.display_code, "OR002");
         assert_eq!(saved_2.status, OrderStatus::Draft);
         assert_eq!(saved_2.total_vnd, 30000);
 
@@ -2381,6 +2425,7 @@ fn tc_bp10_01_save_edit_reopen_and_multi_order_isolation() {
             })
             .expect("update order 1");
         assert_eq!(updated_1.revision, 2);
+        assert_eq!(updated_1.display_code, saved_1.display_code);
         assert_eq!(updated_1.total_quantity, 4);
         assert_eq!(updated_1.total_vnd, 140000);
 

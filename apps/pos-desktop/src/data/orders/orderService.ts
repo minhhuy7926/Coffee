@@ -22,6 +22,8 @@ export interface OrderServiceSelection {
 export interface OrderSummaryDto {
   readonly order_id: string;
   readonly order_code: string;
+  readonly display_code?: string;
+  readonly order_day?: string;
   readonly status: OrderStatusDto;
   readonly revision: number;
   readonly currency: string;
@@ -82,6 +84,8 @@ export interface OrderLoyaltySnapshotDto {
 export interface OrderDetailDto {
   readonly order_id: string;
   readonly order_code: string;
+  readonly display_code?: string;
+  readonly order_day?: string;
   readonly status: OrderStatusDto;
   readonly revision: number;
   readonly currency: string;
@@ -195,6 +199,8 @@ export class OrderStorageError extends Error {
 export interface ActivePersistedOrderMeta {
   readonly orderId: string;
   readonly orderCode: string;
+  readonly displayCode?: string;
+  readonly createdAt?: string;
   readonly status: OrderStatusDto;
   readonly revision: number;
   readonly updatedAt: string;
@@ -299,7 +305,7 @@ export function mapOrderDetailToCartState(order: OrderDetailDto): {
 
   return {
     cart: {
-      orderCode: order.order_code,
+      orderCode: order.display_code ?? order.order_code,
       nextLineSeq: order.lines.length + 1,
       isDemo: false,
       lines,
@@ -316,6 +322,8 @@ export function mapOrderDetailToCartState(order: OrderDetailDto): {
     meta: {
       orderId: order.order_id,
       orderCode: order.order_code,
+      displayCode: order.display_code ?? order.order_code,
+      createdAt: order.created_at,
       status: order.status,
       revision: order.revision,
       updatedAt: order.updated_at,
@@ -512,12 +520,15 @@ export async function confirmQrPaymentInSqlite(
 export interface PaidOrderRecordDto {
   readonly order_id: string;
   readonly order_code: string;
+  readonly display_code?: string;
+  readonly order_day?: string;
   readonly status: string;
   readonly total_quantity: number;
   readonly total_vnd: number;
   readonly refunded_vnd: number;
   readonly payment_method: string;
   readonly paid_at: string;
+  readonly created_at?: string;
   readonly service_mode?: string;
   readonly table_id?: string | null;
   readonly table_name_snapshot?: string;

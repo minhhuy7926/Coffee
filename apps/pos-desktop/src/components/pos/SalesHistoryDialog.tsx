@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { Fragment, useCallback, useEffect, useState, type FormEvent } from 'react';
 import { ArrowLeft, FileText, ReceiptText, RefreshCw, RotateCcw } from 'lucide-react';
 import {
   createPaymentIdempotencyKey,
@@ -143,7 +143,7 @@ export function SalesHistoryDialog({
     })
       .then(async (res) => {
         setNotice(
-          `Đã hoàn ${formatVnd(res.amount_vnd)} cho đơn ${refundTarget.order_code}. Còn lại: ${formatVnd(res.remaining_vnd)}.`,
+          `Đã hoàn ${formatVnd(res.amount_vnd)} cho đơn ${refundTarget.display_code ?? refundTarget.order_code}. Còn lại: ${formatVnd(res.remaining_vnd)}.`,
         );
         setRefundTarget(null);
         await refresh();
@@ -199,8 +199,8 @@ export function SalesHistoryDialog({
         </div>
 
         <OrderReceiptPreview
-          orderCode={detail.order_code}
-          createdAt={detail.updated_at || detail.created_at}
+          orderCode={detail.display_code ?? detail.order_code}
+          createdAt={detail.created_at}
           serviceMode={detail.service_mode}
           tableNameSnapshot={detail.table_name_snapshot}
           lines={detail.lines.map((line) => ({
@@ -238,7 +238,7 @@ export function SalesHistoryDialog({
     <Dialog
       open={open}
       onClose={onClose}
-      title={receiptTarget ? `Hóa đơn ${receiptTarget.record.order_code}` : 'Lịch sử đơn & Doanh thu'}
+      title={receiptTarget ? `Hóa đơn ${receiptTarget.record.display_code ?? receiptTarget.record.order_code}` : 'Lịch sử đơn & Doanh thu'}
       description={
         receiptTarget
           ? 'Chi tiết hóa đơn mở lại từ dữ liệu đã lưu trong SQLite.'
@@ -291,7 +291,7 @@ export function SalesHistoryDialog({
 
           {refundTarget && (
             <form onSubmit={handleSubmitRefund} className="pos-refund-box">
-              <div className="pos-dialog-subheading">Hoàn tiền đơn {refundTarget.order_code}</div>
+              <div className="pos-dialog-subheading">Hoàn tiền đơn {refundTarget.display_code ?? refundTarget.order_code}</div>
               <Input
                 label="Số tiền hoàn (VND)"
                 name="refundAmount"
@@ -351,14 +351,18 @@ export function SalesHistoryDialog({
             />
           ) : (
             <div className="pos-dialog-scroll">
-              {summary?.recent_orders.map((order) => {
+              {summary?.recent_orders.map((order, index, orders) => {
                 const remaining = Math.max(0, order.total_vnd - order.refunded_vnd);
                 const isZeroPointOrder = order.payment_method === 'LOYALTY_POINTS';
                 return (
-                  <div key={order.order_id} className="pos-dialog-card pos-dialog-card--row">
+                  <Fragment key={order.order_id}>
+                    {order.order_day && order.order_day !== orders[index - 1]?.order_day && (
+                      <h3 className="pos-dialog-subheading">{order.order_day}</h3>
+                    )}
+                  <div className="pos-dialog-card pos-dialog-card--row">
                     <div>
                       <div className="pos-dialog-card__title">
-                        <strong>{order.order_code}</strong>
+                        <strong>{order.display_code ?? order.order_code}</strong>
                         <Badge variant={order.status === 'REFUNDED' ? 'warning' : 'success'}>
                           {order.status === 'REFUNDED' ? 'Đã hoàn' : 'Đã thanh toán'}
                         </Badge>
@@ -396,6 +400,7 @@ export function SalesHistoryDialog({
                       )}
                     </div>
                   </div>
+                  </Fragment>
                 );
               })}
             </div>

@@ -90,6 +90,8 @@ pub fn validate_order_transition(from: OrderStatus, to: OrderStatus) -> Result<(
 pub struct OrderSummary {
     pub order_id: String,
     pub order_code: String,
+    pub display_code: String,
+    pub order_day: String,
     pub status: OrderStatus,
     pub revision: i64,
     pub currency: String,
@@ -142,6 +144,8 @@ pub struct OrderLineDetail {
 pub struct OrderDetail {
     pub order_id: String,
     pub order_code: String,
+    pub display_code: String,
+    pub order_day: String,
     pub status: OrderStatus,
     pub revision: i64,
     pub currency: String,
@@ -412,8 +416,8 @@ pub(crate) fn load_order_detail_in_conn(
                 order_id, order_code, status, revision, currency,
                 line_count, total_quantity, subtotal_vnd, discount_vnd, total_vnd,
                 note, service_mode, table_id, table_name_snapshot,
-                client_save_key, created_at, updated_at
-             FROM orders
+                client_save_key, created_at, updated_at, display_code, order_day
+             FROM orders_for_display
              WHERE order_id = ?1",
             params![order_id],
             |row| {
@@ -436,6 +440,8 @@ pub(crate) fn load_order_detail_in_conn(
                     row.get::<_, Option<String>>(14)?,
                     row.get::<_, String>(15)?,
                     row.get::<_, String>(16)?,
+                    row.get::<_, String>(17)?,
+                    row.get::<_, String>(18)?,
                 ))
             },
         )
@@ -460,6 +466,8 @@ pub(crate) fn load_order_detail_in_conn(
         client_save_key,
         created_at,
         updated_at,
+        display_code,
+        order_day,
     )) = header_row
     else {
         return Ok(None);
@@ -542,6 +550,8 @@ pub(crate) fn load_order_detail_in_conn(
     Ok(Some(OrderDetail {
         order_id: id,
         order_code,
+        display_code,
+        order_day,
         status,
         revision,
         currency,
@@ -1260,8 +1270,8 @@ impl StorageManager {
                 "SELECT
                     order_id, order_code, status, revision, currency,
                     line_count, total_quantity, subtotal_vnd, discount_vnd, total_vnd,
-                    note, service_mode, table_id, table_name_snapshot, created_at, updated_at
-                 FROM orders
+                    note, service_mode, table_id, table_name_snapshot, created_at, updated_at, display_code, order_day
+                 FROM orders_for_display
                  WHERE status IN ('DRAFT', 'OPEN')
                  ORDER BY updated_at DESC, order_code DESC",
             )
@@ -1287,6 +1297,8 @@ impl StorageManager {
                     row.get::<_, String>(13)?,
                     row.get::<_, String>(14)?,
                     row.get::<_, String>(15)?,
+                    row.get::<_, String>(16)?,
+                    row.get::<_, String>(17)?,
                 ))
             })
             .map_err(|err| map_rusqlite_error(err, "Query list_unpaid_orders"))?
@@ -1298,6 +1310,8 @@ impl StorageManager {
             summaries.push(OrderSummary {
                 order_id: row.0,
                 order_code: row.1,
+                display_code: row.16,
+                order_day: row.17,
                 status: OrderStatus::parse(&row.2)?,
                 revision: row.3,
                 currency: row.4,
@@ -1479,10 +1493,11 @@ impl StorageManager {
                     o.service_mode,
                     o.table_id,
                     o.table_name_snapshot,
-                    EXISTS(SELECT 1 FROM zero_total_cancellations c WHERE c.order_id=o.order_id) AS loyalty_cancelled
-                 FROM orders o
+                    EXISTS(SELECT 1 FROM zero_total_cancellations c WHERE c.order_id=o.order_id) AS loyalty_cancelled,
+                    o.display_code, o.order_day, o.created_at
+                 FROM orders_for_display o
                  WHERE o.status IN ('PAID', 'REFUNDED')
-                 ORDER BY o.updated_at DESC, o.rowid DESC
+                 ORDER BY o.created_at DESC, o.creation_rowid DESC
                  LIMIT 50",
             )
             .map_err(|err| map_rusqlite_error(err, "Prepare paid orders history"))?;
@@ -1502,6 +1517,9 @@ impl StorageManager {
                     table_id: row.get(9)?,
                     table_name_snapshot: row.get(10)?,
                     loyalty_cancelled: row.get(11)?,
+                    display_code: row.get(12)?,
+                    order_day: row.get(13)?,
+                    created_at: row.get(14)?,
                 })
             })
             .map_err(|err| map_rusqlite_error(err, "Query paid orders history"))?;
@@ -1526,12 +1544,15 @@ impl StorageManager {
 pub struct PaidOrderRecord {
     pub order_id: String,
     pub order_code: String,
+    pub display_code: String,
+    pub order_day: String,
     pub status: String,
     pub total_quantity: i64,
     pub total_vnd: i64,
     pub refunded_vnd: i64,
     pub payment_method: String,
     pub paid_at: String,
+    pub created_at: String,
     pub service_mode: String,
     pub table_id: Option<String>,
     pub table_name_snapshot: String,

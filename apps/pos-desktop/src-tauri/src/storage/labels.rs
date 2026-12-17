@@ -162,7 +162,7 @@ impl StorageManager {
                 let idempotency_key =
                     format!("label:{payment_id}:{}:{unit_index}", line.order_line_id);
                 let snapshot = LabelSnapshotPayload {
-                    order_code: order.order_code.clone(),
+                    order_code: format!("{} · {}", order.order_day, order.display_code),
                     paid_at: paid_at.clone(),
                     service_mode: order.service_mode.clone(),
                     table_name_snapshot: order.table_name_snapshot.clone(),

@@ -291,6 +291,7 @@ describe('BrewPOS Cash Checkout UI & SQLite Payment Integration', () => {
     const prepareQrOrder = vi.fn(async () => ({
       orderId: 'ord-qr-7',
       orderCode: 'ORD-0007',
+      displayCode: 'OR001',
       revision: 1,
       totalVnd: totals.totalVnd,
     }));
@@ -345,6 +346,8 @@ describe('BrewPOS Cash Checkout UI & SQLite Payment Integration', () => {
 
     expect(prepareQrOrder).toHaveBeenCalledTimes(1);
     expect(await screen.findByText('TT ORD0007')).toBeInTheDocument();
+    const qr = screen.getByRole('img', { name: /Mã VietQR/ });
+    expect(new URL(qr.getAttribute('src')!).searchParams.get('addInfo')).toBe('TT ORD0007');
     expect(screen.queryByText('TT ĐƠN MỚI')).not.toBeInTheDocument();
     expect(screen.queryByLabelText(/Mã giao dịch trên sao kê/)).not.toBeInTheDocument();
 

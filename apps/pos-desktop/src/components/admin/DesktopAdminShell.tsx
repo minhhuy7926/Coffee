@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -392,7 +392,7 @@ export function DesktopAdminShell({
     return recentOrders.filter((o) => {
       if (orderMethodFilter !== 'ALL' && o.payment_method !== orderMethodFilter) return false;
       if (!q) return true;
-      return o.order_code.toLowerCase().includes(q) || o.order_id.toLowerCase().includes(q);
+      return [o.display_code, o.order_code, o.order_id].some((value) => value?.toLowerCase().includes(q));
     });
   }, [orderMethodFilter, orderSearch, recentOrders]);
 
@@ -933,7 +933,7 @@ export function DesktopAdminShell({
                         {filteredOrders.slice(0, 8).map((order) => (
                           <tr key={order.order_id}>
                             <td>
-                              <strong>{order.order_code}</strong>
+                              <strong>{order.display_code ?? order.order_code}</strong>
                             </td>
                             <td className="tabular-nums">{formatDateTimeVn(order.paid_at)}</td>
                             <td>
@@ -1010,10 +1010,14 @@ export function DesktopAdminShell({
                           </tr>
                         </thead>
                         <tbody>
-                          {filteredOrders.map((order) => (
-                            <tr key={order.order_id}>
+                          {filteredOrders.map((order, index) => (
+                            <Fragment key={order.order_id}>
+                              {order.order_day && order.order_day !== filteredOrders[index - 1]?.order_day && (
+                                <tr><th colSpan={5}>{order.order_day}</th></tr>
+                              )}
+                            <tr>
                               <td>
-                                <strong>{order.order_code}</strong>
+                                <strong>{order.display_code ?? order.order_code}</strong>
                               </td>
                               <td className="tabular-nums">{formatDateTimeVn(order.paid_at)}</td>
                               <td>{order.payment_method === 'CASH' ? 'Tiền mặt' : 'QR xác nhận'}</td>
@@ -1028,6 +1032,7 @@ export function DesktopAdminShell({
                                 </Button>
                               </td>
                             </tr>
+                            </Fragment>
                           ))}
                         </tbody>
                       </table>
@@ -1049,7 +1054,7 @@ export function DesktopAdminShell({
                   ) : (
                     <div className="dadmin-stack">
                       <p>
-                        <strong>{selectedOrderDetail.order_code}</strong> · Tổng{' '}
+                        <strong>{selectedOrderDetail.display_code ?? selectedOrderDetail.order_code}</strong> · Tổng{' '}
                         <strong className="tabular-nums">
                           {formatVnd(selectedOrderDetail.total_vnd)}
                         </strong>

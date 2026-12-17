@@ -80,6 +80,8 @@ describe('Admin Web remote orders display (no dining table management)', () => {
             {
               order_id: 'ord-1c-1',
               order_code: 'ORD-0101',
+              display_code: 'OR001',
+              order_day: '2026-12-03',
               event_id: 'evt-1',
               device_id: 'pos-1',
               business_date: '2026-12-03',
@@ -136,6 +138,8 @@ describe('Admin Web remote orders display (no dining table management)', () => {
           order: {
             order_id: 'ord-1c-1',
             order_code: 'ORD-0101',
+            display_code: 'OR001',
+            order_day: '2026-12-03',
             event_id: 'evt-1',
             device_id: 'pos-1',
             business_date: '2026-12-03',
@@ -158,15 +162,15 @@ describe('Admin Web remote orders display (no dining table management)', () => {
     expect(screen.queryByRole('button', { name: 'Quản lý bàn' })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Đơn hàng' }));
-    await waitFor(() => expect(screen.getByText('ORD-0101')).toBeVisible());
+    await waitFor(() => expect(screen.getByText('OR001')).toBeVisible());
     expect(screen.queryByText(/Tại quán · Bàn 01/i)).not.toBeInTheDocument();
     // A bill paid 100% with points is shown as such, never as a cash payment.
     expect(screen.getByText('Trả hết bằng điểm')).toBeVisible();
     expect(screen.getAllByText('Tiền mặt')).toHaveLength(2);
 
-    const firstOrderRow = screen.getByRole('button', { name: /ORD-0101/ });
+    const firstOrderRow = screen.getByRole('button', { name: /OR001/ });
     fireEvent.click(firstOrderRow);
-    const sheet = await screen.findByRole('dialog', { name: 'Chi tiết ORD-0101' });
+    const sheet = await screen.findByRole('dialog', { name: 'Chi tiết OR001' });
     expect(sheet).toBeVisible();
   });
 });

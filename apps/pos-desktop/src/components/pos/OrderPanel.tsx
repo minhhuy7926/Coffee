@@ -110,7 +110,7 @@ export function OrderPanel({
     Number.isSafeInteger(effectiveTotalVnd) &&
     (effectiveTotalVnd > 0 || isZeroTotalLoyalty);
 
-  const displayOrderCode = activeOrder ? activeOrder.orderCode : cart.orderCode;
+  const displayOrderCode = activeOrder?.displayCode ?? activeOrder?.orderCode ?? cart.orderCode;
   const canSaveOrder =
     !isEmpty &&
     !isSavingOrder &&

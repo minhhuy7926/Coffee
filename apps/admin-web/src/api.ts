@@ -52,6 +52,7 @@ export interface RevenueReport {
 
 export interface CloudOrder {
   readonly order_id: string; readonly order_code: string; readonly event_id: string;
+  readonly display_code?: string | null; readonly order_day?: string | null;
   readonly device_id: string; readonly business_date: string; readonly status: string;
   readonly payment_method: string; readonly total_vnd: number; readonly created_at_epoch: number;
   readonly refunded_vnd: number;

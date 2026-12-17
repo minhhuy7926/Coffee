@@ -68,6 +68,8 @@ export interface CheckoutSuccessResult {
 }
 
 export interface PreparedQrOrder {
+  readonly displayCode?: string;
+  readonly createdAt?: string;
   readonly orderId: string;
   readonly orderCode: string;
   readonly revision: number;
@@ -234,13 +236,14 @@ export function CheckoutDialog({
   const sepayActive =
     sepayEnabled && !sepayAccountMismatch && vietQrReady && Boolean(onVerifySepayQrPayment);
 
-  const effectiveOrderCode = preparedQrOrder?.orderCode ?? cartOrderCode;
-  const transferOrderCode = formatVietQrTransferCode(effectiveOrderCode);
+  const effectiveOrderCode = preparedQrOrder?.displayCode ?? preparedQrOrder?.orderCode ?? cartOrderCode;
+  const transferReference = preparedQrOrder?.orderCode ?? (onPrepareQrOrder ? null : cartOrderCode);
+  const transferOrderCode = transferReference && formatVietQrTransferCode(transferReference);
 
-  const displayedQrUrl = buildVietQrImageUrl(
+  const displayedQrUrl = transferReference && buildVietQrImageUrl(
     effectiveSettings,
     effectiveTotalVnd,
-    effectiveOrderCode,
+    transferReference,
   );
   const qrConfiguredForDisplay = vietQrReady;
 
@@ -500,6 +503,7 @@ export function CheckoutDialog({
   };
 
   const manualQrReady =
+    Boolean(transferReference) &&
     qrConfiguredForDisplay &&
     operatorRole === 'ADMIN' &&
     statementChecked &&
@@ -1067,7 +1071,7 @@ export function CheckoutDialog({
                       <div>
                         Số tiền:{' '}
                         <strong className="tabular-nums">{formatVnd(effectiveTotalVnd)}</strong> ·
-                        Nội dung: <strong>TT {transferOrderCode}</strong>
+                        {transferOrderCode && <>Nội dung: <strong>TT {transferOrderCode}</strong></>}
                       </div>
                     </div>
                   </div>
