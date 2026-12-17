@@ -3816,6 +3816,21 @@ async fn cloud_admin_login(
 }
 
 #[tauri::command]
+async fn login_cloud_admin(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppStorageState>,
+    sessions: tauri::State<'_, cloud_admin_tables::CloudAdminSessions>,
+    username: String,
+    password: String,
+) -> Result<LoginResult, cloud_admin_tables::CloudAdminError> {
+    let manager = cloud_admin_manager(&state)?;
+    let local = sessions.login_from_cloud(&manager, &username, &password).await?;
+    trigger_background_menu_pull(&app, &manager, "login_cloud_admin");
+    trigger_background_table_pull(&app, &manager, "login_cloud_admin");
+    Ok(local)
+}
+
+#[tauri::command]
 async fn cloud_admin_logout(
     state: tauri::State<'_, AppStorageState>,
     sessions: tauri::State<'_, cloud_admin_tables::CloudAdminSessions>,
@@ -4033,6 +4048,7 @@ pub fn run() {
             get_app_info,
             cloud_admin_status,
             cloud_admin_login,
+            login_cloud_admin,
             cloud_admin_logout,
             cloud_admin_list_tables,
             cloud_admin_save_table,

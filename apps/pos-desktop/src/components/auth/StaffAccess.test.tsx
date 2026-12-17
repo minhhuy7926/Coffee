@@ -22,6 +22,12 @@ const authMock = vi.hoisted(() => ({
     display_name: 'Nhân viên',
     role: 'STAFF' as 'STAFF' | 'ADMIN',
   })),
+  loginCloudAdmin: vi.fn(async () => ({
+    session_token: 'cloud-token',
+    staff_id: 'admin123',
+    display_name: 'Quản trị viên',
+    role: 'ADMIN' as 'STAFF' | 'ADMIN',
+  })),
   logoutStaff: vi.fn(async () => {}),
 }));
 
@@ -37,6 +43,9 @@ describe('BP-13 staff access UI (Admin + Staff strong password login)', () => {
       display_name: 'Nhân viên',
       role: 'STAFF',
     });
+    authMock.loginCloudAdmin.mockResolvedValue({
+      session_token: 'cloud-token', staff_id: 'admin123', display_name: 'Quản trị viên', role: 'ADMIN',
+    });
   });
 
   it('shows only username & password without account chips, enforces strong password, resets on tab switch, and signs in', async () => {
@@ -45,21 +54,19 @@ describe('BP-13 staff access UI (Admin + Staff strong password login)', () => {
 
     expect(await screen.findByRole('tab', { name: /Nhân viên/ })).toHaveAttribute('aria-selected', 'true');
     fireEvent.click(screen.getByRole('tab', { name: /Quản trị viên/ }));
-    const username = await screen.findByLabelText(/Tên đăng nhập/);
-    const password = screen.getByLabelText(/^Mật khẩu/);
+    const username = await screen.findByLabelText(/Tài khoản Admin Cloud/);
+    const password = screen.getByLabelText(/Mật khẩu Admin Cloud/);
     expect(username).toHaveValue('');
     expect(password).toHaveAttribute('type', 'password');
     expect(screen.queryByRole('group', { name: 'Chọn nhanh tài khoản' })).not.toBeInTheDocument();
 
-    // Weak numeric-only password is rejected client-side
+    // Cloud validates its own password policy; one sign-in opens the Admin workspace.
     fireEvent.change(username, { target: { value: 'admin123' } });
     fireEvent.change(password, { target: { value: '123456' } });
     fireEvent.click(screen.getByRole('button', { name: 'Hiện mật khẩu' }));
     expect(password).toHaveAttribute('type', 'text');
     fireEvent.click(screen.getByRole('button', { name: 'Đăng nhập' }));
-    expect(
-      await screen.findByText(/gồm chữ hoa, chữ thường, số và ký tự đặc biệt/),
-    ).toBeInTheDocument();
+    await waitFor(() => expect(authMock.loginCloudAdmin).toHaveBeenCalledWith('admin123', '123456'));
     expect(authMock.loginStaff).not.toHaveBeenCalled();
 
     // Switch to Nhân viên tab via ArrowRight — must clear username, password, visibility, and error
@@ -88,10 +95,13 @@ describe('BP-13 staff access UI (Admin + Staff strong password login)', () => {
     render(<StaffAccess onAuthenticated={onAuthenticated} />);
 
     fireEvent.click(await screen.findByRole('tab', { name: /Quản trị viên/ }));
-    fireEvent.change(await screen.findByLabelText(/Tên đăng nhập/), {
+    authMock.loginCloudAdmin.mockResolvedValueOnce({
+      session_token: 'staff-token', staff_id: 'staff01', display_name: 'Nhân viên', role: 'STAFF',
+    });
+    fireEvent.change(await screen.findByLabelText(/Tài khoản Admin Cloud/), {
       target: { value: 'staff01' },
     });
-    fireEvent.change(screen.getByLabelText(/^Mật khẩu/), { target: { value: 'Staff@123' } });
+    fireEvent.change(screen.getByLabelText(/Mật khẩu Admin Cloud/), { target: { value: 'Staff@123' } });
     fireEvent.click(screen.getByRole('button', { name: 'Đăng nhập' }));
 
     expect(

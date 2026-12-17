@@ -340,6 +340,29 @@ impl CloudAdminSessions {
         password: &str,
     ) -> Result<CloudAdminStatus, CloudAdminError> {
         manager.require_role(local_session, "ADMIN")?;
+        let (username, token, lifetime) = self.authenticate(manager, username, password).await?;
+        self.install(local_session, username, token, lifetime)?;
+        self.status(manager, local_session)
+    }
+
+    pub async fn login_from_cloud(
+        &self,
+        manager: &StorageManager,
+        username: &str,
+        password: &str,
+    ) -> Result<crate::storage::LoginResult, CloudAdminError> {
+        let (username, token, lifetime) = self.authenticate(manager, username, password).await?;
+        let local = manager.login_admin_from_cloud(&username)?;
+        self.install(&local.session_token, username, token, lifetime)?;
+        Ok(local)
+    }
+
+    async fn authenticate(
+        &self,
+        manager: &StorageManager,
+        username: &str,
+        password: &str,
+    ) -> Result<(String, String, Duration), CloudAdminError> {
         let username = username.trim().to_lowercase();
         if username.is_empty() || password.is_empty() || password.len() > 256 {
             return Err(err(
@@ -371,6 +394,10 @@ impl CloudAdminSessions {
             return Err(err("SERVER", "Cloud trả về phiên đăng nhập không hợp lệ."));
         }
         let lifetime = Duration::from_secs(seconds).min(MAX_SESSION);
+        Ok((username, token, lifetime))
+    }
+
+    fn install(&self, local_session: &str, username: String, token: String, lifetime: Duration) -> Result<(), CloudAdminError> {
         {
             let mut guard = self.0.lock().map_err(|_| err("SERVER", "Lỗi khóa phiên"))?;
             *guard = Some(Session {
@@ -380,7 +407,7 @@ impl CloudAdminSessions {
                 expires_at: Instant::now() + lifetime,
             });
         }
-        self.status(manager, local_session)
+        Ok(())
     }
 
     /// Drops the in-memory session and asks the Cloud to revoke it (best effort: offline sign-out still works).

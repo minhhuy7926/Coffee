@@ -5,6 +5,31 @@ use rusqlite::{params, Connection};
 use tempfile::TempDir;
 
 #[test]
+fn cloud_admin_opens_one_local_admin_session_with_audit() {
+    let dir = TempDir::new().expect("temp dir");
+    let manager = StorageManager::open(StorageConfig::new(dir.path().join("cloud-admin.sqlite")))
+        .expect("open database");
+    assert!(manager.login_admin_from_cloud("owner").is_err());
+    manager.bootstrap_admin(BootstrapAdminInput {
+        staff_id: Some("admin123".into()),
+        display_name: "Quản trị viên".into(),
+        pin: "Local@123".into(),
+    }).expect("bootstrap");
+    let session = manager.login_admin_from_cloud("owner").expect("cloud admin session");
+    assert_eq!(session.role, "ADMIN");
+    assert_eq!(session.staff_id, "admin123");
+    assert_eq!(session.display_name, "owner");
+    assert!(manager.require_role(&session.session_token, "ADMIN").is_ok());
+    assert_eq!(manager.require_role_identity(&session.session_token, "ADMIN").unwrap().display_name, "owner");
+    let conn = manager.conn.lock().expect("database");
+    let count: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM staff_auth_audit WHERE staff_id = 'admin123' AND event_type = 'LOGIN_OK' AND detail = 'CLOUD_ADMIN:owner'",
+        [], |row| row.get(0),
+    ).expect("audit");
+    assert_eq!(count, 1);
+}
+
+#[test]
 fn tc_bp27_online_backup_verifies_wal_and_preserves_last_good_on_destination_failure() {
     let dir = TempDir::new().expect("temp dir");
     let db = dir.path().join("live.sqlite");

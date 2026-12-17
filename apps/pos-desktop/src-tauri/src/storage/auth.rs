@@ -17,6 +17,7 @@ const MAX_SESSION_AGE: Duration = Duration::from_secs(8 * 60 * 60);
 pub(crate) struct StaffSession {
     pub staff_id: String,
     pub role: String,
+    pub cloud_username: Option<String>,
     pub created: Instant,
     pub last_seen: Instant,
 }
@@ -291,6 +292,7 @@ impl StorageManager {
                 StaffSession {
                     staff_id: id.to_string(),
                     role: role.clone(),
+                    cloud_username: None,
                     created: now,
                     last_seen: now,
                 },
@@ -301,6 +303,32 @@ impl StorageManager {
             display_name,
             role,
         })
+    }
+
+    /// A verified Cloud ADMIN may open the local ADMIN workspace without a second password.
+    /// The local account is used only for existing on-device permission checks and audit trails.
+    pub fn login_admin_from_cloud(&self, cloud_username: &str) -> Result<LoginResult, StorageError> {
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let staff_id: String = conn
+            .query_row(
+                "SELECT staff_id FROM staff_accounts WHERE role = 'ADMIN' AND is_active = 1 ORDER BY rowid LIMIT 1",
+                [],
+                |row| row.get(0),
+            )
+            .map_err(|err| map_rusqlite_error(err, "Find local admin for Cloud login"))?;
+        conn.execute(
+            "INSERT INTO staff_auth_audit (audit_id, staff_id, event_type, detail) VALUES (?1, ?2, 'LOGIN_OK', ?3)",
+            params![Uuid::new_v4().to_string(), staff_id, format!("CLOUD_ADMIN:{cloud_username}")],
+        )
+        .map_err(|err| map_rusqlite_error(err, "Audit Cloud admin login"))?;
+        drop(conn);
+        let token = Uuid::new_v4().to_string();
+        let now = Instant::now();
+        self.sessions.lock().map_err(|_| StorageError::LockPoisoned)?.insert(
+            token.clone(),
+            StaffSession { staff_id: staff_id.clone(), role: "ADMIN".into(), cloud_username: Some(cloud_username.to_string()), created: now, last_seen: now },
+        );
+        Ok(LoginResult { session_token: token, staff_id, display_name: cloud_username.to_string(), role: "ADMIN".into() })
     }
 
     pub fn require_role(
@@ -362,9 +390,11 @@ impl StorageManager {
                 "Staff account is inactive; sign in again".into(),
             ));
         }
+        let cloud_username = self.sessions.lock().map_err(|_| StorageError::LockPoisoned)?
+            .get(session_token).and_then(|session| session.cloud_username.clone());
         Ok(SessionIdentity {
             staff_id,
-            display_name,
+            display_name: cloud_username.unwrap_or(display_name),
             role,
         })
     }
