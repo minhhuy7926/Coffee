@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { ArrowLeft, ChevronLeft, ChevronRight, Eye, EyeOff, LogOut, Search } from 'lucide-react';
 import {
   CloudAdminTablesError, tauriCloudAdminTablesService,
@@ -203,7 +203,9 @@ function MemberDetail({ service, id, onError, error, clearError, back }: Access 
     return () => { active = false; };
   }, [service, id, revision, onError]);
 
-  useEffect(() => {
+  // Layout effect: the blur listener must exist as soon as the full phone number is on screen.
+  // A passive effect runs later, so a blur in that gap left the number visible until the timer.
+  useLayoutEffect(() => {
     if (!phone) return;
     const hide = () => setPhone('');
     const timer = window.setTimeout(hide, 30000);
