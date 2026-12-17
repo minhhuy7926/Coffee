@@ -59,8 +59,13 @@ describe('AdminInventoryPanel multi-item import', () => {
   });
   it('keeps every opening slip even when one save is longer than the 50-slip history', () => {
     const many: DemoInventoryItem[] = Array.from({ length: 55 }, (_, i) => ({ ...items[1], id: `inv-${i}`, name: `Vật tư ${i}` }));
+    const existingSlip: DemoStockMovement = {
+      id: 'existing', itemId: 'inv-0', itemName: 'Vật tư 0', kind: 'USAGE',
+      quantity: 1, unit: 'cái', unitCostVnd: 1000, totalVnd: 1000,
+      note: 'Đã dùng', createdAt: '17/12/2026 08:00',
+    };
     const onChange = vi.fn();
-    render(<AdminInventoryPanel items={many} movements={[autoSlip]} onChange={onChange} />);
+    render(<AdminInventoryPanel items={many} movements={[existingSlip]} onChange={onChange} />);
     fireEvent.click(screen.getByRole('button', { name: 'Nhập tồn đầu kỳ' }));
     const cells = screen.getAllByLabelText(/^Số lượng nhập /);
     expect(cells).toHaveLength(55);
