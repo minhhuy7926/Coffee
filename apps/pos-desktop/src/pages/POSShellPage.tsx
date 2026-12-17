@@ -1913,7 +1913,7 @@ export function POSShellPage({
           onSearchValueChange={setSearchInput}
           onSearchCommit={setCommittedQuery}
           onClearSearch={handleClearSearch}
-          onOpenCashShift={() => setCashShiftDialogOpen(true)}
+          onOpenCashShift={operatorRole === 'STAFF' ? undefined : () => setCashShiftDialogOpen(true)}
           onOpenAdminHome={onOpenAdminHome}
           onOpenPrintQueue={onLock ? () => setPrintQueueDialogOpen(true) : undefined}
           onOpenLabelQueue={
@@ -1931,7 +1931,7 @@ export function POSShellPage({
           onCloseShift={operatorRole === 'STAFF' ? () => setCashShiftDialogOpen(true) : undefined}
           onOpenTour={() => setTourOpen(true)}
           operatorName={operatorName}
-          onLock={onLock}
+          onLock={operatorRole === 'STAFF' ? undefined : onLock}
           staffLogout={operatorRole === 'STAFF'}
           onManageStaff={onManageStaff}
           onOpenBackup={onOpenBackup}
