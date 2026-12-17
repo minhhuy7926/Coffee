@@ -59,7 +59,7 @@ import {
 import { approveShiftReview } from '../../data/shifts/shiftService';
 import { formatVnd } from '../../utils/formatMoney';
 import {
-  CategoryShowcaseCard,
+  BestSellersCard,
   HourlySalesBarChart,
   PaymentDonutChart,
   RevenueAreaChart,
@@ -794,18 +794,18 @@ export function DesktopAdminShell({
                   <HourlySalesBarChart orders={recentOrders} />
                 </section>
 
-                <section className="dadmin-card" aria-labelledby="category-mix-heading">
+                <section className="dadmin-card" aria-labelledby="best-sellers-heading">
                   <div className="dadmin-card__head">
                     <div>
-                      <h2 id="category-mix-heading">Nhóm thực đơn nổi bật</h2>
-                      <p>Số lượng món đang bán trên {catalog?.categories.length ?? 0} danh mục</p>
+                      <h2 id="best-sellers-heading">Món bán chạy hôm nay</h2>
+                      <p>5 món có số lượng bán cao nhất trong ngày, trước hoàn tiền.</p>
                     </div>
                     <Button variant="secondary" size="sm" onClick={() => setSection('menu')}>
                       Xem thực đơn
                     </Button>
                   </div>
-                  <CategoryShowcaseCard
-                    categories={catalog?.categories ?? []}
+                  <BestSellersCard
+                    products={sales?.today_best_sellers ?? []}
                     items={catalog?.items ?? []}
                   />
                 </section>

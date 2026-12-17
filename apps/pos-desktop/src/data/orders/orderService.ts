@@ -536,6 +536,7 @@ export interface PaidOrderRecordDto {
 }
 
 export interface SalesHistorySummaryDto {
+  readonly today_best_sellers?: readonly { product_id: string; name: string; quantity: number }[];
   readonly today_gross_sales_vnd: number;
   readonly today_refunds_vnd: number;
   readonly today_net_sales_vnd: number;
