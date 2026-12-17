@@ -38,7 +38,7 @@ import {
   type DemoInventoryItem,
   type DemoStockMovement,
 } from '../../data/demoWorkspaceStore';
-import { loadCatalogFromSqlite, photodataMenu, type LoadedCatalog } from '../../data/menu';
+import { loadCatalogFromSqlite, normalizeVietnameseForSearch, photodataMenu, type LoadedCatalog } from '../../data/menu';
 import { AdminExpensesPanel } from './AdminExpensesPanel';
 import { AdminInventoryPanel } from './AdminInventoryPanel';
 import { AdminLoyaltyCustomersPanel } from './AdminLoyaltyCustomersPanel';
@@ -303,6 +303,7 @@ export function DesktopAdminShell({
     useState<DemoStockMovement[]>(loadDemoStockMovements);
   const [expenses, setExpenses] = useState<DemoExpenseRecord[]>(loadDemoExpenses);
   const [menuSearch, setMenuSearch] = useState('');
+  const [activeFilter, setActiveFilter] = useState('all');
   const [menuCategoryFilter, setMenuCategoryFilter] = useState('ALL');
 
   // Filters for recent orders / orders tab
@@ -458,13 +459,14 @@ export function DesktopAdminShell({
     [catalog?.categories, isDemo],
   );
   const filteredMenuItems = useMemo(() => {
-    const q = menuSearch.trim().toLowerCase();
+    const q = normalizeVietnameseForSearch(menuSearch);
     return menuItemsSource.filter((item) => {
+      if (activeFilter !== 'all' && (item.isActive !== false) !== (activeFilter === 'active')) return false;
       if (menuCategoryFilter !== 'ALL' && item.categoryId !== menuCategoryFilter) return false;
       if (!q) return true;
-      return item.name.toLowerCase().includes(q) || item.categoryName.toLowerCase().includes(q);
+      return normalizeVietnameseForSearch(item.name + ' ' + item.categoryName).includes(q);
     });
-  }, [menuCategoryFilter, menuItemsSource, menuSearch]);
+  }, [activeFilter, menuCategoryFilter, menuItemsSource, menuSearch]);
 
   const handleAppendPurchaseExpense = useCallback(
     (title: string, amountVnd: number, category: 'INGREDIENT' | 'CONSUMABLE') => {
@@ -1234,17 +1236,28 @@ export function DesktopAdminShell({
               </div>
               <section className="dadmin-card">
                 <div className="dadmin-card__head">
-                  <h2>Danh sách món đang bán ({filteredMenuItems.length})</h2>
+                  <h2>Danh sách món ({filteredMenuItems.length})</h2>
                   <div className="dadmin-inline-actions">
                     <div className="dadmin-search-box dadmin-search-box--sm">
                       <Search size={14} strokeWidth={1.75} aria-hidden="true" />
                       <input
                         type="search"
+                        aria-label="Tìm tên món"
                         placeholder="Tìm tên món…"
                         value={menuSearch}
                         onChange={(e) => setMenuSearch(e.target.value)}
                       />
                     </div>
+                    <select
+                      aria-label="Lọc trạng thái kinh doanh"
+                      className="dadmin-select"
+                      value={activeFilter}
+                      onChange={(e) => setActiveFilter(e.target.value)}
+                    >
+                      <option value="all">Tất cả trạng thái</option>
+                      <option value="active">Đang kinh doanh</option>
+                      <option value="inactive">Ngừng bán</option>
+                    </select>
                     <select
                       aria-label="Lọc nhóm món"
                       className="dadmin-select"
@@ -1264,7 +1277,7 @@ export function DesktopAdminShell({
                 <div
                   className="dadmin-table-wrap"
                   role="region"
-                  aria-label="Bảng danh sách món đang bán"
+                  aria-label="Bảng danh sách món"
                   tabIndex={0}
                 >
                   <table className="dadmin-table">
@@ -1293,7 +1306,9 @@ export function DesktopAdminShell({
                           <td>{item.categoryName}</td>
                           <td className="is-num tabular-nums">{formatVnd(item.priceVnd)}</td>
                           <td>
-                            <Badge variant="success">Đang bán</Badge>
+                            <Badge variant={item.isActive === false || item.isAvailable === false ? 'warning' : 'success'}>
+                              {item.isActive === false ? 'Ngừng bán' : item.isAvailable === false ? 'Hết hàng' : 'Đang bán'}
+                            </Badge>
                           </td>
                         </tr>
                       ))}

@@ -22,7 +22,8 @@ export function ProductCard({
   onCustomize,
 }: ProductCardProps) {
   const [imageFailed, setImageFailed] = useState(false);
-  const isDisabled = disabled || soldOutDemo;
+  const status = item.isActive === false ? 'Ngừng bán' : soldOutDemo || item.isAvailable === false ? 'Hết hàng' : null;
+  const isDisabled = disabled || Boolean(status);
   const formattedPrice = formatVnd(item.priceVnd);
 
   const handleSelectItem = () => {
@@ -38,7 +39,7 @@ export function ProductCard({
     <article
       className={`pos-product-card pos-product-card--minimal ${
         quantityInCart > 0 && !isDisabled ? 'is-in-cart' : ''
-      } ${soldOutDemo ? 'is-sold-out' : ''}`}
+      } ${status ? 'is-sold-out' : ''}`}
     >
       <button
         type="button"
@@ -46,14 +47,14 @@ export function ProductCard({
         disabled={isDisabled}
         aria-disabled={isDisabled}
         aria-label={
-          soldOutDemo
-            ? `${item.name}, Hết hàng`
+          status
+            ? `${item.name}, ${status}`
             : `Chọn món ${item.name}`
         }
         onClick={handleSelectItem}
         title={
-          soldOutDemo
-            ? `${item.name} — Hết hàng`
+          status
+            ? `${item.name} — ${status}`
             : `${item.name} (${formattedPrice}) — Chạm để tùy chỉnh và thêm vào đơn`
         }
       >
@@ -76,14 +77,14 @@ export function ProductCard({
             />
           )}
 
-          {soldOutDemo && (
+          {status && (
             <span className="pos-product-card__sold-out-badge">
               <Ban size={13} strokeWidth={2} aria-hidden="true" />
-              <span>Hết hàng</span>
+              <span>{status}</span>
             </span>
           )}
 
-          {!soldOutDemo && quantityInCart > 0 && (
+          {!status && quantityInCart > 0 && (
             <span
               className="pos-product-card__qty-badge"
               aria-label={`Đang có ${quantityInCart} trong đơn`}

@@ -1031,7 +1031,7 @@ export function POSShellPage({
   const unavailableCatalogIds = useMemo(() => {
     const ids = new Set<string>();
     for (const item of itemsSource) {
-      if (item.isAvailable === false) {
+      if (item.isActive === false || item.isAvailable === false) {
         ids.add(item.id);
       }
     }

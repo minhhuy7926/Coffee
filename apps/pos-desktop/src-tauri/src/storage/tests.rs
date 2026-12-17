@@ -2102,13 +2102,13 @@ fn tc_bp09_02_catalog_crud_and_hide_persists_across_reopen() {
             .expect("hide coffee_04");
     }
 
-    // Reopen and verify active snapshot + persisted hidden record
+    // Reopen and verify the inactive product is visible in the offline snapshot.
     {
         let manager = StorageManager::open(StorageConfig::new(db_path)).expect("boot 2");
         let snapshot = manager.get_catalog_snapshot().expect("snapshot");
         assert_eq!(snapshot.state.total_products, 56);
         assert_eq!(snapshot.state.active_products, 55); // 55 + 1 created - 1 hidden
-        assert_eq!(snapshot.products.len(), 55);
+        assert_eq!(snapshot.products.len(), 56);
 
         let custom = manager
             .get_product_by_id("custom_coffee_99")
@@ -2129,7 +2129,10 @@ fn tc_bp09_02_catalog_crud_and_hide_persists_across_reopen() {
             .expect("get coffee_04")
             .expect("hidden row remains in SQLite");
         assert!(!hidden.is_active);
-        assert!(snapshot.products.iter().all(|p| p.id != "coffee_04"));
+        assert!(snapshot
+            .products
+            .iter()
+            .any(|p| p.id == "coffee_04" && !p.is_active));
     }
 }
 

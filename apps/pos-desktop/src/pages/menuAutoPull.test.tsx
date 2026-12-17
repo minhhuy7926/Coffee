@@ -124,6 +124,27 @@ describe('POSShellPage auto-pull menu refresh (Slice 1B)', () => {
     });
   });
 
+  it('loads inactive products from offline cache and enables them on the next revision', async () => {
+    const catalog = makeCatalog(30_000, true);
+    let active = false;
+    render(<POSShellPage
+      catalogLoader={async () => ({
+        ...catalog, items: catalog.items.map(item => ({ ...item, isActive: active })),
+      })}
+      menuCacheLoader={async () => ({
+        applied_revision: active ? 2 : 1, last_checked_at: null, last_error: 'Offline', stale: !active,
+      })}
+      menuCachePollMs={50} orderService={STUB_ORDER_SERVICE}
+    />);
+    const button = await screen.findByRole('button', { name: 'Đen đá, Ngừng bán' });
+    expect(button).toBeDisabled();
+    expect(button.closest('article')).toHaveClass('is-sold-out');
+    fireEvent.click(button);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    active = true;
+    expect(await screen.findByRole('button', { name: 'Chọn món Đen đá' })).toBeEnabled();
+  });
+
   it('surfaces honest 401/offline stale warning while keeping SQLite cached items sellable', async () => {
     const catalogLoader = vi.fn(async () => makeCatalog(36_000, true));
     const menuCacheLoader = vi.fn(async () => ({

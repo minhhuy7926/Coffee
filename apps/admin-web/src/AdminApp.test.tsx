@@ -69,10 +69,11 @@ describe('BP21 Admin API session', () => {
     expect(await screen.findByRole('heading', { name: 'Danh sách món' })).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: 'Nhóm' }));
     fireEvent.change(screen.getByRole('searchbox', { name: 'Tìm theo tên hoặc mã' }), { target: { value: 'không có' } });
-    fireEvent.change(screen.getByRole('combobox', { name: 'Hiển thị' }), { target: { value: 'hidden' } });
+    fireEvent.change(screen.getByRole('combobox', { name: 'Trạng thái' }), { target: { value: 'hidden' } });
     fireEvent.click(screen.getByRole('button', { name: /^Món$/ }));
     expect(screen.getByRole('searchbox', { name: 'Tìm theo tên hoặc mã' })).toHaveValue('');
-    expect(screen.getByRole('combobox', { name: 'Hiển thị' })).toHaveValue('all');
+    expect(screen.getByRole('combobox', { name: 'Trạng thái' })).toHaveValue('all');
+    expect(screen.getByRole('option', { name: 'Ngừng bán' })).toHaveValue('hidden');
   });
 
   it('supports 5-tab iOS bottom navigation and Thêm & Tài khoản bottom sheet', async () => {

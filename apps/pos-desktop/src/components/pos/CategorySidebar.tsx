@@ -1,5 +1,6 @@
 import { useRef, type KeyboardEvent } from 'react';
 import {
+  Banknote,
   Cherry,
   CircleDot,
   Citrus,
@@ -12,6 +13,7 @@ import {
   Leaf,
   Milk,
 } from 'lucide-react';
+import { Button } from '../ui';
 import type { MenuCategory } from '../../data/menu';
 import { ALL_CATEGORY_ID } from '../../data/menu';
 
@@ -19,6 +21,7 @@ export interface CategorySidebarProps {
   readonly categories: readonly MenuCategory[];
   readonly totalItemsCount: number;
   readonly activeCategoryId: string;
+  readonly onCloseShift?: () => void;
   readonly onSelectCategory: (categoryId: string) => void;
 }
 
@@ -57,6 +60,7 @@ export function CategorySidebar({
   totalItemsCount,
   activeCategoryId,
   onSelectCategory,
+  onCloseShift,
 }: CategorySidebarProps) {
   const buttonRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
@@ -125,6 +129,11 @@ export function CategorySidebar({
 
       <div className="pos-sidebar__footer">
         <div>{totalItemsCount} món</div>
+        {onCloseShift && (
+          <Button variant="secondary" onClick={onCloseShift} leadingIcon={<Banknote size={16} aria-hidden="true" />}>
+            Kết ca
+          </Button>
+        )}
       </div>
     </aside>
   );

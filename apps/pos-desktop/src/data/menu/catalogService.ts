@@ -148,7 +148,7 @@ export function mapCatalogSnapshotToMenu(snapshot: CatalogSnapshotDto): LoadedCa
   }
 
   const items: MenuItem[] = snapshot.products
-    .filter((product) => product.is_active)
+    .filter((product) => categories.some((category) => category.id === product.category_id))
     .map((product) => {
       if (!Number.isInteger(product.base_price_vnd) || product.base_price_vnd <= 0) {
         throw new CatalogLoadError(
@@ -183,6 +183,7 @@ export function mapCatalogSnapshotToMenu(snapshot: CatalogSnapshotDto): LoadedCa
         imageHeight: product.image_height,
         imageSource: product.image_source,
         aiGenerated: Boolean(product.ai_generated),
+        isActive: product.is_active,
         isAvailable: Boolean(product.is_available),
         ...(productVariants && productVariants.length > 0 ? { variants: productVariants } : {}),
       };
