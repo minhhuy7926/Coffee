@@ -830,7 +830,8 @@ describe('BrewPOS Loyalty Checkout & 0 VND Receipt Integration', () => {
 
     fireEvent.click(within(dialog).getByRole('button', { name: 'Thẻ thành viên' }));
     expect(await screen.findByText('Thẻ thành viên BrewPOS')).toBeInTheDocument();
-    expect(screen.getByText('Tích điểm')).toBeInTheDocument();
+    // The dialog title renders before the member card finishes loading, so wait for the history row.
+    expect(await screen.findByText('Tích điểm')).toBeInTheDocument();
     expect(screen.getByText('+15 điểm')).toBeInTheDocument();
 
     // Esc closes MemberCardDialog cleanly
