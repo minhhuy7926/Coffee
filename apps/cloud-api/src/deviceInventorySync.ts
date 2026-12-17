@@ -63,6 +63,25 @@ interface ExistingIngredientRow {
   unit: "g" | "ml" | "cai";
 }
 
+function makeUniqueIngName(
+  baseName: string,
+  unit: string,
+  recipeUnit: "g" | "ml" | "cai",
+  ingId: string,
+  usedKeys: Set<string>,
+): string {
+  const base = baseName.slice(0, 100);
+  if (!usedKeys.has(`${normalizeVnKey(base)}::${recipeUnit}`)) {
+    return base;
+  }
+  const withUnit = `${base.slice(0, Math.max(1, 96 - unit.length))} (${unit})`.slice(0, 100);
+  if (!usedKeys.has(`${normalizeVnKey(withUnit)}::${recipeUnit}`)) {
+    return withUnit;
+  }
+  const suffix = ingId.slice(-4) || "dup";
+  return `${base.slice(0, 90)} (${suffix})`.slice(0, 100);
+}
+
 /**
  * POST /api/v1/devices/self/inventory — Sync real Kho nguyên liệu & Công thức món from Windows POS SQLite.
  */
@@ -143,15 +162,26 @@ export async function syncDeviceInventorySnapshot(
   }
 
   const now = Math.floor(Date.now() / 1000);
-  const statements: D1PreparedStatement[] = [];
+  const cleanupStatements: D1PreparedStatement[] = [];
+  const stockUpsertStatements: D1PreparedStatement[] = [];
+  const ingUpsertStatements: D1PreparedStatement[] = [];
+  const recipeStatements: D1PreparedStatement[] = [];
+
   const posIdToIngId = new Map<string, string>();
   const keptStockIds = new Set<string>();
   const keptIngIds = new Set<string>();
+  const usedStockNameUnits = new Set<string>();
+  const usedIngNameUnits = new Set<string>();
+  const stockKeyToIngId = new Map<string, string>();
   const newlyLowItems: { name: string; unit: string; current_stock: number; max_stock: number }[] = [];
   let syncedStockItems = 0;
   let syncedIngredients = 0;
+  let skippedInvalidItems = 0;
 
   if (hasInventory) {
+    const stockTargetById = new Map<string, string>();
+    const ingTargetById = new Map<string, string>();
+
     for (const rawItem of body.inventory as unknown[]) {
       if (!rawItem || typeof rawItem !== "object" || Array.isArray(rawItem)) {
         return reply({ error: { code: "INVALID_INVENTORY", message: "Mục nguyên liệu không hợp lệ." } }, 400);
@@ -170,36 +200,50 @@ export async function syncDeviceInventorySnapshot(
         !unit ||
         !Number.isFinite(currentStockRaw) ||
         currentStockRaw < 0 ||
-        currentStockRaw > 1_000_000 ||
-        !Number.isFinite(maxStockRaw) ||
-        maxStockRaw <= 0 ||
-        maxStockRaw > 1_000_000 ||
-        !Number.isFinite(costRaw) ||
-        costRaw < 0 ||
-        costRaw > 1_000_000_000
+        currentStockRaw > 1_000_000
       ) {
+        skippedInvalidItems += 1;
         continue;
       }
 
       const currentStock = round3(currentStockRaw);
-      const maxStock = round3(maxStockRaw);
-      const unitCostVnd = Math.round(costRaw);
+      const maxStock =
+        Number.isFinite(maxStockRaw) && maxStockRaw > 0 && maxStockRaw <= 1_000_000
+          ? round3(maxStockRaw)
+          : Math.max(round3(currentStock * 2), 1);
+      const unitCostVnd =
+        Number.isFinite(costRaw) && costRaw >= 0 && costRaw <= 1_000_000_000
+          ? Math.round(costRaw)
+          : 0;
       const category = mapStockCategory(item.category);
       const recipeUnit = mapStockUnitToRecipeUnit(unit);
-      const nameKey = normalizeVnKey(name);
+      const stockKey = `${normalizeVnKey(name)}::${normalizeVnKey(unit)}`;
 
-      const matchedStock =
-        stockByNameUnit.get(`${nameKey}::${normalizeVnKey(unit)}`) ??
-        (rawId ? stockById.get(rawId) : undefined);
+      // Deduplicate if the incoming list somehow contains two rows with the exact same name+unit.
+      if (usedStockNameUnits.has(stockKey)) {
+        const existingMappedIng = stockKeyToIngId.get(stockKey);
+        if (rawId && existingMappedIng) {
+          posIdToIngId.set(rawId, existingMappedIng);
+        }
+        continue;
+      }
+
+      const candidateStock =
+        stockByNameUnit.get(stockKey) ??
+        (rawId && !keptStockIds.has(rawId) ? stockById.get(rawId) : undefined);
       const stockItemId =
-        matchedStock?.item_id ??
-        (rawId && SAFE_ID_PATTERN.test(rawId) && !keptStockIds.has(rawId)
-          ? rawId
-          : `stk-${crypto.randomUUID()}`);
+        candidateStock && !keptStockIds.has(candidateStock.item_id)
+          ? candidateStock.item_id
+          : rawId && SAFE_ID_PATTERN.test(rawId) && !keptStockIds.has(rawId)
+            ? rawId
+            : `stk-${crypto.randomUUID()}`;
 
       keptStockIds.add(stockItemId);
+      usedStockNameUnits.add(stockKey);
+      stockTargetById.set(stockItemId, stockKey);
       syncedStockItems += 1;
-      statements.push(
+
+      stockUpsertStatements.push(
         db
           .prepare(
             `INSERT INTO inventory_stock_items (
@@ -223,20 +267,27 @@ export async function syncDeviceInventorySnapshot(
         newlyLowItems.push({ name, unit, current_stock: currentStock, max_stock: maxStock });
       }
 
-      const ingName = name.slice(0, 100);
-      const matchedIng =
-        ingByNameUnit.get(`${normalizeVnKey(ingName)}::${recipeUnit}`) ??
-        (rawId ? ingById.get(rawId) : undefined);
+      const candidateIng =
+        ingByNameUnit.get(`${normalizeVnKey(name.slice(0, 100))}::${recipeUnit}`) ??
+        (rawId && !keptIngIds.has(rawId) ? ingById.get(rawId) : undefined);
       const ingId =
-        matchedIng?.ingredient_id ??
-        (rawId && SAFE_ID_PATTERN.test(rawId) && !keptIngIds.has(rawId)
-          ? rawId
-          : `ing_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`);
+        candidateIng && !keptIngIds.has(candidateIng.ingredient_id)
+          ? candidateIng.ingredient_id
+          : rawId && SAFE_ID_PATTERN.test(rawId) && !keptIngIds.has(rawId)
+            ? rawId
+            : `ing_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`;
+
+      const finalIngName = makeUniqueIngName(name, unit, recipeUnit, ingId, usedIngNameUnits);
+      const finalIngKey = `${normalizeVnKey(finalIngName)}::${recipeUnit}`;
 
       if (rawId) posIdToIngId.set(rawId, ingId);
+      stockKeyToIngId.set(stockKey, ingId);
       keptIngIds.add(ingId);
+      usedIngNameUnits.add(finalIngKey);
+      ingTargetById.set(ingId, finalIngKey);
       syncedIngredients += 1;
-      statements.push(
+
+      ingUpsertStatements.push(
         db
           .prepare(
             `INSERT INTO inventory_ingredients (
@@ -248,13 +299,23 @@ export async function syncDeviceInventorySnapshot(
                is_active = 1,
                updated_at_epoch = excluded.updated_at_epoch`,
           )
-          .bind(ingId, ingName, recipeUnit, now),
+          .bind(ingId, finalIngName, recipeUnit, now),
       );
     }
 
+    // Cleanup unkept or colliding stock rows BEFORE running upserts so UNIQUE(name, unit) never trips.
     for (const row of existingStockRes.results) {
+      const oldKey = `${normalizeVnKey(row.name)}::${normalizeVnKey(row.unit)}`;
       if (!keptStockIds.has(row.item_id)) {
-        statements.push(
+        if (usedStockNameUnits.has(oldKey)) {
+          const archivedName = `${row.name.slice(0, 100)} [old-${row.item_id.slice(0, 8)}]`;
+          cleanupStatements.push(
+            db
+              .prepare("UPDATE inventory_stock_items SET name = ?2 WHERE item_id = ?1")
+              .bind(row.item_id, archivedName),
+          );
+        }
+        cleanupStatements.push(
           db
             .prepare(
               `DELETE FROM inventory_stock_items
@@ -263,18 +324,42 @@ export async function syncDeviceInventorySnapshot(
             )
             .bind(row.item_id),
         );
+      } else if (stockTargetById.get(row.item_id) !== oldKey && usedStockNameUnits.has(oldKey)) {
+        cleanupStatements.push(
+          db
+            .prepare("UPDATE inventory_stock_items SET name = ?2 WHERE item_id = ?1")
+            .bind(row.item_id, `__tmp_${row.item_id}`),
+        );
       }
     }
+
+    // Cleanup unkept or colliding ingredient rows BEFORE running ingredient upserts.
     for (const row of existingIngRes.results) {
+      const oldKey = `${normalizeVnKey(row.name)}::${row.unit}`;
       if (!keptIngIds.has(row.ingredient_id)) {
-        statements.push(
+        if (usedIngNameUnits.has(oldKey)) {
+          const archivedName = `${row.name.slice(0, 82)} [old-${row.ingredient_id.slice(0, 6)}]`;
+          cleanupStatements.push(
+            db
+              .prepare(
+                "UPDATE inventory_ingredients SET name = ?2, is_active = 0, updated_at_epoch = ?3 WHERE ingredient_id = ?1",
+              )
+              .bind(row.ingredient_id, archivedName, now),
+          );
+        } else {
+          cleanupStatements.push(
+            db
+              .prepare(
+                "UPDATE inventory_ingredients SET is_active = 0, updated_at_epoch = ?2 WHERE ingredient_id = ?1",
+              )
+              .bind(row.ingredient_id, now),
+          );
+        }
+      } else if (ingTargetById.get(row.ingredient_id) !== oldKey && usedIngNameUnits.has(oldKey)) {
+        cleanupStatements.push(
           db
-            .prepare(
-              `UPDATE inventory_ingredients
-                  SET is_active = 0, updated_at_epoch = ?2
-                WHERE ingredient_id = ?1`,
-            )
-            .bind(row.ingredient_id, now),
+            .prepare("UPDATE inventory_ingredients SET name = ?2 WHERE ingredient_id = ?1")
+            .bind(row.ingredient_id, `__tmp_${row.ingredient_id}`),
         );
       }
     }
@@ -338,7 +423,7 @@ export async function syncDeviceInventorySnapshot(
       }
 
       syncedProductIds.add(targetProductId);
-      statements.push(
+      recipeStatements.push(
         db
           .prepare("DELETE FROM inventory_recipe_drafts WHERE product_id = ?1 AND variant_id = ''")
           .bind(targetProductId),
@@ -346,7 +431,7 @@ export async function syncDeviceInventorySnapshot(
       if (mergedByIng.size > 0) {
         syncedRecipes += 1;
         for (const [ingId, quantityMilli] of mergedByIng.entries()) {
-          statements.push(
+          recipeStatements.push(
             db
               .prepare(
                 `INSERT INTO inventory_recipe_drafts
@@ -361,7 +446,7 @@ export async function syncDeviceInventorySnapshot(
 
     for (const prev of configuredRes.results) {
       if (!syncedProductIds.has(prev.product_id)) {
-        statements.push(
+        recipeStatements.push(
           db
             .prepare("DELETE FROM inventory_recipe_drafts WHERE product_id = ?1 AND variant_id = ''")
             .bind(prev.product_id),
@@ -370,9 +455,27 @@ export async function syncDeviceInventorySnapshot(
     }
   }
 
+  const allStatements = [
+    ...cleanupStatements,
+    ...stockUpsertStatements,
+    ...ingUpsertStatements,
+    ...recipeStatements,
+  ];
   const CHUNK_SIZE = 40;
-  for (let offset = 0; offset < statements.length; offset += CHUNK_SIZE) {
-    await db.batch(statements.slice(offset, offset + CHUNK_SIZE));
+  try {
+    for (let offset = 0; offset < allStatements.length; offset += CHUNK_SIZE) {
+      await db.batch(allStatements.slice(offset, offset + CHUNK_SIZE));
+    }
+  } catch (err) {
+    return reply(
+      {
+        error: {
+          code: "INVENTORY_SYNC_DB_ERROR",
+          message: err instanceof Error ? err.message.slice(0, 240) : "DB error",
+        },
+      },
+      500,
+    );
   }
 
   if (newlyLowItems.length > 0 && env && isApnsConfigured(env)) {
@@ -403,6 +506,7 @@ export async function syncDeviceInventorySnapshot(
     synced_stock_items: syncedStockItems,
     synced_ingredients: syncedIngredients,
     synced_recipes: syncedRecipes,
+    skipped_invalid_items: skippedInvalidItems,
     skipped_unknown_products: skippedUnknownProducts,
     synced_at_epoch: now,
   });

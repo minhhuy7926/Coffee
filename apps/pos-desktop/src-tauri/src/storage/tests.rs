@@ -7984,7 +7984,7 @@ fn push_workspace_inventory_and_recipes_dedups_and_syncs_changes() {
     let captured_ref = Arc::clone(&captured);
 
     let handle = std::thread::spawn(move || {
-        for _ in 0..2 {
+        for _ in 0..3 {
             let (mut stream, _) = listener.accept().expect("accept");
             let mut buf = Vec::new();
             let mut tmp = [0u8; 4096];
@@ -8039,7 +8039,7 @@ fn push_workspace_inventory_and_recipes_dedups_and_syncs_changes() {
 
     // No workspace inventory/recipes saved yet -> 0 HTTP requests
     let empty_pushed = tauri::async_runtime::block_on(
-        manager.push_workspace_inventory_and_recipes(&base_url, token),
+        manager.push_workspace_inventory_and_recipes(&base_url, token, false),
     )
     .expect("empty push");
     assert!(!empty_pushed);
@@ -8064,7 +8064,7 @@ fn push_workspace_inventory_and_recipes_dedups_and_syncs_changes() {
         .expect("save workspace");
 
     let first = tauri::async_runtime::block_on(
-        manager.push_workspace_inventory_and_recipes(&base_url, token),
+        manager.push_workspace_inventory_and_recipes(&base_url, token, false),
     )
     .expect("first push");
     assert!(first);
@@ -8072,7 +8072,7 @@ fn push_workspace_inventory_and_recipes_dedups_and_syncs_changes() {
 
     // Unchanged snapshot -> deduped (0 extra requests)
     let deduped = tauri::async_runtime::block_on(
-        manager.push_workspace_inventory_and_recipes(&base_url, token),
+        manager.push_workspace_inventory_and_recipes(&base_url, token, false),
     )
     .expect("dedup push");
     assert!(!deduped);
@@ -8095,14 +8095,21 @@ fn push_workspace_inventory_and_recipes_dedups_and_syncs_changes() {
         .expect("update stock");
 
     let second = tauri::async_runtime::block_on(
-        manager.push_workspace_inventory_and_recipes(&base_url, token),
+        manager.push_workspace_inventory_and_recipes(&base_url, token, false),
     )
     .expect("second push");
     assert!(second);
+
+    // force = true pushes even when snapshot hash matches
+    let forced = tauri::async_runtime::block_on(
+        manager.push_workspace_inventory_and_recipes(&base_url, token, true),
+    )
+    .expect("forced push");
+    assert!(forced);
     handle.join().expect("server thread");
 
     let calls = captured.lock().unwrap();
-    assert_eq!(calls.len(), 2);
+    assert_eq!(calls.len(), 3);
     assert!(calls[0].0.starts_with("POST /api/v1/devices/self/inventory "));
     let p1: serde_json::Value = serde_json::from_str(&calls[0].1).expect("p1");
     let p2: serde_json::Value = serde_json::from_str(&calls[1].1).expect("p2");

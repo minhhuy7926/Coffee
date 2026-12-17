@@ -271,6 +271,53 @@ test("POST /api/v1/devices/self/inventory enforces DEVICE role, syncs real Kho +
       env,
     );
     assert.equal(routeRes.status, 200);
+
+    // 5. Real-world edge cases: 64 items with 61 stocked + 3 low-stock, same name in different piece units,
+    //    custom item with maxStock = 0, and replacing prior stk-* items without UNIQUE collisions.
+    await d1
+      .prepare(
+        "INSERT INTO inventory_stock_items (item_id, name, category, unit, current_stock, max_stock, last_unit_cost_vnd, supplier, updated_at_epoch) VALUES ('stk-old-1', 'Sữa chua', 'INGREDIENTS', 'hũ', 0, 100, 5000, '', ?1)",
+      )
+      .bind(now)
+      .run();
+
+    const sixtyFourItems = [
+      { id: "inv-sc-hu", name: "Sữa chua", category: "Sữa & Topping", unit: "hũ", currentStock: 50, maxStock: 100, lastUnitCostVnd: 5000 },
+      { id: "inv-sc-hop", name: "Sữa chua", category: "Sữa & Topping", unit: "hộp", currentStock: 20, maxStock: 40, lastUnitCostVnd: 18000 },
+      { id: "inv-zero-max", name: "Nước lọc", category: "Khác", unit: "bình", currentStock: 2, maxStock: 0, lastUnitCostVnd: 15000 },
+    ];
+    for (let i = 4; i <= 64; i += 1) {
+      const isLow = i >= 62;
+      sixtyFourItems.push({
+        id: `inv-custom-${i}`,
+        name: `Nguyên liệu ${i}`,
+        category: i === 64 ? "Bao bì tiêu hao" : "Cà phê & Trà",
+        unit: "kg",
+        currentStock: isLow ? 1 : 5,
+        maxStock: 10,
+        lastUnitCostVnd: 50000,
+      });
+    }
+
+    const realWorldRes = await worker.fetch(
+      new Request("https://local.test/api/v1/devices/self/inventory", {
+        method: "POST",
+        headers: { authorization: `Bearer ${deviceToken}`, "content-type": "application/json" },
+        body: JSON.stringify({ inventory: sixtyFourItems, recipes: [] }),
+      }),
+      env,
+    );
+    assert.equal(realWorldRes.status, 200);
+    const realWorldJson = await realWorldRes.json();
+    assert.equal(realWorldJson.synced_stock_items, 64);
+    assert.equal(realWorldJson.synced_ingredients, 64);
+    assert.equal(realWorldJson.skipped_invalid_items, 0);
+
+    const finalStock = await d1
+      .prepare("SELECT COUNT(*) AS total, SUM(CASE WHEN current_stock > 0 AND ROUND(current_stock * 1000) * 5 < ROUND(max_stock * 1000) THEN 1 ELSE 0 END) AS low_count FROM inventory_stock_items")
+      .first();
+    assert.equal(finalStock.total, 64);
+    assert.equal(finalStock.low_count, 3);
   } finally {
     await rm(bundleDir, { recursive: true, force: true }).catch(() => {});
   }

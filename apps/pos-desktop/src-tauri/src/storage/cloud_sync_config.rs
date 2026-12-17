@@ -846,14 +846,14 @@ impl StorageManager {
             {
                 eprintln!("[BrewPOS] Loyalty sync deferred: {err}");
             }
-            let inventory_synced = match self
-                .push_workspace_inventory_and_recipes(trimmed_base, token.trim())
+            let (inventory_synced, inventory_err) = match self
+                .push_workspace_inventory_and_recipes(trimmed_base, token.trim(), !only_if_auto_enabled)
                 .await
             {
-                Ok(changed) => changed,
+                Ok(changed) => (changed, None),
                 Err(err) => {
                     eprintln!("[BrewPOS] Workspace inventory/recipe sync deferred: {err}");
-                    false
+                    (false, Some(err.to_string()))
                 }
             };
 
@@ -893,6 +893,9 @@ impl StorageManager {
             }
             if let Some(s_err) = shift_err {
                 err_parts.push(s_err);
+            }
+            if let Some(inv_err) = inventory_err.as_ref() {
+                err_parts.push(inv_err.clone());
             }
             let err_note = err_parts.join(" ");
 
@@ -957,7 +960,11 @@ impl StorageManager {
             }
 
             let rerun = self.sync_rerun_requested.swap(false, Ordering::AcqRel);
-            if !rerun || pass_run.retry_scheduled > 0 || pass_shifts.failed > 0 {
+            if !rerun
+                || pass_run.retry_scheduled > 0
+                || pass_shifts.failed > 0
+                || inventory_err.is_some()
+            {
                 break;
             }
         }
@@ -1016,6 +1023,7 @@ impl StorageManager {
         &self,
         base_url: &str,
         token: &str,
+        force: bool,
     ) -> Result<bool, StorageError> {
         let (inv_raw, rec_raw, last_hash) = {
             let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
@@ -1044,7 +1052,7 @@ impl StorageManager {
             StorageError::ValidationFailed(format!("Không thể mã hóa kho/công thức để đồng bộ: {err}"))
         })?;
         let digest = sha256_hex(encoded.as_bytes());
-        if last_hash.as_deref() == Some(digest.as_str()) {
+        if !force && last_hash.as_deref() == Some(digest.as_str()) {
             return Ok(false);
         }
 
@@ -1066,10 +1074,19 @@ impl StorageManager {
             .map_err(|err| StorageError::QueryFailed(format!("Inventory sync failed: {err}")))?;
 
         if !response.status().is_success() {
-            return Err(StorageError::QueryFailed(format!(
-                "Inventory sync HTTP {}",
-                response.status().as_u16()
-            )));
+            let status = response.status().as_u16();
+            let snippet = response
+                .text()
+                .await
+                .unwrap_or_default()
+                .chars()
+                .take(240)
+                .collect::<String>();
+            return Err(StorageError::QueryFailed(if snippet.trim().is_empty() {
+                format!("Kho/công thức lỗi HTTP {status}")
+            } else {
+                format!("Kho/công thức lỗi HTTP {status}: {snippet}")
+            }));
         }
 
         let mut conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
