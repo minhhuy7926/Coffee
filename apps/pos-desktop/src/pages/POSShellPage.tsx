@@ -1917,10 +1917,11 @@ export function POSShellPage({
           onOpenStoreSettings={
             onLock && operatorRole !== 'STAFF' ? () => setStoreSettingsDialogOpen(true) : undefined
           }
+          onCloseShift={operatorRole === 'STAFF' ? () => setCashShiftDialogOpen(true) : undefined}
           onOpenTour={() => setTourOpen(true)}
           operatorName={operatorName}
-          // Owner 16/12/2026: staff have no "Khóa phiên"; they leave by closing the shift (Ca tiền mặt → Đóng ca).
-          onLock={operatorRole === 'STAFF' ? undefined : onLock}
+          onLock={onLock}
+          staffLogout={operatorRole === 'STAFF'}
           onManageStaff={onManageStaff}
           onOpenBackup={onOpenBackup}
         />

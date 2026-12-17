@@ -38,20 +38,23 @@ describe('BP-12 cash shift reconciliation UI', () => {
     fireEvent.change(within(dialog).getByLabelText('Số tờ mệnh giá 200.000 đồng'), { target: { value: '1' } });
     fireEvent.change(within(dialog).getByLabelText('Số tờ mệnh giá 50.000 đồng'), { target: { value: '1' } });
     fireEvent.change(within(dialog).getByLabelText('Số tờ mệnh giá 10.000 đồng'), { target: { value: '1' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Đóng ca & lưu kết quả' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Kiểm tra kết ca' }));
     expect(within(dialog).getByText(/Vui lòng nhập người nhận bàn giao/)).toBeInTheDocument();
     expect(closeShift).not.toHaveBeenCalled();
     fireEvent.change(within(dialog).getByLabelText(/Người nhận bàn giao/), { target: { value: 'Chủ quán' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Đóng ca & lưu kết quả' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Kiểm tra kết ca' }));
     expect(within(dialog).getByText(/Hãy ghi chú trước khi chốt ca/)).toBeInTheDocument();
     expect(closeShift).not.toHaveBeenCalled();
-    fireEvent.change(within(dialog).getByLabelText('Ghi chú chênh lệch'), { target: { value: 'Thiếu 10.000đ' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Đóng ca & lưu kết quả' }));
+    fireEvent.change(within(dialog).getByLabelText('Ghi chú bàn giao / chênh lệch'), { target: { value: 'Thiếu 10.000đ' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Kiểm tra kết ca' }));
+    expect(closeShift).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận kết ca' }));
     expect(await within(dialog).findByText('Đã chốt ca')).toBeInTheDocument();
     expect(within(dialog).getByText(/Chênh lệch: -10\.000/)).toBeInTheDocument();
     expect(closeShift).toHaveBeenCalledWith(expect.objectContaining({
       shift_id: 'shift-test',
       counted_cash_vnd: 260000,
+      reviewed_expected_vnd: 270000,
       note: 'Thiếu 10.000đ · Người nhận bàn giao: Chủ quán (thực tế trong két)',
     }));
   });
@@ -80,7 +83,9 @@ describe('BP-12 cash shift reconciliation UI', () => {
 
     expect((within(dialog).getByLabelText('Tiền thực đếm (VND)') as HTMLInputElement).value).toMatch(/^270\.000/);
     fireEvent.change(within(dialog).getByLabelText(/Người nhận bàn giao/), { target: { value: 'Thu ngân ca tối' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Đóng ca & lưu kết quả' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Kiểm tra kết ca' }));
+    expect(closeShift).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận kết ca' }));
     expect(await within(dialog).findByText('Đã chốt ca')).toBeInTheDocument();
     expect(closeShift).toHaveBeenCalledWith(expect.objectContaining({
       shift_id: 'shift-test', counted_cash_vnd: 270000,

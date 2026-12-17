@@ -35,6 +35,7 @@ describe('P0 ShiftOpeningGate (Mở ca & Bàn giao sau Staff login)', () => {
         closed_at: '2026-12-01T19:00:00.000Z',
         closed_by_name_snapshot: 'Chủ quán',
         counted_cash_vnd: 500000,
+        close_note: 'Đổi thêm tiền lẻ',
       },
       recent_shifts: [],
     };
@@ -68,6 +69,8 @@ describe('P0 ShiftOpeningGate (Mở ca & Bàn giao sau Staff login)', () => {
 
     expect(await screen.findByText('500.000\u00A0₫', { normalizer: (s) => s })).toBeInTheDocument();
 
+    expect(screen.getByText(/Ghi chú bàn giao: Đổi thêm tiền lẻ/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/Tiền đã rút giữa hai ca/), { target: { value: '80000' } });
     // Select cross-midnight TOI shift
     fireEvent.click(screen.getByRole('radio', { name: /Ca Tối/ }));
     fireEvent.change(screen.getByLabelText(/Tiền mặt thực có trong két/), {
@@ -77,6 +80,7 @@ describe('P0 ShiftOpeningGate (Mở ca & Bàn giao sau Staff login)', () => {
     expect(screen.getByText(/Chênh lệch so với mốc ca trước/)).toBeInTheDocument();
     const submitBtn = screen.getByRole('button', { name: 'Xác nhận mở ca & Vào bán' });
     expect(submitBtn).toBeDisabled();
+    expect(screen.getByText(/Chênh lệch so với mốc ca trước/)).toHaveTextContent('-20.000');
 
     fireEvent.change(screen.getByLabelText(/Lý do chênh lệch đầu ca/), {
       target: { value: 'Chủ quán rút 100.000 ₫' },
@@ -99,6 +103,7 @@ describe('P0 ShiftOpeningGate (Mở ca & Bàn giao sau Staff login)', () => {
     expect(openShift.mock.calls[0][0].idempotency_key).toBe(
       openShift.mock.calls[1][0].idempotency_key,
     );
+    expect(openShift.mock.calls[0][0].handover).toEqual({ previous_shift_id: 'shift-prev', withdrawn_vnd: 80000 });
     expect(openShift.mock.calls[0][0].shift_type).toBe('TOI');
     expect(onReady).toHaveBeenCalledTimes(1);
   });

@@ -122,6 +122,7 @@ fn tc_bp27_online_backup_verifies_wal_and_preserves_last_good_on_destination_fai
 
     let closed = manager
         .close_cash_shift(CloseCashShiftInput {
+            reviewed_expected_vnd: None,
             shift_id: shift.shift_id,
             counted_cash_vnd: 30000,
             note: String::new(),
@@ -2998,6 +2999,7 @@ fn tc_bp12_01_02_shift_reconciliation_and_visible_variance() {
     assert_eq!(summary.cash_in_vnd, 20000);
     assert_eq!(summary.expected_cash_vnd, 270000);
     let no_note = manager.close_cash_shift(CloseCashShiftInput {
+        reviewed_expected_vnd: None,
         shift_id: shift.shift_id.clone(),
         counted_cash_vnd: 260000,
         note: String::new(),
@@ -3006,6 +3008,7 @@ fn tc_bp12_01_02_shift_reconciliation_and_visible_variance() {
     assert!(matches!(no_note, Err(StorageError::ValidationFailed(_))));
     let closed = manager
         .close_cash_shift(CloseCashShiftInput {
+            reviewed_expected_vnd: None,
             shift_id: shift.shift_id.clone(),
             counted_cash_vnd: 260000,
             note: "Thiếu 10.000đ, cần kiểm tra két".to_string(),
@@ -4269,6 +4272,7 @@ fn p0_migration_v13_preserves_v12_shifts_and_enforces_session_staff_midnight_var
         manager.open_cash_shift_for_session(
             &staff1.session_token,
             OpenCashShiftInput {
+                handover: None,
                 opening_float_vnd: 200_000,
                 idempotency_key: "p0-open-missing-note".into(),
                 shift_type: Some("TOI".into()),
@@ -4285,6 +4289,7 @@ fn p0_migration_v13_preserves_v12_shifts_and_enforces_session_staff_midnight_var
         .open_cash_shift_for_session(
             &staff1.session_token,
             OpenCashShiftInput {
+                handover: None,
                 opening_float_vnd: 200_000,
                 idempotency_key: "p0-open-toi-1".into(),
                 shift_type: Some("TOI".into()),
@@ -4308,6 +4313,7 @@ fn p0_migration_v13_preserves_v12_shifts_and_enforces_session_staff_midnight_var
         .open_cash_shift_for_session(
             &staff1.session_token,
             OpenCashShiftInput {
+                handover: None,
                 opening_float_vnd: 200_000,
                 idempotency_key: "p0-open-toi-1".into(),
                 shift_type: Some("TOI".into()),
@@ -4323,6 +4329,7 @@ fn p0_migration_v13_preserves_v12_shifts_and_enforces_session_staff_midnight_var
         manager.open_cash_shift_for_session(
             &staff2.session_token,
             OpenCashShiftInput {
+                handover: None,
                 opening_float_vnd: 200_000,
                 idempotency_key: "p0-open-second-blocked".into(),
                 shift_type: Some("SANG".into()),
@@ -4369,6 +4376,7 @@ fn p0_migration_v13_preserves_v12_shifts_and_enforces_session_staff_midnight_var
         manager.close_cash_shift_for_session(
             &staff1.session_token,
             CloseCashShiftInput {
+                reviewed_expected_vnd: None,
                 shift_id: opened.shift_id.clone(),
                 counted_cash_vnd: 200_000,
                 note: String::new(),
@@ -4378,13 +4386,26 @@ fn p0_migration_v13_preserves_v12_shifts_and_enforces_session_staff_midnight_var
         Err(StorageError::Unauthorized(_))
     ));
 
+    assert!(manager
+        .close_cash_shift_for_session(
+            &staff2.session_token,
+            CloseCashShiftInput {
+                reviewed_expected_vnd: Some(199_000),
+                shift_id: opened.shift_id.clone(),
+                counted_cash_vnd: 200_000,
+                note: "stale review".into(),
+                idempotency_key: "stale-count".into(),
+            }
+        )
+        .is_err());
     let closed = manager
         .close_cash_shift_for_session(
             &staff2.session_token,
             CloseCashShiftInput {
+                reviewed_expected_vnd: None,
                 shift_id: opened.shift_id.clone(),
                 counted_cash_vnd: 200_000,
-                note: String::new(),
+                note: "Đổi thêm tiền lẻ".into(),
                 idempotency_key: "p0-close-assignee-ok".into(),
             },
         )
@@ -4420,6 +4441,48 @@ fn p0_migration_v13_preserves_v12_shifts_and_enforces_session_staff_midnight_var
         .expect("reviewed shift listed");
     assert!(!listed.needs_admin_review);
     assert!(listed.reviewed_by_name.is_some());
+
+    let reference = ctx.last_closed_shift.unwrap();
+    assert_eq!(reference.close_note, "Đổi thêm tiền lẻ");
+    let mut request = OpenCashShiftInput {
+        handover: Some(super::shifts::OpeningHandoverInput {
+            previous_shift_id: closed.shift_id.clone(),
+            withdrawn_vnd: 50_000,
+        }),
+        opening_float_vnd: 148_000,
+        opening_note: Some("Thiếu 2.000".into()),
+        shift_type: None,
+        planned_start_hm: None,
+        planned_end_hm: None,
+        idempotency_key: "next-count".into(),
+    };
+    let next = manager
+        .open_cash_shift_for_session(&staff1.session_token, request.clone())
+        .unwrap();
+    assert_eq!(next.reference_handover_vnd, Some(150_000));
+    assert_eq!(next.opening_variance_vnd, -2_000);
+    assert_eq!(
+        next.reference_shift_id.as_deref(),
+        Some(closed.shift_id.as_str())
+    );
+    assert_eq!(
+        manager
+            .open_cash_shift_for_session(&staff1.session_token, request.clone())
+            .unwrap(),
+        next
+    );
+    request.handover.as_mut().unwrap().withdrawn_vnd += 1;
+    assert!(manager
+        .open_cash_shift_for_session(&staff1.session_token, request)
+        .is_err());
+    assert_eq!(
+        manager
+            .get_cash_shift_summary(&closed.shift_id)
+            .unwrap()
+            .shift
+            .counted_cash_vnd,
+        Some(200_000)
+    );
 }
 
 #[test]
@@ -4783,6 +4846,7 @@ fn auto_sync_cycle_pushes_outbox_and_shift_summary_dedups_and_enforces_single_fl
         .open_cash_shift_for_session(
             &staff.session_token,
             OpenCashShiftInput {
+                handover: None,
                 opening_float_vnd: 500_000,
                 idempotency_key: "shift-1a-open".into(),
                 shift_type: Some("SANG".into()),
@@ -4843,6 +4907,7 @@ fn auto_sync_cycle_pushes_outbox_and_shift_summary_dedups_and_enforces_single_fl
         .close_cash_shift_for_session(
             &admin.session_token,
             CloseCashShiftInput {
+                reviewed_expected_vnd: None,
                 shift_id: shift.shift_id.clone(),
                 counted_cash_vnd: 555_000,
                 note: "Thiếu 5k tiền lẻ".into(),
@@ -5189,6 +5254,7 @@ fn auto_sync_backfills_15_offline_shifts_across_restart_and_mid_backfill_interru
             .open_cash_shift_for_session(
                 &staff.session_token,
                 OpenCashShiftInput {
+                    handover: None,
                     opening_float_vnd: 500_000,
                     idempotency_key: format!("offline-15-open-{idx}"),
                     shift_type: Some(if idx % 2 == 0 { "CHIEU" } else { "SANG" }.into()),
@@ -5215,6 +5281,7 @@ fn auto_sync_backfills_15_offline_shifts_across_restart_and_mid_backfill_interru
             .close_cash_shift_for_session(
                 &admin.session_token,
                 CloseCashShiftInput {
+                    reviewed_expected_vnd: None,
                     shift_id: shift.shift_id.clone(),
                     counted_cash_vnd: 500_000,
                     note: String::new(),
@@ -5229,6 +5296,7 @@ fn auto_sync_backfills_15_offline_shifts_across_restart_and_mid_backfill_interru
         .open_cash_shift_for_session(
             &staff.session_token,
             OpenCashShiftInput {
+                handover: None,
                 opening_float_vnd: 500_000,
                 idempotency_key: "offline-15-open-15".into(),
                 shift_type: Some("TOI".into()),
@@ -5417,6 +5485,7 @@ fn auto_sync_backfills_15_offline_shifts_across_restart_and_mid_backfill_interru
         .close_cash_shift_for_session(
             &admin3.session_token,
             CloseCashShiftInput {
+                reviewed_expected_vnd: None,
                 shift_id: open_shift_15.shift_id.clone(),
                 counted_cash_vnd: 500_000,
                 note: String::new(),
@@ -5486,6 +5555,7 @@ fn auto_sync_sends_all_25_handovers_without_truncation_and_rejects_partial_or_41
         .open_cash_shift_for_session(
             &staff.session_token,
             OpenCashShiftInput {
+                handover: None,
                 opening_float_vnd: 500_000,
                 idempotency_key: "ho25-open".into(),
                 shift_type: Some("SANG".into()),
@@ -5518,6 +5588,7 @@ fn auto_sync_sends_all_25_handovers_without_truncation_and_rejects_partial_or_41
         .close_cash_shift_for_session(
             &admin.session_token,
             CloseCashShiftInput {
+                reviewed_expected_vnd: None,
                 shift_id: shift.shift_id.clone(),
                 counted_cash_vnd: 500_000,
                 note: String::new(),
@@ -5740,6 +5811,7 @@ fn auto_menu_pull_applies_2_revisions_preserves_open_and_paid_snapshots_handles_
         .open_cash_shift_for_session(
             &staff.session_token,
             OpenCashShiftInput {
+                handover: None,
                 opening_float_vnd: 500_000,
                 idempotency_key: "menu-1b-shift-1".into(),
                 shift_type: Some("SANG".into()),
@@ -7645,6 +7717,7 @@ fn admin_can_delete_staff_safely_preserving_audit_and_blocking_self_or_open_shif
         .open_cash_shift_for_session(
             &nv.session_token,
             OpenCashShiftInput {
+                handover: None,
                 opening_float_vnd: 500_000,
                 idempotency_key: "open-delete-block".into(),
                 shift_type: Some("SANG".into()),
@@ -7667,6 +7740,7 @@ fn admin_can_delete_staff_safely_preserving_audit_and_blocking_self_or_open_shif
         .close_cash_shift_for_session(
             &nv.session_token,
             CloseCashShiftInput {
+                reviewed_expected_vnd: None,
                 shift_id: shift.shift_id.clone(),
                 counted_cash_vnd: 500_000,
                 note: "Bàn giao".into(),

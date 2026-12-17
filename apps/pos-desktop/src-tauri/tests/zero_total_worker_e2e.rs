@@ -203,6 +203,7 @@ fn pos_zero_total_worker_e2e() {
                 .expect("open shift");
             manager
                 .close_cash_shift(CloseCashShiftInput {
+                    reviewed_expected_vnd: None,
                     shift_id: earn_shift.shift.shift_id.clone(),
                     counted_cash_vnd: earn_shift.expected_cash_vnd,
                     note: "Ca tích điểm thử".into(),

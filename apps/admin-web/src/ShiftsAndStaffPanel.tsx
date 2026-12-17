@@ -546,6 +546,19 @@ function ShiftDetails({ selected, onClose, onApproved, onReload, demoMode }: Shi
               <dt>QR ngoài két</dt>
               <dd className="tabular-nums">{money(selected.confirmed_qr_vnd)}</dd>
             </div>
+            {selected.status === 'SHIFT_CLOSED' && (
+              <>
+                <div><dt>Lệch khi chốt</dt><dd>{selected.closing_variance_vnd == null ? '—' : signedMoney(selected.closing_variance_vnd)}</dd></div>
+                <div><dt>Chênh lệch bàn giao</dt><dd>{selected.handover_difference_vnd == null ? 'Chờ dữ liệu ca sau' : signedMoney(selected.handover_difference_vnd)}</dd></div>
+                {selected.next_opened_at && (
+                  <div><dt>Ca nhận bàn giao</dt><dd>
+                    {selected.next_cashier || '—'} · {formatDateTimeVn(selected.next_opened_at)}
+                    {selected.handover_withdrawn_vnd != null && <> · Đã rút {money(selected.handover_withdrawn_vnd)}</>}
+                    {selected.next_opening_vnd != null && <> · Thực nhận {money(selected.next_opening_vnd)}</>}
+                  </dd></div>
+                )}
+              </>
+            )}
             {selected.opening_note && (
               <div>
                 <dt>Ghi chú mở ca</dt>
@@ -554,7 +567,7 @@ function ShiftDetails({ selected, onClose, onApproved, onReload, demoMode }: Shi
             )}
             {selected.closing_note && (
               <div>
-                <dt>Ghi chú chốt ca</dt>
+                <dt>Ghi chú bàn giao khi chốt ca</dt>
                 <dd>{selected.closing_note}</dd>
               </div>
             )}

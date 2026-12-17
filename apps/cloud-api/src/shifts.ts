@@ -195,13 +195,14 @@ export async function upsertDeviceShiftSummary(
         current_staff_id, current_staff_name_snapshot, closed_by_staff_id, closed_by_name_snapshot,
         opening_float_vnd, reference_handover_vnd, opening_variance_vnd, opening_note,
         expected_cash_vnd, counted_cash_vnd, closing_variance_vnd, closing_note,
-        confirmed_qr_vnd, needs_admin_review, handovers_json, opened_at, closed_at, synced_at_epoch
+        confirmed_qr_vnd, needs_admin_review, handovers_json, opened_at, closed_at, synced_at_epoch, reference_shift_id
       ) VALUES (
         ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14,
-        ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28
+        ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29
       )
       ON CONFLICT(shift_id) DO UPDATE SET
         status = excluded.status,
+        reference_shift_id = COALESCE(shift_summaries.reference_shift_id, excluded.reference_shift_id),
         current_staff_id = excluded.current_staff_id,
         current_staff_name_snapshot = excluded.current_staff_name_snapshot,
         closed_by_staff_id = excluded.closed_by_staff_id,
@@ -240,13 +241,14 @@ export async function upsertDeviceShiftSummary(
       intOr(body.expected_cash_vnd, openingFloat),
       intOrNull(body.counted_cash_vnd),
       intOrNull(body.closing_variance_vnd),
-      strOrEmpty(body.closing_note),
+      typeof body.closing_note === "string" ? body.closing_note.trim() : "",
       Math.max(0, intOr(body.confirmed_qr_vnd, 0)),
       body.needs_admin_review ? 1 : 0,
       handoversJson,
       openedAt,
       strOrNull(body.closed_at),
       now,
+      strOrNull(body.reference_shift_id),
     )
     .run();
 
@@ -278,8 +280,14 @@ export async function getAdminShifts(db: D1Database): Promise<Response> {
                 s.opening_float_vnd, s.reference_handover_vnd, s.opening_variance_vnd, s.opening_note,
                 s.expected_cash_vnd, s.counted_cash_vnd, s.closing_variance_vnd, s.closing_note,
                 s.confirmed_qr_vnd, s.needs_admin_review, s.handovers_json, s.opened_at, s.closed_at, s.synced_at_epoch,
+                next_shift.opening_variance_vnd AS handover_difference_vnd,
+                s.counted_cash_vnd - next_shift.reference_handover_vnd AS handover_withdrawn_vnd,
+                next_shift.opening_float_vnd AS next_opening_vnd,
+                next_shift.opened_by_name_snapshot AS next_cashier, next_shift.opened_at AS next_opened_at,
                 r.decision AS review_decision, r.review_note, r.reviewed_by, r.reviewed_at_epoch
            FROM shift_summaries AS s
+           LEFT JOIN shift_summaries AS next_shift
+             ON next_shift.device_id = s.device_id AND next_shift.reference_shift_id = s.shift_id
            LEFT JOIN shift_admin_reviews AS r ON r.shift_id = s.shift_id
           ORDER BY s.opened_at DESC
           LIMIT 100`,

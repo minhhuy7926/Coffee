@@ -281,6 +281,11 @@ export interface AdminShiftSummary {
   readonly expected_cash_vnd: number;
   readonly counted_cash_vnd: number | null;
   readonly closing_variance_vnd: number | null;
+  readonly handover_difference_vnd?: number | null;
+  readonly handover_withdrawn_vnd?: number | null;
+  readonly next_opening_vnd?: number | null;
+  readonly next_cashier?: string | null;
+  readonly next_opened_at?: string | null;
   readonly closing_note: string;
   readonly confirmed_qr_vnd: number;
   readonly needs_admin_review: boolean;

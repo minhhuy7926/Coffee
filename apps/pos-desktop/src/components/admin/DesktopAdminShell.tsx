@@ -1129,14 +1129,16 @@ export function DesktopAdminShell({
                       aria-label="Bảng lịch sử ca làm việc"
                       tabIndex={0}
                     >
-                      <table className="dadmin-table">
+                      <table className="dadmin-table dadmin-shift-table">
                       <thead>
                         <tr>
                           <th scope="col">Mã ca</th>
-                          <th scope="col">Người mở / Đang trực</th>
+                          <th scope="col">Người trực ca</th>
                           <th scope="col" className="is-num">Đầu ca</th>
-                          <th scope="col" className="is-num">Thực đếm chốt</th>
-                          <th scope="col" className="is-num">Chênh lệch</th>
+                          <th scope="col" className="is-num">Cuối ca</th>
+                          <th scope="col" className="is-num">Tiền chênh lệch</th>
+                          <th scope="col">Ghi chú</th>
+                          <th scope="col">Người bàn giao</th>
                           <th scope="col">Trạng thái</th>
                         </tr>
                       </thead>
@@ -1149,13 +1151,19 @@ export function DesktopAdminShell({
                                 {formatShiftTypeLabel(s.shift_type ?? 'KHAC')}
                               </strong>
                             </td>
-                            <td>{s.opened_by_name_snapshot || 'Ca cũ'}</td>
+                            <td>{s.current_staff_name_snapshot || s.opened_by_name_snapshot || 'Ca cũ'}</td>
                             <td className="is-num tabular-nums">{formatVnd(s.opening_float_vnd)}</td>
                             <td className="is-num tabular-nums">
-                              {s.counted_cash_vnd == null ? 'Đang mở' : formatVnd(s.counted_cash_vnd)}
+                              {s.counted_cash_vnd == null ? '—' : formatVnd(s.counted_cash_vnd)}
                             </td>
                             <td className="is-num tabular-nums">
-                              {formatVnd(s.variance_vnd ?? s.opening_variance_vnd ?? 0)}
+                              {s.variance_vnd == null ? '—' : formatVnd(s.variance_vnd)}
+                            </td>
+                            <td>
+                              {s.close_note?.trim() || s.opening_note?.trim() || '—'}
+                            </td>
+                            <td>
+                              {s.closed_by_name_snapshot || '—'}
                             </td>
                             <td>
                               <div className="dadmin-shift-status">

@@ -194,6 +194,7 @@ export function ShiftOpeningGate({
   const [customEndHm, setCustomEndHm] = useState('16:00');
   const [openingCashRaw, setOpeningCashRaw] = useState('');
   const [showOpeningNote, setShowOpeningNote] = useState(false);
+  const [withdrawalRaw, setWithdrawalRaw] = useState('');
   const [openingNote, setOpeningNote] = useState('');
   const openKeyRef = useRef(createClientSaveKey());
 
@@ -240,8 +241,10 @@ export function ShiftOpeningGate({
 
   const parsedOpeningVnd = parseNonNegativeVnd(openingCashRaw);
   const referenceVnd = context?.last_closed_shift?.counted_cash_vnd ?? null;
+  const withdrawn = withdrawalRaw.trim() ? parseNonNegativeVnd(withdrawalRaw) : 0;
+  const invalidWithdrawal = withdrawn === null || withdrawn > (referenceVnd ?? 0);
   const openingVarianceVnd =
-    parsedOpeningVnd !== null && referenceVnd !== null ? parsedOpeningVnd - referenceVnd : 0;
+    parsedOpeningVnd !== null && referenceVnd !== null ? parsedOpeningVnd - (referenceVnd - (withdrawn ?? 0)) : 0;
   const openingHasVariance =
     parsedOpeningVnd !== null && referenceVnd !== null && openingVarianceVnd !== 0;
 
@@ -264,6 +267,10 @@ export function ShiftOpeningGate({
     if (submitLockRef.current || submitting) return;
     setFormError(null);
 
+    if (invalidWithdrawal) {
+      setFormError('Số tiền rút phải nằm trong số tiền chốt ca trước.');
+      return;
+    }
     if (parsedOpeningVnd === null) {
       setFormError('Nhập tiền mặt thực có trong két là số nguyên VND không âm (ví dụ: 500000).');
       return;
@@ -295,6 +302,7 @@ export function ShiftOpeningGate({
     try {
       await service.openShift({
         opening_float_vnd: parsedOpeningVnd,
+        handover: context?.last_closed_shift ? { previous_shift_id: context.last_closed_shift.shift_id, withdrawn_vnd: withdrawn } : undefined,
         idempotency_key: openKeyRef.current,
         shift_type: shiftType,
         planned_start_hm: effectiveStartHm,
@@ -728,8 +736,9 @@ export function ShiftOpeningGate({
                       {context.last_closed_shift.closed_by_name_snapshot
                         ? ` bởi ${context.last_closed_shift.closed_by_name_snapshot}`
                         : ''}
-                      . Chủ quán có thể đã rút hoặc bổ sung tiền giữa hai ca.
+                      .
                     </p>
+                    {context.last_closed_shift.close_note && <p>Ghi chú bàn giao: {context.last_closed_shift.close_note}</p>}
                   </div>
                 ) : (
                   <Alert
@@ -740,6 +749,13 @@ export function ShiftOpeningGate({
                 )}
 
                 <div className="shift-gate-input-row">
+                  {referenceVnd !== null && (
+                    <Input label="Tiền đã rút giữa hai ca (VND)" inputMode="numeric"
+                      value={withdrawalRaw} placeholder="0" disabled={submitting}
+                      helperText="Chỉ ghi tiền lấy khỏi két sau khi chốt ca trước."
+                      onChange={(e) => { setWithdrawalRaw(e.target.value); openKeyRef.current = createClientSaveKey(); }}
+                    />
+                  )}
                   <Input
                     id="opening-cash-input"
                     label="Tiền mặt thực có trong két (VND)"
@@ -873,7 +889,7 @@ export function ShiftOpeningGate({
                   disabled={
                     submitting ||
                     parsedOpeningVnd === null ||
-                    (openingHasVariance && !openingNote.trim())
+                    invalidWithdrawal || (openingHasVariance && !openingNote.trim())
                   }
                   leadingIcon={<Banknote size={16} strokeWidth={1.75} aria-hidden="true" />}
                 >
