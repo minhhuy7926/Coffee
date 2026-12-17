@@ -7,6 +7,8 @@ import {
   type DemoStockMovement,
 } from '../../data/demoWorkspaceStore';
 import { formatVnd } from '../../utils/formatMoney';
+import { isLowStock } from '../../data/inventoryStock';
+import { tauriCloudAdminTablesService } from '../../data/tables/cloudAdminTablesService';
 import { Alert, Badge, Button, Input } from '../ui';
 
 export interface AdminInventoryPanelProps {
@@ -52,20 +54,22 @@ export function AdminInventoryPanel({
   const [newCategory, setNewCategory] = useState<DemoInventoryItem['category']>('Cà phê & Trà');
   const [newUnit, setNewUnit] = useState('kg');
   const [newStock, setNewStock] = useState('10');
-  const [newMin, setNewMin] = useState('3');
+  const [newMax, setNewMax] = useState('20');
   const [newCost, setNewCost] = useState('120000');
   const [newSupplier, setNewSupplier] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [actionBusy, setActionBusy] = useState(false);
 
   const lowStockItems = useMemo(
-    () => items.filter((item) => item.currentStock <= item.minStock),
+    () => items.filter(isLowStock),
     [items],
   );
 
   const filteredItems = useMemo(() => {
     const q = search.trim().toLowerCase();
     return items.filter((item) => {
-      if (onlyLow && item.currentStock > item.minStock) return false;
+      if (onlyLow && !isLowStock(item)) return false;
       if (!q) return true;
       return (
         item.name.toLowerCase().includes(q) ||
@@ -92,11 +96,12 @@ export function AdminInventoryPanel({
       kind === 'IMPORT' ? 'Nhập kho bổ sung' : kind === 'WASTE' ? 'Hao hụt / hết hạn' : 'Xuất pha chế trong ca',
     );
     setNotice(null);
+    setActionError(null);
   };
 
-  const handleSubmitMovement = (e: FormEvent) => {
+  const handleSubmitMovement = async (e: FormEvent) => {
     e.preventDefault();
-    if (!activeAction) return;
+    if (!activeAction || actionBusy) return;
     const qty = Number(actionQty.replace(',', '.'));
     if (!Number.isFinite(qty) || qty <= 0) return;
     const unitCost =
@@ -117,6 +122,23 @@ export function AdminInventoryPanel({
     );
 
     const totalVnd = Math.round(qty * unitCost);
+    if (activeAction.kind === 'IMPORT' && totalVnd > 0 && !tauriCloudAdminTablesService.available) {
+      setActionError('Chỉ có thể ghi khoản mua vào Sheet trong ứng dụng BrewPOS.');
+      return;
+    }
+    setActionBusy(true);
+    setActionError(null);
+    try {
+      if (activeAction.kind === 'IMPORT' && totalVnd > 0) {
+        await tauriCloudAdminTablesService.quickPurchase({
+          tab: activeAction.item.category === 'Bao bì tiêu hao' ? 'SUPPLIES' : 'INGREDIENTS',
+          item_name: activeAction.item.name,
+          quantity: qty,
+          unit: activeAction.item.unit,
+          amount_vnd: totalVnd,
+          note: actionNote.trim(),
+        });
+      }
     const nextMov: DemoStockMovement = {
       id: `mov-${Date.now()}`,
       itemId: activeAction.item.id,
@@ -144,10 +166,15 @@ export function AdminInventoryPanel({
 
     setNotice(
       activeAction.kind === 'IMPORT'
-        ? `Đã nhập thêm ${qty} ${activeAction.item.unit} "${activeAction.item.name}" (${formatVnd(totalVnd)}) và ghi nhận sang sổ chi phí.`
+        ? `Đã nhập thêm ${qty} ${activeAction.item.unit} "${activeAction.item.name}" (${formatVnd(totalVnd)}) và ghi vào Google Sheet.`
         : `Đã xuất ${qty} ${activeAction.item.unit} "${activeAction.item.name}".`,
     );
     setActiveAction(null);
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : 'Chưa ghi được khoản mua vào Sheet.');
+    } finally {
+      setActionBusy(false);
+    }
   };
 
   const handleAddIngredient = (e: FormEvent) => {
@@ -155,7 +182,7 @@ export function AdminInventoryPanel({
     const trimmed = newName.trim();
     if (!trimmed) return;
     const stock = Math.max(0, Number(newStock) || 0);
-    const min = Math.max(1, Number(newMin) || 1);
+    const max = Math.max(stock, Number(newMax) || 20);
     const cost = Math.max(0, Math.round(Number(newCost.replace(/[^\d]/g, '')) || 0));
     const created: DemoInventoryItem = {
       id: `inv-${Date.now()}`,
@@ -163,8 +190,8 @@ export function AdminInventoryPanel({
       category: newCategory,
       unit: newUnit.trim() || 'đơn vị',
       currentStock: stock,
-      minStock: min,
-      maxStock: Math.max(stock * 2, min * 4, 20),
+      minStock: max * 0.2,
+      maxStock: max,
       lastUnitCostVnd: cost,
       supplier: newSupplier.trim() || 'Tự nhập',
       updatedAt: new Date().toISOString().slice(0, 10),
@@ -194,6 +221,7 @@ export function AdminInventoryPanel({
       </div>
 
       {notice && <Alert variant="success" title="Cập nhật kho thành công" message={notice} />}
+      {actionError && <Alert variant="error" title="Chưa cập nhật kho" message={actionError} />}
 
       <div className="dadmin-kpi-grid">
         <div className="dadmin-kpi-card">
@@ -204,7 +232,7 @@ export function AdminInventoryPanel({
           </div>
           <strong className="tabular-nums">{items.length} mặt hàng</strong>
           <span className="dadmin-kpi-card__title">Danh mục nguyên liệu</span>
-          <small>Đơn vị chuẩn & mức cảnh báo tồn</small>
+          <small>Cảnh báo khi dưới 20% mức tồn tối đa</small>
         </div>
 
         <div className="dadmin-kpi-card">
@@ -218,7 +246,7 @@ export function AdminInventoryPanel({
           </div>
           <strong className="tabular-nums">{lowStockItems.length} món sắp hết</strong>
           <span className="dadmin-kpi-card__title">Cảnh báo tồn thấp</span>
-          <small>Dưới ngưỡng tồn tối thiểu</small>
+          <small>Dưới 20% mức tồn tối đa</small>
         </div>
 
         <div className="dadmin-kpi-card">
@@ -240,7 +268,7 @@ export function AdminInventoryPanel({
           </div>
           <strong className="tabular-nums">{movements.length} phiếu</strong>
           <span className="dadmin-kpi-card__title">Phiếu nhập / xuất gần đây</span>
-          <small>Tự ghi nhận sang sổ chi phí khi nhập kho</small>
+          <small>Nhập kho có giá tiền được ghi vào Sheet</small>
         </div>
       </div>
 
@@ -281,10 +309,10 @@ export function AdminInventoryPanel({
               onChange={(e) => setNewStock(e.target.value)}
             />
             <Input
-              label="Ngưỡng cảnh báo tối thiểu"
+              label="Mức tồn tối đa (để tính 20%)"
               inputMode="decimal"
-              value={newMin}
-              onChange={(e) => setNewMin(e.target.value)}
+              value={newMax}
+              onChange={(e) => setNewMax(e.target.value)}
             />
             <Input
               label="Đơn giá nhập (VND)"
@@ -342,7 +370,7 @@ export function AdminInventoryPanel({
             />
           </div>
           <div className="dadmin-inline-actions">
-            <Button type="submit" variant="primary" size="md">
+            <Button type="submit" variant="primary" size="md" loading={actionBusy} disabled={actionBusy}>
               Xác nhận cập nhật kho
             </Button>
             <Button type="button" variant="secondary" size="md" onClick={() => setActiveAction(null)}>
@@ -395,7 +423,7 @@ export function AdminInventoryPanel({
               <tbody>
                 {filteredItems.map((item) => {
                   const pct = Math.min(100, Math.round((item.currentStock / Math.max(1, item.maxStock)) * 100));
-                  const isLow = item.currentStock <= item.minStock;
+                  const isLow = isLowStock(item);
                   return (
                     <tr key={item.id}>
                       <td>

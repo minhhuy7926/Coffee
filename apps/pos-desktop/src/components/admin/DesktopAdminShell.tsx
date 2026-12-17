@@ -59,6 +59,7 @@ import {
 } from '../../data/shifts';
 import { approveShiftReview } from '../../data/shifts/shiftService';
 import { formatVnd } from '../../utils/formatMoney';
+import { isLowStock } from '../../data/inventoryStock';
 import {
   BestSellersCard,
   HourlySalesBarChart,
@@ -449,7 +450,7 @@ export function DesktopAdminShell({
   ).length;
   const backupNeedsAttention =
     backupHealth !== null && !backupHealth.status.startsWith('BACKUP_OK');
-  const lowStockCount = inventoryItems.filter((item) => item.currentStock <= item.minStock).length;
+  const lowStockCount = inventoryItems.filter(isLowStock).length;
 
   const menuItemsSource = useMemo(
     () => catalog?.items ?? (isDemo ? photodataMenu.items : []),
