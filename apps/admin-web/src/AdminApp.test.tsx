@@ -68,6 +68,8 @@ describe('BP21 Admin API session', () => {
     expect(screen.queryByRole('button', { name: 'Ưu đãi' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Tài khoản Cloud' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Kho nguyên liệu' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Tích điểm' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Công thức món' })).toBeVisible();
     expect(screen.getByRole('button', { name: 'Hướng dẫn' })).toBeVisible();
 
     fireEvent.click(screen.getByRole('button', { name: 'Kho nguyên liệu' }));
@@ -77,6 +79,12 @@ describe('BP21 Admin API session', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Hướng dẫn' }));
     expect(await screen.findByText(/Hướng dẫn nhanh BrewPOS/)).toBeVisible();
     expect(screen.queryByLabelText('Tên đăng nhập Admin')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Tích điểm' }));
+    expect(await screen.findByRole('heading', { name: 'Quy tắc tích điểm' })).toBeVisible();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Công thức món' }));
+    expect(await screen.findByRole('heading', { name: 'Công thức món' })).toBeVisible();
 
     fireEvent.click(screen.getByRole('button', { name: 'Thực đơn' }));
     expect(await screen.findByRole('heading', { name: 'Danh sách món' })).toBeVisible();
@@ -130,7 +138,9 @@ describe('BP21 Admin API session', () => {
     const sheet = await screen.findByRole('dialog', { name: 'Thêm & Tài khoản' });
     expect(sheet).toBeVisible();
     expect(sheet).toHaveTextContent('Đơn hàng');
-    expect(sheet).toHaveTextContent('Khách hàng');
+    expect(sheet).toHaveTextContent('Khách tích điểm');
+    expect(sheet).toHaveTextContent('Tích điểm');
+    expect(sheet).toHaveTextContent('Công thức món');
     expect(sheet).toHaveTextContent('Thực đơn');
     expect(sheet).toHaveTextContent('Đồng bộ');
     expect(sheet).toHaveTextContent('Hướng dẫn');
@@ -159,10 +169,10 @@ describe('BP21 Admin API session', () => {
     expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/auth/admin-login'), expect.objectContaining({ method: 'POST' }));
   });
 
-  it('renders brass logo login, validates empty submit, toggles password visibility, and expands help', async () => {
+  it('renders shared dark logo login, validates empty submit, toggles password visibility, and expands help', async () => {
     const { container } = render(<AdminApp />);
     expect(await screen.findByRole('heading', { name: 'Đăng nhập Quản trị' })).toBeVisible();
-    expect(container.querySelector('svg[data-tone="brass"]')).toBeInTheDocument();
+    expect(container.querySelector('svg[data-tone="dark"]')).toBeInTheDocument();
 
     const passwordInput = screen.getByLabelText('Mật khẩu') as HTMLInputElement;
     expect(passwordInput.type).toBe('password');

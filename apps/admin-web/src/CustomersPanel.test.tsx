@@ -1,7 +1,7 @@
 import '@testing-library/jest-dom/vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
-import { CustomersPanel } from './CustomersPanel';
+import { CustomersPanel, LoyaltyRulesPanel } from './CustomersPanel';
 
 const loadRules = vi.fn();
 const saveRules = vi.fn();
@@ -48,9 +48,8 @@ it('shows a clear "not enabled" state and saves the approved rule only on demand
   loadRules.mockResolvedValue({ active: null, history: [] });
   search.mockResolvedValue({ rules_configured: false, customers: [] });
   saveRules.mockResolvedValue(rule);
-  render(<CustomersPanel />);
+  render(<LoyaltyRulesPanel />);
   expect(await screen.findByText('Chưa bật tích điểm')).toBeVisible();
-  expect(screen.getByText(/Chưa có khách tích điểm/)).toBeVisible();
   expect(saveRules).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: 'Thiết lập quy tắc' }));
   expect(screen.getByLabelText('Trả tối đa bằng điểm (% hóa đơn)')).toHaveValue('100');

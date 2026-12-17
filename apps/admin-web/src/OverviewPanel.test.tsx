@@ -208,7 +208,7 @@ describe('Overview interactions', () => {
     fireEvent.click(button('Bộ lọc'));
     expect(screen.getByLabelText('Từ ngày')).toHaveValue(range.from);
     expect(screen.getByLabelText('Đến ngày')).toHaveValue(range.to);
-    fireEvent.click(button('Ca làm'));
+    fireEvent.click(button('Ca & nhân viên'));
     fireEvent.click(button('Đơn hàng'));
     fireEvent.click(button('Bộ lọc'));
     expect(screen.getByLabelText('Từ ngày')).toHaveValue('');

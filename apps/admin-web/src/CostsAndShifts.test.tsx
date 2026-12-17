@@ -130,7 +130,7 @@ describe('Streamlined Admin Web Overview, Shifts, and Costs', () => {
     expect(screen.queryByText('Kết nối hệ thống')).not.toBeInTheDocument();
 
     // Navigate to Ca làm -> open Cần duyệt tab, open Shift detail sheet, approve shift with note
-    fireEvent.click(screen.getByRole('button', { name: 'Ca làm' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Ca & nhân viên' }));
     expect(await screen.findByText(/Có 1 ca cần Admin duyệt/i)).toBeVisible();
     fireEvent.click(screen.getAllByRole('button', { name: /Cần duyệt/ })[0]!);
     expect(await screen.findByRole('heading', { name: 'Ca chờ duyệt' })).toBeVisible();
@@ -166,7 +166,7 @@ describe('Streamlined Admin Web Overview, Shifts, and Costs', () => {
     expect(screen.queryByText('Đơn giá lương nháp')).not.toBeInTheDocument();
 
     // Navigate to Chi phí & Báo cáo -> assets separated, Col J salary
-    fireEvent.click(screen.getByRole('button', { name: 'Chi phí & Báo cáo' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Chi phí & Lợi nhuận' }));
     expect(await screen.findByText('Lợi nhuận tạm tính')).toBeVisible();
     expect(screen.queryByRole('button', { name: /Tài sản/i })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Lương/i }));
@@ -180,7 +180,7 @@ describe('Streamlined Admin Web Overview, Shifts, and Costs', () => {
 
     render(<AdminApp />);
     await screen.findByText('Doanh thu thuần');
-    fireEvent.click(screen.getByRole('button', { name: 'Chi phí & Báo cáo' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Chi phí & Lợi nhuận' }));
     expect(await screen.findByText('Chưa kết nối Google Sheets')).toBeVisible();
 
     fireEvent.click(screen.getByRole('button', { name: 'Đồng bộ chi phí' }));
@@ -193,7 +193,7 @@ describe('Streamlined Admin Web Overview, Shifts, and Costs', () => {
 
     render(<AdminApp />);
     await screen.findByText('Doanh thu thuần');
-    fireEvent.click(screen.getByRole('button', { name: 'Ca làm' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Ca & nhân viên' }));
     fireEvent.click(await screen.findByRole('button', { name: /CA-0014/ }));
     await screen.findByRole('dialog');
 

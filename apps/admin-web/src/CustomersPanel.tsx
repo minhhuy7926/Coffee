@@ -68,8 +68,6 @@ export function CustomersPanel({
   demoMode?: boolean;
   autoFocusSearch?: boolean;
 }) {
-  const [rule, setRule] = useState<LoyaltyRule | null>(null);
-  const [rulesLoaded, setRulesLoaded] = useState(demoMode);
   const [query, setQuery] = useState('');
   const [customers, setCustomers] = useState<readonly LoyaltyCustomerSummary[] | null>(demoMode ? DEMO_CUSTOMERS : null);
   const [loading, setLoading] = useState(!demoMode);
@@ -89,9 +87,7 @@ export function CustomersPanel({
       setLoading(true);
       setError('');
       try {
-        const [rules, result] = await Promise.all([loadLoyaltyRules(), searchLoyaltyCustomers(text)]);
-        setRule(rules.active);
-        setRulesLoaded(true);
+        const result = await searchLoyaltyCustomers(text);
         setCustomers(result.customers);
       } catch (failure) {
         setError(failure instanceof Error ? failure.message : 'Không tải được khách hàng.');
@@ -111,8 +107,6 @@ export function CustomersPanel({
     setSelectedId(null);
     void search(query);
   }
-
-  const shownRule: LoyaltyRule | LoyaltyRuleInput | null = demoMode ? APPROVED_DEFAULT : rule;
 
   return (
     <div className="admin-stack">
@@ -209,13 +203,6 @@ export function CustomersPanel({
         )}
       </section>
 
-      <LoyaltyRulesSection
-        demoMode={demoMode}
-        loaded={rulesLoaded}
-        rule={shownRule}
-        onSaved={(saved) => setRule(saved)}
-      />
-
       <BottomSheet
         open={Boolean(selectedId)}
         title="Hồ sơ khách hàng"
@@ -230,6 +217,48 @@ export function CustomersPanel({
           />
         )}
       </BottomSheet>
+    </div>
+  );
+}
+
+export function LoyaltyRulesPanel({ demoMode = false }: { demoMode?: boolean }) {
+  const [rule, setRule] = useState<LoyaltyRule | null>(null);
+  const [loaded, setLoaded] = useState(demoMode);
+  const [error, setError] = useState('');
+
+  const refresh = useCallback(async () => {
+    if (demoMode) return;
+    setLoaded(false);
+    setError('');
+    try {
+      const result = await loadLoyaltyRules();
+      setRule(result.active);
+      setLoaded(true);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Không tải được quy tắc tích điểm.');
+    }
+  }, [demoMode]);
+
+  useEffect(() => { void refresh(); }, [refresh]);
+
+  return (
+    <div className="admin-stack">
+      {error ? (
+        <div className="admin-inline-error" role="alert">
+          <AlertTriangle size={18} strokeWidth={1.75} aria-hidden="true" />
+          <span>{error}</span>
+          <button type="button" className="admin-secondary-button" onClick={() => void refresh()}>
+            Thử lại
+          </button>
+        </div>
+      ) : (
+        <LoyaltyRulesSection
+          demoMode={demoMode}
+          loaded={loaded}
+          rule={demoMode ? APPROVED_DEFAULT : rule}
+          onSaved={setRule}
+        />
+      )}
     </div>
   );
 }

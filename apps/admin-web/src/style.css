@@ -5,10 +5,10 @@ button, input { font: inherit; }
 input::-ms-reveal, input::-ms-clear { display: none; }
 button { touch-action: manipulation; cursor: pointer; }
 
-/* === BREWPOS ADMIN LOGIN (MILK-TEA CANVAS / WARM SURFACE / BLACK ACTION / BRASS ACCENT) === */
+/* Admin login uses the same stone canvas and white surface as Windows and iPhone. */
 html.is-login-canvas,
 html.is-login-canvas body {
-  background-color: var(--primitive-brass-200);
+  background-color: var(--color-bg-canvas);
 }
 .admin-login-layout {
   --color-primary: var(--login-ink);
@@ -25,16 +25,15 @@ html.is-login-canvas body {
   align-items: center;
   justify-content: center;
   padding: max(var(--space-5), env(safe-area-inset-top)) max(var(--space-4), env(safe-area-inset-right)) max(var(--space-5), env(safe-area-inset-bottom)) max(var(--space-4), env(safe-area-inset-left));
-  background: var(--primitive-brass-200);
+  background: var(--color-bg-canvas);
 }
 .admin-login-panel {
   width: 100%;
   max-width: 420px;
   min-width: 0;
-  background: var(--primitive-brass-50);
-  border: 1px solid var(--primitive-brass-300);
+  background: var(--color-bg-surface);
+  border: 1px solid var(--color-border-subtle);
   border-radius: var(--radius-xl);
-  box-shadow: var(--shadow-md);
   padding: var(--space-8) var(--space-6);
 }
 .admin-login-brand-row {
@@ -42,6 +41,8 @@ html.is-login-canvas body {
   align-items: center;
   gap: var(--space-3);
 }
+.admin-login-brand-text { display: grid; gap: var(--space-1); }
+.admin-login-brand-text > span:last-child { color: var(--color-text-muted); font-size: var(--font-size-sm); }
 .admin-login-brand-name {
   font-family: var(--font-sans);
   font-size: var(--font-size-lg);
@@ -261,7 +262,7 @@ html.is-login-canvas body {
 .admin-sidebar-heading { min-height: 72px; padding: var(--space-5) var(--space-4); display: flex; align-items: center; gap: var(--space-2); color: var(--color-brand-accent); }
 .admin-sidebar-heading strong { font-size: var(--font-size-md); }
 .admin-sidebar-heading span { margin-left: auto; color: var(--color-text-muted); font-size: var(--font-size-xs); }
-.admin-sidebar nav { display: grid; gap: var(--space-1); padding: var(--space-2); }
+.admin-sidebar nav { display: grid; align-content: start; gap: var(--space-1); padding: var(--space-2); min-height: 0; overflow-y: auto; }
 .admin-sidebar nav button { min-height: var(--size-touch-min); display: flex; align-items: center; gap: var(--space-3); padding: 0 var(--space-3); border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent; color: var(--color-text-secondary); text-align: left; font-weight: var(--font-weight-medium); transition: background-color var(--duration-fast) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard); }
 .admin-sidebar nav button:hover { background: var(--color-bg-hover); }
 .admin-sidebar nav button:active { background: var(--color-bg-active); }

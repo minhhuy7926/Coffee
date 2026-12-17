@@ -4,11 +4,13 @@ import {
   BarChart3,
   Bell,
   BookOpen,
+  ChefHat,
   CheckCircle2,
   Clock,
   Ellipsis,
   Eye,
   EyeOff,
+  Gift,
   HelpCircle,
   KeyRound,
   Loader2,
@@ -67,19 +69,21 @@ import { OrderHistory } from './OrderHistory';
 import { OverviewPanel, type AdminNavTarget } from './OverviewPanel';
 import { RevenueDashboard } from './RevenueDashboard';
 import { ShiftsAndStaffPanel } from './ShiftsAndStaffPanel';
-import { CustomersPanel } from './CustomersPanel';
+import { CustomersPanel, LoyaltyRulesPanel } from './CustomersPanel';
 
 type Section = AdminNavTarget;
 
 const NAV: readonly { id: Section; label: string; icon: typeof BarChart3 }[] = [
   { id: 'overview', label: 'Tổng quan', icon: BarChart3 },
   { id: 'orders', label: 'Đơn hàng', icon: ReceiptText },
-  { id: 'shifts', label: 'Ca làm', icon: Clock },
+  { id: 'shifts', label: 'Ca & nhân viên', icon: Clock },
   { id: 'menu', label: 'Thực đơn', icon: BookOpen },
-  { id: 'customers', label: 'Khách hàng', icon: Star },
-  { id: 'costs', label: 'Chi phí & Báo cáo', icon: Wallet },
+  { id: 'loyalty', label: 'Tích điểm', icon: Gift },
+  { id: 'customers', label: 'Khách tích điểm', icon: Star },
   { id: 'inventory', label: 'Kho nguyên liệu', icon: Package },
-  { id: 'sync', label: 'Đồng bộ', icon: RefreshCw },
+  { id: 'recipes', label: 'Công thức món', icon: ChefHat },
+  { id: 'costs', label: 'Chi phí & Lợi nhuận', icon: Wallet },
+  { id: 'sync', label: 'Đồng bộ & Sao lưu', icon: RefreshCw },
   { id: 'guide', label: 'Hướng dẫn', icon: HelpCircle },
 ];
 
@@ -91,9 +95,11 @@ function readDemoAdminSection(): Section | null {
     param === 'orders' ||
     param === 'shifts' ||
     param === 'menu' ||
+    param === 'loyalty' ||
     param === 'customers' ||
     param === 'costs' ||
     param === 'inventory' ||
+    param === 'recipes' ||
     param === 'sync' ||
     param === 'guide'
   ) {
@@ -195,8 +201,11 @@ function Login({
     <main className="admin-login-layout">
       <section className="admin-login-panel" aria-labelledby="login-heading">
         <div className="admin-login-brand-row">
-          <BrewPosLogo size={38} tone="brass" />
-          <span className="admin-login-brand-name" translate="no">BrewPOS</span>
+          <BrewPosLogo size={42} />
+          <div className="admin-login-brand-text">
+            <span className="admin-login-brand-name" translate="no">BrewPOS</span>
+            <span>Quản trị cửa hàng</span>
+          </div>
         </div>
 
         <header className="admin-login-header">
@@ -1230,8 +1239,10 @@ export function AdminApp() {
   const isMoreSectionActive =
     moreSheetOpen ||
     section === 'orders' ||
+    section === 'loyalty' ||
     section === 'customers' ||
     section === 'menu' ||
+    section === 'recipes' ||
     section === 'sync' ||
     section === 'guide';
 
@@ -1415,12 +1426,16 @@ export function AdminApp() {
             <ShiftsAndStaffPanel initialTab={shiftsInitialTab} demoMode={isDemoMode} />
           )}
           {section === 'menu' && <MenuManager demoMode={isDemoMode} />}
+          {section === 'loyalty' && <LoyaltyRulesPanel demoMode={isDemoMode} />}
           {section === 'customers' && (
             <CustomersPanel demoMode={isDemoMode} autoFocusSearch={focusCustomerSearch} />
           )}
           {section === 'costs' && <CostsAndProfitPanel key={costsRefreshNonce} demoMode={isDemoMode} />}
           {section === 'inventory' && (
             <IngredientsPanel demoMode={isDemoMode} initialOnlyLow={inventoryOnlyLow} />
+          )}
+          {section === 'recipes' && (
+            <IngredientsPanel demoMode={isDemoMode} initialView="recipes" />
           )}
           {section === 'sync' && <RevenueDashboard mode="sync" demoMode={isDemoMode} />}
           {section === 'guide' && <GuidePanel />}
@@ -1487,9 +1502,11 @@ export function AdminApp() {
           <div className="admin-account-sheet__grid">
             {([
               { id: 'orders', label: 'Đơn hàng', icon: ReceiptText },
-              { id: 'customers', label: 'Khách hàng', icon: Star },
+              { id: 'loyalty', label: 'Tích điểm', icon: Gift },
+              { id: 'customers', label: 'Khách tích điểm', icon: Star },
               { id: 'menu', label: 'Thực đơn', icon: BookOpen },
-              { id: 'sync', label: 'Đồng bộ', icon: RefreshCw },
+              { id: 'recipes', label: 'Công thức món', icon: ChefHat },
+              { id: 'sync', label: 'Đồng bộ & Sao lưu', icon: RefreshCw },
               { id: 'guide', label: 'Hướng dẫn', icon: HelpCircle },
             ] as const).map(({ id, label, icon: Icon }) => (
               <button

@@ -40,9 +40,11 @@ const MOVEMENT_LABEL: Record<AdminInventoryStockMovement['kind'], string> = {
 export function IngredientsPanel({
   demoMode = false,
   initialOnlyLow = false,
+  initialView = 'all',
 }: {
   demoMode?: boolean;
   initialOnlyLow?: boolean;
+  initialView?: 'all' | 'recipes';
 }) {
   const [items, setItems] = useState<readonly AdminInventoryStockItem[]>(
     demoMode ? SYNTHETIC_INVENTORY_STOCK.items : [],
@@ -56,12 +58,12 @@ export function IngredientsPanel({
 
   const [search, setSearch] = useState('');
   const [viewMode, setViewMode] = useState<'all' | 'low' | 'recipes'>(
-    initialOnlyLow ? 'low' : 'all',
+    initialView === 'recipes' ? 'recipes' : initialOnlyLow ? 'low' : 'all',
   );
 
   useEffect(() => {
-    setViewMode(initialOnlyLow ? 'low' : 'all');
-  }, [initialOnlyLow]);
+    setViewMode(initialView === 'recipes' ? 'recipes' : initialOnlyLow ? 'low' : 'all');
+  }, [initialOnlyLow, initialView]);
 
   const [addingOpen, setAddingOpen] = useState(false);
   const [newName, setNewName] = useState('');
@@ -256,7 +258,7 @@ export function IngredientsPanel({
 
   return (
     <div className="admin-stack">
-      <div className="admin-toolbar-row">
+      {initialView !== 'recipes' && <div className="admin-toolbar-row">
         <div className="admin-menu-tabs" role="group" aria-label="Lọc tồn kho">
           <button type="button" aria-pressed={viewMode === 'all'} onClick={() => setViewMode('all')}>
             Tất cả ({items.length})
@@ -306,10 +308,18 @@ export function IngredientsPanel({
             </div>
           </>
         )}
-      </div>
+      </div>}
 
       {viewMode === 'recipes' ? (
-        <RecipesSection demoMode={demoMode} stockItems={items} onStockChanged={() => void refresh()} />
+        <>
+          {error && (
+            <div className="admin-inline-error" role="alert">
+              <AlertTriangle size={18} strokeWidth={1.75} aria-hidden="true" />
+              <span>Không tải được tồn kho để tính giá vốn: {error}</span>
+            </div>
+          )}
+          <RecipesSection demoMode={demoMode} stockItems={items} onStockChanged={() => void refresh()} />
+        </>
       ) : (
         <>
           {notice && (

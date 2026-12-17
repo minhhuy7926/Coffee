@@ -20,7 +20,7 @@ import {
 } from './overviewData';
 import './overview.css';
 
-export type AdminNavTarget = 'overview' | 'orders' | 'shifts' | 'menu' | 'customers' | 'costs' | 'inventory' | 'sync' | 'guide';
+export type AdminNavTarget = 'overview' | 'orders' | 'shifts' | 'menu' | 'loyalty' | 'customers' | 'costs' | 'inventory' | 'recipes' | 'sync' | 'guide';
 type Navigate = (target: AdminNavTarget, range?: Range) => void;
 type Result<T> = T | null | undefined;
 const clock = new Intl.DateTimeFormat('vi-VN', { timeZone: zone, hour: '2-digit', minute: '2-digit' });
