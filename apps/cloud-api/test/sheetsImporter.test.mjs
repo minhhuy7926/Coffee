@@ -122,23 +122,23 @@ test("P1 demochitieu parser handles date carry-forward, UTC->VN conversion, VND 
     periodLabel: "Tháng 03/2026 (Dữ liệu mẫu kiểm thử)",
     ingredientsRows: [
       // Row 5: valid date + pre-summed cols G/H which MUST be ignored
-      ["01/03/2026", "Cà phê hạt rang mẫu", 5, "kg", 220000, "1.100.000", 99999999, 88888888],
+      ["01/03/2026", "Cà phê hạt rang mẫu", 5, "kg", "1.100.000", "Mua tại chợ", 99999999, 88888888],
       // Row 6: carried-forward blank date!
-      ["", "Sữa đặc hộp mẫu", 10, "hộp", 25000, 250000],
+      ["", "Sữa đặc hộp mẫu", 10, "hộp", 250000, ""],
       // Row 7: ISO UTC timestamp crossing VN midnight -> 2026-03-03
-      ["2026-03-02T19:00:00Z", "Trà xanh bột mẫu", 2, "gói", 150000, 300000],
+      ["2026-03-02T19:00:00Z", "Trà xanh bột mẫu", 2, "gói", 300000, ""],
       // Row 8: invalid negative amount -> logged as row error, skipped
-      ["03/03/2026", "Đường cát lỗi mẫu", 1, "kg", 20000, -20000],
+      ["03/03/2026", "Đường cát lỗi mẫu", 1, "kg", -20000, ""],
       // Row 9: summary row -> MUST be skipped
-      ["Tổng cộng", "", "", "", "", 1650000],
+      ["Tổng cộng", "", "", "", 1650000, ""],
     ],
     suppliesRows: [
       // Consumables -> counted in period operating cost
-      ["02/03/2026", "Ly nhựa 500ml + nắp mẫu", 500, "cái", 600, 300000],
-      ["", "Ống hút giấy mẫu", 1000, "cái", 150, 150000],
+      ["02/03/2026", "Ly nhựa 500ml + nắp mẫu", 500, "cái", 300000, ""],
+      ["", "Ống hút giấy mẫu", 1000, "cái", 150000, ""],
       // Multi-period durable equipment/assets -> separated, NOT deducted from provisional profit
-      ["04/03/2026", "Máy xay cà phê công nghiệp mẫu", 1, "cái", 4500000, 4500000],
-      ["", "Cân điện tử pha chế mẫu", 1, "cái", 350000, 350000],
+      ["04/03/2026", "Máy xay cà phê công nghiệp mẫu", 1, "cái", 4500000, ""],
+      ["", "Cân điện tử pha chế mẫu", 1, "cái", 350000, ""],
     ],
     // Bảng tính lương: A..M (index 5 = F base, index 7 = H advance, index 9 = J Thực nhận, index 10/11 = K/L MUST NOT be double-counted)
     salaryRows: [
@@ -148,9 +148,9 @@ test("P1 demochitieu parser handles date carry-forward, UTC->VN conversion, VND 
     ],
     // Lương theo ngày: cross-check only — NEVER added to operating expense!
     dailySalaryRows: [
-      ["01/03/2026", "Nhân viên mẫu A", "Ca sáng", 8, 2500000],
-      ["15/03/2026", "Nhân viên mẫu A", "Ca chiều", 8, 2500000],
-      ["01/03/2026", "Nhân viên mẫu B", "Ca sáng", 8, 4200000],
+      ["01/03/2026", "03/2026", "Nhân viên mẫu A", 2500000, "Ca sáng"],
+      ["15/03/2026", "03/2026", "Nhân viên mẫu A", 2500000, "Ca chiều"],
+      ["01/03/2026", "03/2026", "Nhân viên mẫu B", 4200000, ""],
     ],
   };
 
@@ -163,6 +163,7 @@ test("P1 demochitieu parser handles date carry-forward, UTC->VN conversion, VND 
   // Verify carried-forward date and UTC->VN conversion
   const milk = parsed.cost_items.find((i) => i.item_name === "Sữa đặc hộp mẫu");
   assert.equal(milk.business_date, "2026-03-01");
+  assert.equal(parsed.cost_items[0].note, "Mua tại chợ");
   const tea = parsed.cost_items.find((i) => i.item_name === "Trà xanh bột mẫu");
   assert.equal(tea.business_date, "2026-03-03");
 
@@ -187,6 +188,27 @@ test("P1 demochitieu parser handles date carry-forward, UTC->VN conversion, VND 
   assert.equal(profit.is_provisional, true);
 });
 
+test("date-only purchase rows carry dates without creating false errors", async () => {
+  const { parseDemoSheetTabs } = await import("../src/sheetsImporter.ts");
+  const parsed = parseDemoSheetTabs({
+    ingredientsRows: [
+      ["01/03/2026"],
+      ["", "Sữa mẫu", 3, "hộp", 200000, ""],
+      ["02/03/2026"],
+      ["", "Đường mẫu", 1, "kg", 30000, ""],
+      ["03/03/2026", "Trà mẫu"],
+    ],
+    suppliesRows: [],
+    salaryRows: [],
+    dailySalaryRows: [],
+  });
+  assert.deepEqual(parsed.cost_items.map((item) => [item.item_name, item.business_date]), [
+    ["Sữa mẫu", "2026-03-01"],
+    ["Đường mẫu", "2026-03-02"],
+  ]);
+  assert.deepEqual(parsed.errors.map((error) => error.code), ["INVALID_AMOUNT_VND"]);
+});
+
 test("P1 demochitieu D1 snapshot is idempotent on edit/delete, preserves stale snapshot on API error, and rejects wrong spreadsheet ID", async () => {
   const mod = await import("../src/sheetsImporter.ts");
   const mig1 = await readFile(join(process.cwd(), "migrations", "0001_initial.sql"), "utf8");
@@ -206,10 +228,10 @@ test("P1 demochitieu D1 snapshot is idempotent on edit/delete, preserves stale s
   // 3. Initial sync with 2 items
   const v1Payload = {
     ingredientsRows: [
-      ["01/03/2026", "Cà phê mẫu", 2, "kg", 200000, 400000],
-      ["02/03/2026", "Sữa tươi mẫu", 10, "hộp", 30000, 300000],
+      ["01/03/2026", "Cà phê mẫu", 2, "kg", 400000, ""],
+      ["02/03/2026", "Sữa tươi mẫu", 10, "hộp", 300000, ""],
     ],
-    suppliesRows: [["02/03/2026", "Ly giấy mẫu", 200, "cái", 500, 100000]],
+    suppliesRows: [["02/03/2026", "Ly giấy mẫu", 200, "cái", 100000, ""]],
     salaryRows: [[1, "Nhân viên mẫu", "Thu ngân", 20, 200000, 4000000, 0, 0, 0, 4000000]],
     dailySalaryRows: [],
   };
@@ -220,8 +242,8 @@ test("P1 demochitieu D1 snapshot is idempotent on edit/delete, preserves stale s
 
   // 4. Re-sync with edited row 5 and deleted row 6 -> idempotent convergence, zero duplicates!
   const v2Payload = {
-    ingredientsRows: [["01/03/2026", "Cà phê mẫu (đã sửa)", 3, "kg", 200000, 600000]],
-    suppliesRows: [["02/03/2026", "Ly giấy mẫu", 200, "cái", 500, 100000]],
+    ingredientsRows: [["01/03/2026", "Cà phê mẫu (đã sửa)", 3, "kg", 600000, ""]],
+    suppliesRows: [["02/03/2026", "Ly giấy mẫu", 200, "cái", 100000, ""]],
     salaryRows: [[1, "Nhân viên mẫu", "Thu ngân", 20, 200000, 4000000, 0, 0, 0, 4000000]],
     dailySalaryRows: [],
   };

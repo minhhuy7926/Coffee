@@ -421,8 +421,9 @@ export function parseDemoSheetTabs(payload: RawSheetTabsPayload): ParsedDemoShee
       const itemName = String(row[1] ?? "").trim();
       const rawQty = row[2];
       const unit = String(row[3] ?? "").trim();
-      const rawUnitPrice = row[4];
-      const rawAmount = row[5];
+      // The live sheet uses E for total cost and F for the purchase note.
+      const rawAmount = row[4];
+      const note = String(row[5] ?? "").trim();
 
       // Skip total/summary footer rows (and ignore cols G/H completely)
       if (isSummaryOrTotalLabel(String(rawDate ?? "")) || isSummaryOrTotalLabel(itemName)) {
@@ -430,6 +431,13 @@ export function parseDemoSheetTabs(payload: RawSheetTabsPayload): ParsedDemoShee
       }
 
       if (!itemName) {
+        // Date-only spacer rows are used in the live purchase tab. They carry
+        // the date forward but are not incomplete purchases.
+        if (isRowCompletelyEmpty([rawQty, unit, rawAmount, note])) {
+          const parsedDate = parseSheetDateToVn(rawDate);
+          if (parsedDate) lastValidDate = parsedDate;
+          continue;
+        }
         errors.push({
           tab: tabTitle,
           row_number: rowNumber,
@@ -483,9 +491,10 @@ export function parseDemoSheetTabs(payload: RawSheetTabsPayload): ParsedDemoShee
       const category: CostCategory =
         tabKey === "INGREDIENTS" ? "INGREDIENT" : classifySupplyItem(itemName);
       const quantity = parseOptionalNumber(rawQty);
-      const unitPriceVnd = parseOptionalVnd(rawUnitPrice);
+      const unitPriceVnd = quantity && quantity > 0
+        ? Math.round(amountParsed.value / quantity) : null;
       const rowHash = simpleDeterministicHash(
-        `${tabKey}|${rowNumber}|${businessDate}|${itemName}|${quantity ?? ""}|${unit}|${unitPriceVnd ?? ""}|${amountParsed.value}`,
+        `${tabKey}|${rowNumber}|${businessDate}|${itemName}|${quantity ?? ""}|${unit}|${unitPriceVnd ?? ""}|${amountParsed.value}|${note}`,
       );
 
       costItems.push({
@@ -498,7 +507,7 @@ export function parseDemoSheetTabs(payload: RawSheetTabsPayload): ParsedDemoShee
         unit,
         unit_price_vnd: unitPriceVnd,
         amount_vnd: amountParsed.value,
-        note: "",
+        note,
         source_row_hash: rowHash,
       });
     }
@@ -517,8 +526,10 @@ export function parseDemoSheetTabs(payload: RawSheetTabsPayload): ParsedDemoShee
     if (isRowCompletelyEmpty(row.slice(0, 5))) continue;
 
     const rawDate = row[0];
-    const staffName = String(row[1] ?? "").trim();
-    if (isSummaryOrTotalLabel(String(rawDate ?? "")) || isSummaryOrTotalLabel(staffName)) {
+    // Live layout: A=date, B=period, C=staff, D=amount, E=note.
+    const period = String(row[1] ?? "").trim();
+    const staffName = String(row[2] ?? "").trim();
+    if (isSummaryOrTotalLabel(String(rawDate ?? "")) || isSummaryOrTotalLabel(period) || isSummaryOrTotalLabel(staffName)) {
       continue;
     }
     if (rawDate !== null && rawDate !== undefined && String(rawDate).trim() !== "") {
@@ -526,9 +537,7 @@ export function parseDemoSheetTabs(payload: RawSheetTabsPayload): ParsedDemoShee
       if (parsedDate) lastDailyDate = parsedDate;
     }
     if (!staffName) continue;
-    // Daily salary amount is normally column E (index 4), fallback to D (index 3) if E empty
-    const amountCell = row[4] !== undefined && String(row[4]).trim() !== "" ? row[4] : row[3];
-    const parsedAmount = parseVndCell(amountCell);
+    const parsedAmount = parseVndCell(row[3]);
     if (!parsedAmount.ok) {
       errors.push({
         tab: SHEET_TABS.DAILY_SALARY,
