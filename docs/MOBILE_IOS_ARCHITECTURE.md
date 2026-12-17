@@ -30,18 +30,19 @@ Thư mục dự án iOS được khởi tạo tại `apps/admin-web/ios/` với 
 
 ### Chuyển mã nguồn từ máy Windows sang Mac
 
-Thư mục `D:\Projects\quanLyCofffee` không phải git. Hãy nén **mã nguồn**, không nén thư viện, bản build, dữ liệu hay credentials. Chạy lệnh sau trong PowerShell trên Windows (`tar` có sẵn trong Windows 10/11):
+Từ 17/12/2026 mã nguồn nằm trên GitHub, không cần nén ZIP nữa. Trên Mac:
 
-```powershell
-tar -a -c -f "$env:USERPROFILE\Desktop\brewpos-mac.zip" -C D:\Projects --exclude=node_modules --exclude=target --exclude=dist --exclude=.wrangler --exclude=Pods --exclude=DerivedData --exclude=*.sqlite --exclude=*.sqlite-* --exclude=*.db --exclude=.env* --exclude=*credentials* quanLyCofffee
+```bash
+git clone https://github.com/minhhuy7926/Coffee.git
+cd Coffee
 ```
 
-Chép `brewpos-mac.zip` sang Mac bằng USB, AirDrop hoặc iCloud Drive, rồi giải nén. Trước khi chép, mở file zip và xem nhanh danh sách: không được có file `.sqlite`, `.env` hay file chứa token.
+Lần sau chỉ cần `git pull`. Sửa xong thì đẩy lên một nhánh mới và mở pull request vào `main`. Xem thêm [HUONG_DAN_CAI_DAT_VA_CHAY.md](HUONG_DAN_CAI_DAT_VA_CHAY.md).
 
 ### Cài BrewPOS Admin lên iPhone bằng Mac
 
-1. Chuyển bản mã nguồn vừa sửa sang Mac, gồm cả `apps/admin-web/ios` và `design-system`. Giữ nguyên cấu trúc thư mục. Cài Xcode, mở Xcode một lần để hoàn tất thiết lập, và dùng Node.js 24 trở lên.
-2. App đã cấu hình sẵn Worker của quán theo địa chỉ đồng bộ lưu trong bản sao SQLite của máy POS. Trong Terminal, tại thư mục gốc vừa giải nén, chạy:
+1. Lấy mã nguồn bằng `git clone` hoặc `git pull` như mục trên. Cài Xcode, mở Xcode một lần để hoàn tất thiết lập, và dùng Node.js 24 trở lên.
+2. App đã cấu hình sẵn Worker của quán theo địa chỉ đồng bộ lưu trong bản sao SQLite của máy POS. Trong Terminal, tại thư mục gốc repo, chạy:
 
 ```bash
 cd apps/admin-web

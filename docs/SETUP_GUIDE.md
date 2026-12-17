@@ -1,5 +1,7 @@
 # BrewPOS V1 — Hướng dẫn Cài đặt & Chạy Ứng dụng (`SETUP_GUIDE.md`)
 
+> **Tài liệu cũ (30/11/2026, giai đoạn phát triển trên Mac).** Hướng dẫn hiện hành: [HUONG_DAN_CAI_DAT_VA_CHAY.md](HUONG_DAN_CAI_DAT_VA_CHAY.md).
+
 - **Phiên bản tài liệu:** `1.0 (BP-02)`
 - **Cập nhật:** `2026-11-30 (+07:00)`
 - **Phạm vi:** Cài đặt và khởi chạy nền tảng **BrewPOS Terminal** trên `MACOS_DEV` (Apple Silicon), và hướng dẫn chuẩn bị kiểm chứng trên `WINDOWS_CI` / `WINDOWS_REAL`.
