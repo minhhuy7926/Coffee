@@ -122,8 +122,8 @@ export function ProductCatalog({
         {lowStockAlerts.length > 0 && (
           <div className="pos-catalog__inline-alert">
             <Alert
-              variant="warning"
-              title={`Sắp hết ${lowStockAlerts.length} nguyên liệu — cần nhập thêm`}
+              variant={lowStockAlerts.some((item) => item.currentStock <= 0) ? 'error' : 'warning'}
+              title={formatLowStockTitle(lowStockAlerts)}
               message={formatLowStockMessage(lowStockAlerts)}
               action={
                 onDismissLowStock ? (
@@ -237,9 +237,18 @@ export function ProductCatalog({
 
 const stockNumber = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 3 });
 
+function formatLowStockTitle(alerts: readonly LowStockAlertDto[]): string {
+  const outCount = alerts.filter((item) => item.currentStock <= 0).length;
+  const lowCount = alerts.length - outCount;
+  if (outCount > 0) return `Hết ${outCount} nguyên liệu${lowCount > 0 ? ` · Sắp hết ${lowCount}` : ''}`;
+  return `Sắp hết ${lowCount} nguyên liệu — cần nhập thêm`;
+}
+
 function formatLowStockMessage(alerts: readonly LowStockAlertDto[]): string {
-  const shown = alerts.slice(0, 4).map(
-    (a) => `${a.name}: còn ${stockNumber.format(a.currentStock)} ${a.unit} (tối thiểu ${stockNumber.format(a.minStock)})`,
+  const shown = [...alerts].sort((a, b) => a.currentStock - b.currentStock).slice(0, 4).map((a) =>
+    a.currentStock <= 0
+      ? `${a.name}: đã hết`
+      : `${a.name}: còn ${stockNumber.format(a.currentStock)} ${a.unit} (ngưỡng ${stockNumber.format(a.minStock)})`,
   );
   const rest = alerts.length - shown.length;
   return `${shown.join(' · ')}${rest > 0 ? ` · và ${rest} nguyên liệu khác` : ''}. Xem chi tiết ở Quản trị → Kho nguyên liệu.`;

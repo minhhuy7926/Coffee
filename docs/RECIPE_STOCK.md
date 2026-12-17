@@ -13,7 +13,7 @@
    - lần chạy đầu tiên chỉ đặt mốc, **không trừ ngược** đơn cũ;
    - ghi phiếu “Xuất dùng” tự động, gộp 1 phiếu / nguyên liệu / ngày;
    - tồn không xuống dưới 0.
-3. **Cảnh báo sắp hết**: nguyên liệu có `tồn ≤ ngưỡng tối thiểu` hiện ở màn bán hàng (nút “Đã biết” để ẩn;
+3. **Cảnh báo tồn kho**: nguyên liệu có `tồn < 20% mức tồn tối đa` hiện “Sắp hết”; tồn bằng 0 hiện “Hết” ở màn bán hàng và Kho nguyên liệu (nút “Đã biết” để ẩn;
    báo lại khi nguyên liệu đã được nhập lên rồi lại tụt xuống).
 
 ## Ranh giới an toàn

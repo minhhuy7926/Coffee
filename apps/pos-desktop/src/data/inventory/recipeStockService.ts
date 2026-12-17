@@ -44,7 +44,7 @@ function lowStockFrom(items: ReturnType<typeof loadDemoInventory>): LowStockAler
     name: item.name,
     unit: item.unit,
     currentStock: item.currentStock,
-    minStock: item.minStock,
+    minStock: roundStock(item.maxStock * 0.2),
   }));
 }
 

@@ -28,6 +28,7 @@ export interface StockItemLike {
   readonly unit: string;
   readonly currentStock: number;
   readonly minStock: number;
+  readonly maxStock: number;
   readonly lastUnitCostVnd: number;
 }
 
@@ -117,8 +118,9 @@ export function computeConsumption(
   return { usage, missingRecipes: [...missing] };
 }
 
-export function isLowStock(item: Pick<StockItemLike, 'currentStock' | 'minStock'>): boolean {
-  return item.currentStock <= item.minStock;
+export function isLowStock(item: Pick<StockItemLike, 'currentStock' | 'maxStock'>): boolean {
+  if (!Number.isFinite(item.currentStock) || !Number.isFinite(item.maxStock) || item.maxStock <= 0) return false;
+  return Math.round(item.currentStock * 1000) * 5 < Math.round(item.maxStock * 1000);
 }
 
 /** Áp lượng dùng vào tồn kho (không cho âm), trả về danh sách mới. */

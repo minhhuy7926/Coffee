@@ -233,13 +233,18 @@ pub(crate) fn low_stock_alerts(inventory: &Value) -> Vec<LowStockAlert> {
         .flatten()
         .filter_map(|item| {
             let current = num_field(item, "currentStock");
-            let min = num_field(item, "minStock");
-            (current <= min).then(|| LowStockAlert {
+            let max = num_field(item, "maxStock");
+            let threshold = round_stock(max * 0.2);
+            (current.is_finite()
+                && max.is_finite()
+                && max > 0.0
+                && (current * 1000.0).round() * 5.0 < (max * 1000.0).round())
+            .then(|| LowStockAlert {
                 id: str_field(item, "id").to_string(),
                 name: str_field(item, "name").to_string(),
                 unit: str_field(item, "unit").to_string(),
                 current_stock: current,
-                min_stock: min,
+                min_stock: threshold,
             })
         })
         .collect();
@@ -420,6 +425,25 @@ impl StorageManager {
 mod tests {
     use super::*;
 
+    #[test]
+    fn warns_only_below_twenty_percent_including_zero() {
+        let inventory = json!([
+            {"id": "exact", "name": "Exact", "currentStock": 2.0, "maxStock": 10.0},
+            {"id": "below", "name": "Below", "currentStock": 1.999, "maxStock": 10.0},
+            {"id": "empty", "name": "Empty", "currentStock": 0.0, "maxStock": 10.0},
+            {"id": "unknown", "name": "Unknown", "currentStock": 0.0}
+        ]);
+        let alerts = low_stock_alerts(&inventory);
+        assert_eq!(
+            alerts
+                .iter()
+                .map(|item| item.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["empty", "below"]
+        );
+        assert_eq!(alerts[0].min_stock, 2.0);
+    }
+
     fn setup() -> Connection {
         let conn = Connection::open_in_memory().expect("open");
         conn.execute_batch(
@@ -440,7 +464,7 @@ mod tests {
             {"id": "ing-ca-phe", "name": "Cà phê", "unit": "kg", "currentStock": 1.0, "minStock": 0.5, "lastUnitCostVnd": 200000},
             {"id": "ing-sua-dac", "name": "Sữa đặc", "unit": "kg", "currentStock": 2, "minStock": 1, "lastUnitCostVnd": 60000},
             {"id": "ing-ly", "name": "Ly", "unit": "cái", "currentStock": 10, "minStock": 5, "lastUnitCostVnd": 900},
-            {"id": "ing-tc", "name": "Trân châu", "unit": "kg", "currentStock": 0.1, "minStock": 0.5, "lastUnitCostVnd": 45000}
+            {"id": "ing-tc", "name": "Trân châu", "unit": "kg", "currentStock": 0.1, "minStock": 0.5, "maxStock": 1.0, "lastUnitCostVnd": 45000}
         ]);
         let recipes = json!([
             {"productId": "coffee_02", "lines": [

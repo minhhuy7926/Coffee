@@ -4,6 +4,7 @@ import { RECIPE_SEED, RECIPE_SEED_INVENTORY, mergeRecipeSeed } from '../../data/
 import {
   applyUsage,
   computeConsumption,
+  isLowStock,
   newlyLowItems,
   recipeCostVnd,
   recipeUnitFor,
@@ -12,10 +13,10 @@ import {
 } from './recipes';
 
 const items: StockItemLike[] = [
-  { id: 'cf', name: 'Cà phê', unit: 'kg', currentStock: 1, minStock: 0.5, lastUnitCostVnd: 200_000 },
-  { id: 'milk', name: 'Sữa tươi', unit: 'lít', currentStock: 2, minStock: 1, lastUnitCostVnd: 30_000 },
-  { id: 'cup', name: 'Ly', unit: 'cái', currentStock: 3, minStock: 2, lastUnitCostVnd: 1_000 },
-  { id: 'tc', name: 'Trân châu', unit: 'kg', currentStock: 0.6, minStock: 0.5, lastUnitCostVnd: 40_000 },
+  { id: 'cf', name: 'Cà phê', unit: 'kg', currentStock: 1, minStock: 0.5, maxStock: 4, lastUnitCostVnd: 200_000 },
+  { id: 'milk', name: 'Sữa tươi', unit: 'lít', currentStock: 2, minStock: 1, maxStock: 5, lastUnitCostVnd: 30_000 },
+  { id: 'cup', name: 'Ly', unit: 'cái', currentStock: 3, minStock: 2, maxStock: 10, lastUnitCostVnd: 1_000 },
+  { id: 'tc', name: 'Trân châu', unit: 'kg', currentStock: 0.6, minStock: 0.5, maxStock: 2, lastUnitCostVnd: 40_000 },
 ];
 const recipes: ProductRecipe[] = [
   { productId: 'latte', updatedAt: '', lines: [{ itemId: 'cf', quantity: 18 }, { itemId: 'milk', quantity: 150 }, { itemId: 'cup', quantity: 1 }] },
@@ -31,6 +32,13 @@ describe('recipe unit conversion', () => {
 });
 
 describe('computeConsumption', () => {
+  it('only warns below 20 percent, including zero stock', () => {
+    const cup = items[2];
+    expect(isLowStock({ ...cup, currentStock: 2 })).toBe(false);
+    expect(isLowStock({ ...cup, currentStock: 1.999 })).toBe(true);
+    expect(isLowStock({ ...cup, currentStock: 0 })).toBe(true);
+  });
+
   it('multiplies by quantity and adds topping modifiers', () => {
     const { usage, missingRecipes } = computeConsumption(
       [{ productId: 'latte', quantity: 2, modifiers: [{ id: 'demo-topping-topping_02', quantity: 1 }] }],

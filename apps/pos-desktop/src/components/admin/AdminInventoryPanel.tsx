@@ -130,6 +130,7 @@ export function AdminInventoryPanel({
     () => items.filter(isLowStock),
     [items],
   );
+  const outOfStockCount = lowStockItems.filter((item) => item.currentStock <= 0).length;
 
   const filteredItems = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -517,11 +518,11 @@ export function AdminInventoryPanel({
             <span className="dadmin-kpi-icon">
               <AlertTriangle size={19} strokeWidth={1.75} aria-hidden="true" />
             </span>
-            <Badge variant={lowStockItems.length > 0 ? 'warning' : 'success'}>
-              {lowStockItems.length > 0 ? 'Cần nhập' : 'Ổn định'}
+            <Badge variant={outOfStockCount > 0 ? 'error' : lowStockItems.length > 0 ? 'warning' : 'success'}>
+              {outOfStockCount > 0 ? `Hết ${outOfStockCount}` : lowStockItems.length > 0 ? 'Cần nhập' : 'Ổn định'}
             </Badge>
           </div>
-          <strong className="tabular-nums">{lowStockItems.length} món sắp hết</strong>
+          <strong className="tabular-nums">{lowStockItems.length} nguyên liệu cần nhập</strong>
           <span className="dadmin-kpi-card__title">Cảnh báo tồn thấp</span>
           <small>Dưới 20% mức tồn tối đa</small>
         </div>
@@ -848,7 +849,7 @@ export function AdminInventoryPanel({
                 size="sm"
                 onClick={() => setOnlyLow((v) => !v)}
               >
-                Sắp hết ({lowStockItems.length})
+                Cần nhập ({lowStockItems.length})
               </Button>
             </div>
           </div>
@@ -882,6 +883,7 @@ export function AdminInventoryPanel({
                 {filteredItems.map((item) => {
                   const pct = Math.min(100, Math.round((item.currentStock / Math.max(1, item.maxStock)) * 100));
                   const isLow = isLowStock(item);
+                  const isOut = item.currentStock <= 0;
                   return (
                     <tr key={item.id}>
                       <td>
@@ -895,8 +897,8 @@ export function AdminInventoryPanel({
                           <span className="tabular-nums">
                             <strong>{item.currentStock}</strong> / {item.maxStock} {item.unit}
                           </span>
-                          <Badge variant={isLow ? 'warning' : 'success'}>
-                            {isLow ? 'Sắp hết' : 'Đủ tồn'}
+                          <Badge variant={isOut ? 'error' : isLow ? 'warning' : 'success'}>
+                            {isOut ? 'Hết' : isLow ? 'Sắp hết' : 'Đủ tồn'}
                           </Badge>
                         </div>
                         <div className="dadmin-progress" aria-hidden="true">
