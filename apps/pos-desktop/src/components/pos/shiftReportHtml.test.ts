@@ -69,4 +69,15 @@ describe('A4 shift handover report', () => {
     expect(html).not.toContain('BẢN NHÁP');
     expect(html).toContain('Khớp sổ');
   });
+
+  it('keeps compact single-page A4 print layout rules with full VND denominations (CA_045)', () => {
+    const fullDenoms = [500_000, 200_000, 100_000, 50_000, 20_000, 10_000, 5_000, 2_000, 1_000].map(
+      (value) => ({ value, count: 1 }),
+    );
+    const html = buildShiftReportHtml({ ...base, denominations: fullDenoms });
+    expect(html).toContain('@page { size: A4; margin: 9mm 12mm 9mm; }');
+    expect(html).toContain('break-before: avoid');
+    expect(html).toContain('break-inside: avoid');
+    expect(html).toContain('1.000');
+  });
 });
