@@ -1852,6 +1852,28 @@ fn migration_failure_rolls_back_atomically() {
 }
 
 #[test]
+fn applied_migration_accepts_lf_or_crlf_checkout() {
+    let lf = [MigrationSpec {
+        version: 1,
+        name: "line_ending_test",
+        sql: "CREATE TABLE line_ending_test (id INTEGER);\n",
+    }];
+    let crlf = [MigrationSpec {
+        version: 1,
+        name: "line_ending_test",
+        sql: "CREATE TABLE line_ending_test (id INTEGER);\r\n",
+    }];
+
+    let mut first = Connection::open_in_memory().expect("open LF db");
+    run_migrations_with_specs(&mut first, &lf).expect("apply LF migration");
+    run_migrations_with_specs(&mut first, &crlf).expect("accept CRLF checkout");
+
+    let mut second = Connection::open_in_memory().expect("open CRLF db");
+    run_migrations_with_specs(&mut second, &crlf).expect("apply CRLF migration");
+    run_migrations_with_specs(&mut second, &lf).expect("accept LF checkout");
+}
+
+#[test]
 fn tampered_migration_checksum_detected() {
     let temp_dir = TempDir::new().expect("create temp dir");
     let db_path = temp_dir.path().join("tampered_checksum.sqlite");
