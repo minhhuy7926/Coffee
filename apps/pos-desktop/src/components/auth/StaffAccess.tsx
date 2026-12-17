@@ -608,7 +608,7 @@ export function StaffAccess({
                     loading={busy}
                     loadingText="Đang xác thực…"
                   >
-                    {mode === 'bootstrap' ? 'Tạo tài khoản và đăng nhập' : 'Đăng nhập'}
+                    {mode === 'bootstrap' ? 'Tạo tài khoản chủ quán' : 'Đăng nhập'}
                   </Button>
                 </form>
               </div>

@@ -180,7 +180,7 @@ describe('BP-13 staff access UI (Admin + Staff strong password login)', () => {
     fireEvent.change(screen.getByLabelText(/Mật khẩu nhân viên/), {
       target: { value: 'Staff@123' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Tạo tài khoản và đăng nhập' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Tạo tài khoản chủ quán' }));
 
     expect(
       await screen.findByText(/Tên đăng nhập nhân viên không được trùng với tài khoản Admin/),
@@ -190,7 +190,7 @@ describe('BP-13 staff access UI (Admin + Staff strong password login)', () => {
     fireEvent.change(screen.getByLabelText(/Tên đăng nhập nhân viên/), {
       target: { value: 'thungan01' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Tạo tài khoản và đăng nhập' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Tạo tài khoản chủ quán' }));
 
     await waitFor(() =>
       expect(onAuthenticated).toHaveBeenCalledWith(expect.objectContaining({ role: 'ADMIN' })),
