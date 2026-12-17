@@ -1078,10 +1078,10 @@ export function CheckoutDialog({
 
                     <div className="pos-checkout__qr-details">
                       <div>
-                        Ngân hàng: <strong>{effectiveSettings.bankCode}</strong> · STK:{' '}
-                        <strong className="tabular-nums">
-                          {effectiveSettings.bankAccountNumber}
-                        </strong>
+                        Ngân hàng: <strong>{effectiveSettings.bankCode}</strong>
+                      </div>
+                      <div>
+                        STK: <strong className="tabular-nums">{effectiveSettings.bankAccountNumber}</strong>
                       </div>
                       {effectiveSettings.bankAccountName && (
                         <div>
@@ -1089,10 +1089,9 @@ export function CheckoutDialog({
                         </div>
                       )}
                       <div>
-                        Số tiền:{' '}
-                        <strong className="tabular-nums">{formatVnd(effectiveTotalVnd)}</strong> ·
-                        {transferOrderCode && <>Nội dung: <strong>TT {transferOrderCode}</strong></>}
+                        Số tiền: <strong className="tabular-nums">{formatVnd(effectiveTotalVnd)}</strong>
                       </div>
+                      {transferOrderCode && <div>Nội dung: <strong>TT {transferOrderCode}</strong></div>}
                     </div>
                   </div>
                 ) : (
