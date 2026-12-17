@@ -3,6 +3,14 @@ import { isLowStock, stockPercent } from './inventoryStock';
 
 export type NotificationPermissionState = 'granted' | 'denied' | 'default' | 'unsupported';
 
+export interface PushDeviceRegistration {
+  readonly token: string;
+  readonly environment: 'sandbox' | 'production';
+  readonly bundleId: string;
+}
+
+export type PushOpenTarget = 'shifts' | 'inventory';
+
 export interface PendingShiftAlert {
   readonly shiftId: string;
   readonly shiftCode: string;
@@ -90,6 +98,48 @@ export function subscribeNativeNotificationPermission(
     /* Ignore bridge errors when WebView is tearing down. */
   }
   return () => window.removeEventListener('brewpos:notify-permission', handler);
+}
+
+export function subscribeNativePushEvents(handlers: {
+  onToken: (registration: PushDeviceRegistration) => void;
+  onError?: (message: string) => void;
+  onOpen?: (target: PushOpenTarget) => void;
+}): () => void {
+  if (!hasNativeNotificationBridge() || typeof window === 'undefined') return () => {};
+
+  const onTokenEvent = (event: Event) => {
+    const detail = (event as CustomEvent<Record<string, unknown>>).detail;
+    const token = typeof detail?.token === 'string' ? detail.token.trim() : '';
+    if (!token) return;
+    const environment = detail?.environment === 'sandbox' ? 'sandbox' : 'production';
+    const bundleId =
+      typeof detail?.bundleId === 'string' && detail.bundleId.trim()
+        ? detail.bundleId.trim()
+        : 'com.gianghuy.brewpos.admin';
+    handlers.onToken({ token, environment, bundleId });
+  };
+
+  const onErrorEvent = (event: Event) => {
+    const detail = (event as CustomEvent<Record<string, unknown>>).detail;
+    const message = typeof detail?.message === 'string' ? detail.message.trim() : '';
+    if (message) handlers.onError?.(message);
+  };
+
+  const onOpenEvent = (event: Event) => {
+    const detail = (event as CustomEvent<Record<string, unknown>>).detail;
+    if (detail?.target === 'shifts' || detail?.target === 'inventory') {
+      handlers.onOpen?.(detail.target);
+    }
+  };
+
+  window.addEventListener('brewpos:push-token', onTokenEvent);
+  window.addEventListener('brewpos:push-error', onErrorEvent);
+  window.addEventListener('brewpos:push-open', onOpenEvent);
+  return () => {
+    window.removeEventListener('brewpos:push-token', onTokenEvent);
+    window.removeEventListener('brewpos:push-error', onErrorEvent);
+    window.removeEventListener('brewpos:push-open', onOpenEvent);
+  };
 }
 
 export async function requestDeviceNotificationPermission(): Promise<NotificationPermissionState> {

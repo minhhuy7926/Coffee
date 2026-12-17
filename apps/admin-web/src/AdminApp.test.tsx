@@ -90,11 +90,12 @@ describe('BP21 Admin API session', () => {
   });
 
   it('redirects cleanly to login with expiry notice when an API returns 401 mid-session', async () => {
+    let expireSession = false;
     const fetchMock = vi.fn(async (url: string) => {
       if (url.endsWith('/admin/config')) {
         return new Response(JSON.stringify({ mode: 'development', cloud_sync_enabled: false }), { status: 200 });
       }
-      if (url.endsWith('/inventory/stock')) {
+      if (expireSession && url.endsWith('/inventory/stock')) {
         return new Response(JSON.stringify({ error: { code: 'UNAUTHORIZED' } }), { status: 401 });
       }
       return new Response(JSON.stringify({}), { status: 200 });
@@ -104,6 +105,7 @@ describe('BP21 Admin API session', () => {
     render(<AdminApp />);
     expect(await screen.findByRole('heading', { name: 'Tổng quan' })).toBeVisible();
 
+    expireSession = true;
     fireEvent.click(screen.getByRole('button', { name: 'Kho nguyên liệu' }));
     expect(await screen.findByLabelText('Tên đăng nhập Admin')).toBeVisible();
     expect(await screen.findByRole('alert')).toHaveTextContent('Phiên quản trị đã hết hạn');

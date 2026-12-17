@@ -527,10 +527,21 @@ export async function changeAdminPassword(currentPassword: string, newPassword: 
 }
 
 /** Revokes the current token on the server; the local session is cleared even if the call fails. */
-export async function logoutAdmin(): Promise<void> {
+export async function logoutAdmin(pushDeviceToken?: string): Promise<void> {
   const token = readSessionToken();
   clearSessionToken();
   if (!token) return;
+  if (pushDeviceToken) {
+    try {
+      await adminFetch('/api/v1/admin/push/devices', {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+        credentials: 'omit',
+        cache: 'no-store',
+        body: JSON.stringify({ device_token: pushDeviceToken }),
+      });
+    } catch { /* Ignore push cleanup failures during logout. */ }
+  }
   try {
     await adminFetch('/api/v1/auth/logout', {
       method: 'POST', headers: { Authorization: `Bearer ${token}` }, credentials: 'omit', cache: 'no-store',
@@ -1265,4 +1276,118 @@ export async function adjustLoyaltyPoints(input: { customer_id: string; points: 
       : 'Không điều chỉnh được điểm. Kiểm tra thông tin rồi thử lại.');
   }
   return payload.balance ?? 0;
+}
+
+export interface AdminPushStatus {
+  readonly apns_configured: boolean;
+  readonly active_devices: number;
+  readonly bundle_id: string;
+}
+
+export async function loadAdminPushStatus(): Promise<AdminPushStatus> {
+  const response = await adminResponse(
+    await adminFetch('/api/v1/admin/push/status', {
+      headers: adminHeaders(),
+      cache: 'no-store',
+      credentials: 'omit',
+    }),
+  );
+  const payload = (await response.json().catch(() => ({}))) as Partial<AdminPushStatus> & {
+    error?: { message?: string };
+  };
+  if (!response.ok) {
+    throw new Error(payload.error?.message || 'Không kiểm tra được trạng thái Apple Push.');
+  }
+  return {
+    apns_configured: Boolean(payload.apns_configured),
+    active_devices: Number(payload.active_devices ?? 0),
+    bundle_id: typeof payload.bundle_id === 'string' ? payload.bundle_id : 'com.gianghuy.brewpos.admin',
+  };
+}
+
+export async function registerAdminPushDevice(input: {
+  device_token: string;
+  apns_environment: 'sandbox' | 'production';
+  bundle_id: string;
+  alerts_enabled: boolean;
+}): Promise<{ readonly status: string; readonly apns_configured: boolean; readonly active_devices: number }> {
+  const response = await adminResponse(
+    await adminFetch('/api/v1/admin/push/devices', {
+      method: 'POST',
+      headers: { ...adminHeaders(), 'content-type': 'application/json' },
+      cache: 'no-store',
+      credentials: 'omit',
+      body: JSON.stringify(input),
+    }),
+  );
+  const payload = (await response.json().catch(() => ({}))) as {
+    status?: string;
+    apns_configured?: boolean;
+    active_devices?: number;
+    error?: { message?: string };
+  };
+  if (!response.ok) {
+    throw new Error(payload.error?.message || 'Không đăng ký được thiết bị nhận thông báo.');
+  }
+  return {
+    status: payload.status ?? 'registered',
+    apns_configured: Boolean(payload.apns_configured),
+    active_devices: Number(payload.active_devices ?? 0),
+  };
+}
+
+export async function unregisterAdminPushDevice(deviceToken: string): Promise<void> {
+  const response = await adminResponse(
+    await adminFetch('/api/v1/admin/push/devices', {
+      method: 'DELETE',
+      headers: { ...adminHeaders(), 'content-type': 'application/json' },
+      cache: 'no-store',
+      credentials: 'omit',
+      body: JSON.stringify({ device_token: deviceToken }),
+    }),
+  );
+  if (!response.ok) {
+    throw new Error('Không hủy đăng ký được thiết bị nhận thông báo.');
+  }
+}
+
+export async function sendAdminTestPush(delaySeconds = 5): Promise<{
+  readonly ok: boolean;
+  readonly apns_configured: boolean;
+  readonly sent: number;
+  readonly failed: number;
+  readonly error?: string;
+}> {
+  const response = await adminResponse(
+    await adminFetch('/api/v1/admin/push/test', {
+      method: 'POST',
+      headers: { ...adminHeaders(), 'content-type': 'application/json' },
+      cache: 'no-store',
+      credentials: 'omit',
+      body: JSON.stringify({ delay_seconds: delaySeconds }),
+    }),
+  );
+  const payload = (await response.json().catch(() => ({}))) as {
+    ok?: boolean;
+    apns_configured?: boolean;
+    sent?: number;
+    failed?: number;
+    error?: string;
+  };
+  if (!response.ok) {
+    if (payload.error === 'APNS_NOT_CONFIGURED') {
+      throw new Error('Cloud Worker chưa cấu hình khóa Apple Push (.p8).');
+    }
+    if (payload.error === 'NO_REGISTERED_DEVICES') {
+      throw new Error('iPhone chưa đăng ký được mã đẩy với Apple.');
+    }
+    throw new Error(payload.error || 'Không gửi được thông báo thử qua Apple Push.');
+  }
+  return {
+    ok: Boolean(payload.ok),
+    apns_configured: Boolean(payload.apns_configured),
+    sent: Number(payload.sent ?? 0),
+    failed: Number(payload.failed ?? 0),
+    error: payload.error,
+  };
 }

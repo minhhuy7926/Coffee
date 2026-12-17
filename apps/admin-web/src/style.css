@@ -415,6 +415,27 @@ html.is-login-canvas body {
   font-weight: var(--font-weight-semibold);
   color: var(--color-text-secondary);
 }
+.admin-notify-push-box {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-surface);
+}
+.admin-notify-push-box__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  font-size: var(--font-size-xs);
+}
+.admin-notify-push-box__msg {
+  margin: 0;
+  font-size: var(--font-size-xs);
+  line-height: var(--line-height-normal);
+}
 .admin-recipe-filters {
   width: 100%;
   display: flex;

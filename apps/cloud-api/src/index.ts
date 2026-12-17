@@ -38,8 +38,15 @@ import {
   uploadDeviceBackup,
   type BackupEnv,
 } from "./backups";
+import {
+  getAdminPushStatus,
+  registerAdminPushDevice,
+  sendAdminTestPush,
+  unregisterAdminPushDevice,
+  type PushNotificationEnv,
+} from "./pushNotifications";
 
-interface Env extends BankConnectEnv, SheetsImporterEnv, BackupEnv {
+interface Env extends BankConnectEnv, SheetsImporterEnv, BackupEnv, PushNotificationEnv {
   BREWPOS_DB: D1Database;
   BP18_FAULT_INJECTION?: string;
 }
@@ -58,7 +65,7 @@ function json(body: unknown, status = 200, extraHeaders: Record<string, string> 
 }
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname === "/health" || url.pathname === "/api/v1/health") {
       if (request.method !== "GET") {
@@ -147,6 +154,9 @@ export default {
     const adminPayrollDrafts = url.pathname === "/api/v1/admin/payroll/drafts";
     const adminPayrollDraftMatch = /^\/api\/v1\/admin\/payroll\/drafts\/([A-Za-z0-9_-]{1,64})$/.exec(url.pathname);
     const adminOrderMatch = /^\/api\/v1\/admin\/orders\/([A-Za-z0-9_-]{1,128})$/.exec(url.pathname);
+    const adminPushStatus = url.pathname === "/api/v1/admin/push/status";
+    const adminPushDevices = url.pathname === "/api/v1/admin/push/devices";
+    const adminPushTest = url.pathname === "/api/v1/admin/push/test";
     if (
       !deviceMatch &&
       !revokeMatch &&
@@ -191,7 +201,10 @@ export default {
       !adminIngredients &&
       !adminShifts &&
       !adminShiftReviewMatch &&
-      !adminTimekeeping
+      !adminTimekeeping &&
+      !adminPushStatus &&
+      !adminPushDevices &&
+      !adminPushTest
     ) {
       return json({ error: { code: "NOT_FOUND", message: "Route not found" } }, 404);
     }
@@ -239,6 +252,10 @@ export default {
       if (request.method !== "PUT") {
         return json({ error: { code: "METHOD_NOT_ALLOWED", message: "Use PUT" } }, 405, { allow: "PUT" });
       }
+    } else if (adminPushDevices) {
+      if (request.method !== "POST" && request.method !== "DELETE") {
+        return json({ error: { code: "METHOD_NOT_ALLOWED", message: "Use POST or DELETE" } }, 405, { allow: "POST, DELETE" });
+      }
     } else {
       const expectedMethod =
         rotate ||
@@ -252,7 +269,8 @@ export default {
         adminQuickPurchase ||
         adminPassword ||
         adminPasswordChange ||
-        logout
+        logout ||
+        adminPushTest
           ? "POST"
           : "GET";
       if (request.method !== expectedMethod) {
@@ -280,7 +298,7 @@ export default {
       }
       if (deviceShiftSync) {
         if (principal.role !== "DEVICE") return json({ error: { code: "FORBIDDEN", message: "Access denied" } }, 403);
-        return upsertDeviceShiftSummary(request, env.BREWPOS_DB, principal.principal_id);
+        return upsertDeviceShiftSummary(request, env.BREWPOS_DB, principal.principal_id, env, ctx);
       }
       if (deviceBackupUploadMatch) {
         if (principal.role !== "DEVICE") return json({ error: { code: "FORBIDDEN", message: "Access denied" } }, 403);
@@ -296,10 +314,17 @@ export default {
         if (principal.role !== "ADMIN") return json({ error: { code: "FORBIDDEN", message: "Access denied" } }, 403);
         return logoutAdmin(env.BREWPOS_DB, principal);
       }
-      if (adminConfig || adminPassword || adminPasswordChange || adminBankConnectStatus || adminBankConnectStart || revokeMatch || adminMenuCatalog || adminMenuRevision || adminTables || adminTableMatch || adminInventory || adminIngredientsDraft || adminIngredientDraftMatch || adminRecipeDraftMatch || adminStock || adminStockMovementMatch || adminPromotions || adminPromotionMatch || adminPayrollDrafts || adminBackupDetailMatch || adminPayrollDraftMatch || adminBackups || adminBackupDownloadMatch || adminRevenue || adminOrders || adminOrderMatch || adminLedgerReport || adminLedgerCsv || adminCostsSummary || adminCostsSync || adminQuickPurchase || adminIngredients || adminShifts || adminShiftReviewMatch || adminTimekeeping) {
+      if (adminConfig || adminPassword || adminPasswordChange || adminBankConnectStatus || adminBankConnectStart || revokeMatch || adminMenuCatalog || adminMenuRevision || adminTables || adminTableMatch || adminInventory || adminIngredientsDraft || adminIngredientDraftMatch || adminRecipeDraftMatch || adminStock || adminStockMovementMatch || adminPromotions || adminPromotionMatch || adminPayrollDrafts || adminBackupDetailMatch || adminPayrollDraftMatch || adminBackups || adminBackupDownloadMatch || adminRevenue || adminOrders || adminOrderMatch || adminLedgerReport || adminLedgerCsv || adminCostsSummary || adminCostsSync || adminQuickPurchase || adminIngredients || adminShifts || adminShiftReviewMatch || adminTimekeeping || adminPushStatus || adminPushDevices || adminPushTest) {
         if (principal.role !== "ADMIN") {
           return json({ error: { code: "FORBIDDEN", message: "Access denied" } }, 403);
         }
+        if (adminPushStatus) return getAdminPushStatus(env.BREWPOS_DB, env);
+        if (adminPushDevices) {
+          return request.method === "POST"
+            ? registerAdminPushDevice(request, env.BREWPOS_DB, env, principal.principal_id)
+            : unregisterAdminPushDevice(request, env.BREWPOS_DB);
+        }
+        if (adminPushTest) return sendAdminTestPush(request, env.BREWPOS_DB, env);
         if (adminConfig) return json({ mode: "development", cloud_sync_enabled: false });
         if (adminPassword) return configureAdminPassword(request, env.BREWPOS_DB, principal);
         if (adminPasswordChange) return changeAdminPassword(request, env.BREWPOS_DB, principal);
@@ -319,7 +344,7 @@ export default {
         if (adminRecipeDraftMatch) return saveRecipeDraft(request, env.BREWPOS_DB, adminRecipeDraftMatch[1]);
         if (adminStock) {
           return request.method === "POST"
-            ? createAdminInventoryStockItem(request, env.BREWPOS_DB)
+            ? createAdminInventoryStockItem(request, env.BREWPOS_DB, env, ctx)
             : getAdminInventoryStock(env.BREWPOS_DB);
         }
         if (adminStockMovementMatch) {
@@ -329,6 +354,8 @@ export default {
             env,
             principal.principal_id,
             adminStockMovementMatch[1],
+            undefined,
+            ctx,
           );
         }
         if (adminPromotions) return request.method === "POST"

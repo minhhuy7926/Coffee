@@ -1,6 +1,8 @@
-import { Bell, CheckCircle2, ChevronRight, Clock, Package, RefreshCw } from 'lucide-react';
+import { Bell, CheckCircle2, ChevronRight, Clock, Loader2, Package, RefreshCw, Send } from 'lucide-react';
 import type { AdminAlertSnapshot, NotificationPermissionState } from '../notifications';
 import { BottomSheet } from './BottomSheet';
+
+export type PushSyncState = 'idle' | 'syncing' | 'registered' | 'unconfigured' | 'error';
 
 export interface NotificationSheetProps {
   readonly open: boolean;
@@ -9,6 +11,11 @@ export interface NotificationSheetProps {
   readonly alertsEnabled: boolean;
   readonly permission: NotificationPermissionState;
   readonly nativeBridge: boolean;
+  readonly pushSyncState?: PushSyncState;
+  readonly pushDetail?: string;
+  readonly testPushLoading?: boolean;
+  readonly testPushMessage?: { readonly tone: 'ok' | 'error'; readonly text: string } | null;
+  readonly onSendTestPush?: () => void;
   readonly onClose: () => void;
   readonly onRefresh: () => void;
   readonly onToggleEnabled: (next: boolean) => void;
@@ -24,6 +31,11 @@ export function NotificationSheet({
   alertsEnabled,
   permission,
   nativeBridge,
+  pushSyncState = 'idle',
+  pushDetail = '',
+  testPushLoading = false,
+  testPushMessage = null,
+  onSendTestPush,
   onClose,
   onRefresh,
   onToggleEnabled,
@@ -72,6 +84,58 @@ export function NotificationSheet({
             </button>
           </div>
         </div>
+
+        {nativeBridge && (
+          <div className="admin-notify-push-box">
+            <div className="admin-notify-push-box__head">
+              {pushSyncState === 'registered' && (
+                <span className="admin-state-active">Apple Push sẵn sàng</span>
+              )}
+              {pushSyncState === 'unconfigured' && (
+                <span className="admin-state-warning">Worker chưa cấu hình khóa APNs</span>
+              )}
+              {pushSyncState === 'syncing' && (
+                <span className="admin-muted">Đang kết nối Apple Push…</span>
+              )}
+              {pushSyncState === 'error' && (
+                <span className="admin-state-danger">{pushDetail || 'Chưa kết nối được Apple Push'}</span>
+              )}
+              {pushSyncState === 'idle' && (
+                <span className="admin-muted">
+                  {permission === 'granted'
+                    ? 'Đang chờ mã thiết bị từ Apple…'
+                    : 'Bật thông báo iPhone để nhận khi tắt màn hình'}
+                </span>
+              )}
+
+              {permission === 'granted' && pushSyncState === 'registered' && onSendTestPush && (
+                <button
+                  type="button"
+                  className="admin-secondary-button admin-stock-action-btn"
+                  disabled={testPushLoading}
+                  onClick={onSendTestPush}
+                >
+                  {testPushLoading ? (
+                    <Loader2 size={14} strokeWidth={1.75} className="admin-spin" aria-hidden="true" />
+                  ) : (
+                    <Send size={14} strokeWidth={1.75} aria-hidden="true" />
+                  )}
+                  <span>{testPushLoading ? 'Đang gửi…' : 'Thử thông báo khóa màn hình (5s)'}</span>
+                </button>
+              )}
+            </div>
+            {testPushMessage && (
+              <p
+                className={`admin-notify-push-box__msg ${
+                  testPushMessage.tone === 'error' ? 'admin-state-danger' : 'admin-state-active'
+                }`}
+                role={testPushMessage.tone === 'error' ? 'alert' : 'status'}
+              >
+                {testPushMessage.text}
+              </p>
+            )}
+          </div>
+        )}
 
         {alerts.totalCount === 0 ? (
           <div className="admin-empty-state">

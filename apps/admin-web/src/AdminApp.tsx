@@ -31,14 +31,16 @@ import {
   loginAdmin,
   logoutAdmin,
   readSessionToken,
+  registerAdminPushDevice,
   saveSessionToken,
+  sendAdminTestPush,
   subscribeSessionExpired,
   verifyAdminToken,
   type AdminConfig,
 } from './api';
 import { BottomSheet } from './components/BottomSheet';
 import { BrewPosLogo } from './components/BrewPosLogo';
-import { NotificationSheet } from './components/NotificationSheet';
+import { NotificationSheet, type PushSyncState } from './components/NotificationSheet';
 import { QuickPurchaseSheet } from './components/QuickPurchaseSheet';
 import { CostsAndProfitPanel } from './CostsAndProfitPanel';
 import { SYNTHETIC_INVENTORY_STOCK, SYNTHETIC_SHIFTS } from './demoFixtures';
@@ -54,9 +56,11 @@ import {
   requestDeviceNotificationPermission,
   saveAlertsEnabled,
   subscribeNativeNotificationPermission,
+  subscribeNativePushEvents,
   syncAppBadge,
   type AdminAlertSnapshot,
   type NotificationPermissionState,
+  type PushDeviceRegistration,
 } from './notifications';
 import type { Range } from './overviewData';
 import { OrderHistory } from './OrderHistory';
@@ -947,6 +951,11 @@ export function AdminApp() {
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [alertsEnabled, setAlertsEnabled] = useState(() => readAlertsEnabled());
   const [devicePerm, setDevicePerm] = useState<NotificationPermissionState>(() => getNotificationPermission());
+  const [pushDevice, setPushDevice] = useState<PushDeviceRegistration | null>(null);
+  const [pushSyncState, setPushSyncState] = useState<PushSyncState>('idle');
+  const [pushDetail, setPushDetail] = useState('');
+  const [testPushLoading, setTestPushLoading] = useState(false);
+  const [testPushMessage, setTestPushMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
   const [toastAlert, setToastAlert] = useState<{
     title: string;
     body: string;
@@ -1067,6 +1076,63 @@ export function AdminApp() {
   useEffect(() => subscribeNativeNotificationPermission(setDevicePerm), []);
 
   useEffect(() => {
+    return subscribeNativePushEvents({
+      onToken: (reg) => {
+        setPushDevice(reg);
+      },
+      onError: (message) => {
+        setPushSyncState('error');
+        setPushDetail(message);
+      },
+      onOpen: (target) => {
+        setNotificationsOpen(false);
+        setMoreSheetOpen(false);
+        setToastAlert(null);
+        setFocusCustomerSearch(false);
+        if (target === 'shifts') {
+          setShiftsInitialTab('review');
+          selectSection('shifts');
+        } else {
+          setInventoryOnlyLow(true);
+          selectSection('inventory');
+        }
+      },
+    });
+  }, []);
+
+  useEffect(() => {
+    if (sessionState !== 'signed_in' || isDemoMode || !pushDevice) {
+      if (sessionState !== 'signed_in') {
+        setPushSyncState('idle');
+        setPushDetail('');
+        setTestPushMessage(null);
+      }
+      return;
+    }
+    let active = true;
+    setPushSyncState('syncing');
+    setPushDetail('');
+    registerAdminPushDevice({
+      device_token: pushDevice.token,
+      apns_environment: pushDevice.environment,
+      bundle_id: pushDevice.bundleId,
+      alerts_enabled: alertsEnabled,
+    })
+      .then((res) => {
+        if (!active) return;
+        setPushSyncState(res.apns_configured ? 'registered' : 'unconfigured');
+      })
+      .catch((err) => {
+        if (!active) return;
+        setPushSyncState('error');
+        setPushDetail(err instanceof Error ? err.message : 'Không đồng bộ được Apple Push.');
+      });
+    return () => {
+      active = false;
+    };
+  }, [sessionState, isDemoMode, pushDevice, alertsEnabled]);
+
+  useEffect(() => {
     if (!toastAlert) return;
     const timer = window.setTimeout(() => setToastAlert(null), 6000);
     return () => window.clearTimeout(timer);
@@ -1112,7 +1178,7 @@ export function AdminApp() {
   }, [isDemoMode]);
 
   function logout() {
-    if (!isDemoMode) void logoutAdmin();
+    if (!isDemoMode) void logoutAdmin(pushDevice?.token);
     setConfig(null);
     setSessionState('signed_out');
     setSection('overview');
@@ -1124,6 +1190,9 @@ export function AdminApp() {
     setSetupBannerDismissed(false);
     setConfiguredCloudUsername(null);
     setToastAlert(null);
+    setPushSyncState('idle');
+    setPushDetail('');
+    setTestPushMessage(null);
     notifiedIdsRef.current = new Set();
     syncAppBadge(0);
     setSessionNotice('');
@@ -1509,6 +1578,32 @@ export function AdminApp() {
         alertsEnabled={alertsEnabled}
         permission={devicePerm}
         nativeBridge={nativeBridge}
+        pushSyncState={pushSyncState}
+        pushDetail={pushDetail}
+        testPushLoading={testPushLoading}
+        testPushMessage={testPushMessage}
+        onSendTestPush={() => {
+          if (testPushLoading) return;
+          setTestPushLoading(true);
+          setTestPushMessage({
+            tone: 'ok',
+            text: 'Khóa màn hình ngay — thông báo sẽ đến sau 5 giây.',
+          });
+          void sendAdminTestPush(5)
+            .then((res) => {
+              setTestPushMessage({
+                tone: 'ok',
+                text: `Đã gửi tới ${res.sent} thiết bị qua Apple Push.`,
+              });
+            })
+            .catch((err) => {
+              setTestPushMessage({
+                tone: 'error',
+                text: err instanceof Error ? err.message : 'Không gửi được thông báo thử.',
+              });
+            })
+            .finally(() => setTestPushLoading(false));
+        }}
         onClose={() => setNotificationsOpen(false)}
         onRefresh={() => void refreshAlerts()}
         onToggleEnabled={(next) => {

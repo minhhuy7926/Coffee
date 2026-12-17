@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { AdminApp } from './AdminApp';
 import { SYNTHETIC_INVENTORY_STOCK, SYNTHETIC_REVENUE, SYNTHETIC_SHIFTS } from './demoFixtures';
 import { buildAdminAlerts } from './notifications';
@@ -125,6 +125,73 @@ describe('AdminApp notifications for pending shifts and low stock', () => {
     fireEvent.click(bell);
     await screen.findByRole('dialog', { name: 'Thông báo' });
     fireEvent.click(screen.getByRole('button', { name: /CA-0014 · Thiếu/ }));
+    expect(await screen.findByRole('heading', { name: 'Ca chờ duyệt' })).toBeVisible();
+  });
+
+  it('registers native APNs token, handles test push, and opens targeted tab from push tap', async () => {
+    const postMessage = vi.fn();
+    (window as unknown as { webkit?: unknown }).webkit = {
+      messageHandlers: { brewposNotify: { postMessage } },
+    };
+
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.endsWith('/admin/config')) {
+        return new Response(JSON.stringify({ mode: 'development', cloud_sync_enabled: true }), { status: 200 });
+      }
+      if (url.endsWith('/admin/revenue')) {
+        return new Response(JSON.stringify(SYNTHETIC_REVENUE), { status: 200 });
+      }
+      if (url.endsWith('/admin/shifts')) {
+        return new Response(JSON.stringify(SYNTHETIC_SHIFTS), { status: 200 });
+      }
+      if (url.endsWith('/admin/inventory/stock')) {
+        return new Response(JSON.stringify(SYNTHETIC_INVENTORY_STOCK), { status: 200 });
+      }
+      if (url.endsWith('/admin/push/devices')) {
+        return new Response(JSON.stringify({ status: 'registered', apns_configured: true, active_devices: 1 }), {
+          status: 200,
+        });
+      }
+      if (url.endsWith('/admin/push/test')) {
+        return new Response(JSON.stringify({ ok: true, apns_configured: true, sent: 1, failed: 0 }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ items: [], total: 0, limit: 25, offset: 0, sort: 'newest' }), { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    sessionStorage.setItem('brewpos.admin.access', ADMIN);
+    render(<AdminApp />);
+
+    const bell = await screen.findByRole('button', { name: 'Thông báo' });
+
+    act(() => {
+      window.dispatchEvent(new CustomEvent('brewpos:notify-permission', { detail: { status: 'granted' } }));
+      window.dispatchEvent(
+        new CustomEvent('brewpos:push-token', {
+          detail: { token: 'cd'.repeat(32), environment: 'sandbox', bundleId: 'com.gianghuy.brewpos.admin' },
+        }),
+      );
+    });
+
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        expect.stringContaining('/api/v1/admin/push/devices'),
+        expect.objectContaining({ method: 'POST' }),
+      ),
+    );
+
+    fireEvent.click(bell);
+    const sheet = await screen.findByRole('dialog', { name: 'Thông báo' });
+    expect(sheet).toHaveTextContent('Apple Push sẵn sàng');
+
+    const testButton = screen.getByRole('button', { name: 'Thử thông báo khóa màn hình (5s)' });
+    fireEvent.click(testButton);
+    expect(await screen.findByText('Đã gửi tới 1 thiết bị qua Apple Push.')).toBeVisible();
+
+    // Simulate tapping a remote push notification targeting shifts
+    act(() => {
+      window.dispatchEvent(new CustomEvent('brewpos:push-open', { detail: { target: 'shifts' } }));
+    });
     expect(await screen.findByRole('heading', { name: 'Ca chờ duyệt' })).toBeVisible();
   });
 });

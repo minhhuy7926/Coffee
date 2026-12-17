@@ -5,6 +5,45 @@ import WebKit
 
 private final class BrewPosNotifyHandler: NSObject, WKScriptMessageHandler {
     weak var webView: WKWebView?
+    private var observers: [NSObjectProtocol] = []
+
+    override init() {
+        super.init()
+        let center = NotificationCenter.default
+        observers.append(
+            center.addObserver(
+                forName: BrewPosPushCenter.tokenUpdatedNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                self?.emitCachedPushToken()
+            }
+        )
+        observers.append(
+            center.addObserver(
+                forName: BrewPosPushCenter.errorUpdatedNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                self?.emitCachedPushError()
+            }
+        )
+        observers.append(
+            center.addObserver(
+                forName: BrewPosPushCenter.openRequestedNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                self?.emitPendingOpenTarget()
+            }
+        )
+    }
+
+    deinit {
+        for observer in observers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+    }
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let body = message.body as? [String: Any],
@@ -16,6 +55,11 @@ private final class BrewPosNotifyHandler: NSObject, WKScriptMessageHandler {
         switch action {
         case "requestPermission":
             center.requestAuthorization(options: [.alert, .sound, .badge]) { [weak self] granted, _ in
+                if granted {
+                    DispatchQueue.main.async {
+                        UIApplication.shared.registerForRemoteNotifications()
+                    }
+                }
                 self?.emitPermission(granted ? "granted" : "denied")
             }
         case "checkPermission":
@@ -24,6 +68,9 @@ private final class BrewPosNotifyHandler: NSObject, WKScriptMessageHandler {
                 switch settings.authorizationStatus {
                 case .authorized, .provisional, .ephemeral:
                     status = "granted"
+                    DispatchQueue.main.async {
+                        UIApplication.shared.registerForRemoteNotifications()
+                    }
                 case .denied:
                     status = "denied"
                 case .notDetermined:
@@ -32,6 +79,7 @@ private final class BrewPosNotifyHandler: NSObject, WKScriptMessageHandler {
                     status = "default"
                 }
                 self?.emitPermission(status)
+                self?.replayCachedPushState()
             }
         case "notify":
             let rawId = (body["id"] as? String) ?? UUID().uuidString
@@ -66,9 +114,48 @@ private final class BrewPosNotifyHandler: NSObject, WKScriptMessageHandler {
     }
 
     private func emitPermission(_ status: String) {
+        let safe = status == "granted" || status == "denied" ? status : "default"
+        emitEvent("brewpos:notify-permission", payload: ["status": safe])
+    }
+
+    private func replayCachedPushState() {
+        emitCachedPushToken()
+        emitCachedPushError()
+        emitPendingOpenTarget()
+    }
+
+    private func emitCachedPushToken() {
+        let snapshot = BrewPosPushCenter.shared.snapshot()
+        guard let token = snapshot.token else { return }
+        emitEvent(
+            "brewpos:push-token",
+            payload: [
+                "token": token,
+                "environment": snapshot.environment,
+                "bundleId": snapshot.bundleId,
+            ]
+        )
+    }
+
+    private func emitCachedPushError() {
+        let snapshot = BrewPosPushCenter.shared.snapshot()
+        guard snapshot.token == nil, let message = snapshot.error else { return }
+        emitEvent("brewpos:push-error", payload: ["message": message])
+    }
+
+    private func emitPendingOpenTarget() {
+        guard let target = BrewPosPushCenter.shared.consumePendingTarget() else { return }
+        emitEvent("brewpos:push-open", payload: ["target": target])
+    }
+
+    private func emitEvent(_ name: String, payload: [String: Any]) {
+        guard JSONSerialization.isValidJSONObject(payload),
+              let data = try? JSONSerialization.data(withJSONObject: payload),
+              let jsonString = String(data: data, encoding: .utf8) else {
+            return
+        }
         DispatchQueue.main.async { [weak self] in
-            let safe = status == "granted" || status == "denied" ? status : "default"
-            let script = "window.dispatchEvent(new CustomEvent('brewpos:notify-permission',{detail:{status:'\(safe)'}}));"
+            let script = "window.dispatchEvent(new CustomEvent('\(name)',{detail:\(jsonString)}));"
             self?.webView?.evaluateJavaScript(script, completionHandler: nil)
         }
     }
