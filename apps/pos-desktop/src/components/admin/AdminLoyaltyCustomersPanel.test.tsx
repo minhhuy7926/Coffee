@@ -23,6 +23,7 @@ function setup(overrides: Partial<CloudCustomerService> = {}) {
     listCustomers: vi.fn(async () => [{ ...customer, balance: 30, entry_count: 2 }]),
     getCustomer: vi.fn(async () => detail),
     revealPhone: vi.fn(async () => phone),
+    updateCustomer: vi.fn(async (_id, displayName, rawPhone) => ({ ...customer, display_name: displayName, phone_masked: rawPhone.slice(0, 2) + '•• ••• ' + rawPhone.slice(-3) })),
     adjustPoints: vi.fn(async () => ({ status: 'adjusted' as const, balance: 35 })),
     ...overrides,
   };

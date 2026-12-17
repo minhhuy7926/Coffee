@@ -186,6 +186,9 @@ function MemberDetail({ service, id, onError, error, clearError, back }: Access 
 }) {
   const [detail, setDetail] = useState<LoyaltyCustomerDetail | null>(null);
   const [phone, setPhone] = useState('');
+  const [editing, setEditing] = useState(false);
+  const [editName, setEditName] = useState('');
+  const [editPhone, setEditPhone] = useState('');
   const [sign, setSign] = useState(1);
   const [amount, setAmount] = useState('');
   const [reason, setReason] = useState('');
@@ -220,6 +223,34 @@ function MemberDetail({ service, id, onError, error, clearError, back }: Access 
     clearError();
     try { setPhone(await service.revealPhone(id)); }
     catch (e) { onError(e); }
+    finally { setBusy(false); }
+  }
+
+  async function startEdit() {
+    if (!detail || busy) return;
+    setBusy(true);
+    clearError();
+    try {
+      setEditName(detail.customer.display_name || '');
+      setEditPhone(await service.revealPhone(id));
+      setEditing(true);
+    } catch (e) { onError(e); }
+    finally { setBusy(false); }
+  }
+
+  async function saveEdit(event: FormEvent) {
+    event.preventDefault();
+    if (busy || !/^0[35789]\d{8}$/.test(editPhone)) return;
+    setBusy(true);
+    clearError();
+    try {
+      const customer = await service.updateCustomer(id, editName.normalize('NFC').trim(), editPhone);
+      setDetail(previous => previous ? { ...previous, customer } : previous);
+      setPhone('');
+      setEditPhone('');
+      setEditing(false);
+      setNotice('Đã cập nhật thông tin khách.');
+    } catch (e) { onError(e); }
     finally { setBusy(false); }
   }
 
@@ -278,10 +309,19 @@ function MemberDetail({ service, id, onError, error, clearError, back }: Access 
         <h2>{detail.customer.display_name || 'Chưa đặt tên'}</h2>
         <div className="dadmin-inline-actions">
           <span>{phone || detail.customer.phone_masked}</span>
+          <Button disabled={busy} variant="outline" onClick={() => void startEdit()}>Sửa thông tin</Button>
           <Button disabled={busy} variant="outline" leadingIcon={phone ? <EyeOff size={18} /> : <Eye size={18} />}
             onClick={() => void reveal()}>{phone ? 'Ẩn SĐT' : 'Hiện SĐT'}</Button>
         </div>
       </div>
+      {editing && <form className="members-edit" onSubmit={e => void saveEdit(e)}>
+        <Input label="Tên khách" value={editName} maxLength={60} disabled={busy}
+          onChange={e => setEditName(e.target.value)} />
+        <Input label="Số điện thoại" value={editPhone} inputMode="tel" autoComplete="off" required
+          maxLength={10} disabled={busy} onChange={e => setEditPhone(e.target.value)} />
+        <Button type="submit" disabled={busy || !/^0[35789]\d{8}$/.test(editPhone)}>Lưu thông tin</Button>
+        <Button variant="ghost" disabled={busy} onClick={() => { setEditing(false); setEditPhone(''); }}>Hủy</Button>
+      </form>}
       <form className="members-adjust" onSubmit={review}>
         <div role="group" aria-label="Loại điều chỉnh">
           {[1, -1].map(s => <Button key={s} variant={sign === s ? 'primary' : 'outline'}

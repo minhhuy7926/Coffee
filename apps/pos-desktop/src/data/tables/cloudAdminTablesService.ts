@@ -125,6 +125,7 @@ export interface CloudCustomerService extends Pick<CloudAdminTablesService, 'ava
   listCustomers(query: string): Promise<LoyaltyCustomerRow[]>;
   getCustomer(customerId: string): Promise<LoyaltyCustomerDetail>;
   revealPhone(customerId: string): Promise<string>;
+  updateCustomer(customerId: string, displayName: string, phone: string): Promise<LoyaltyMember>;
   adjustPoints(input: LoyaltyAdjustment): Promise<{ status: 'adjusted' | 'duplicate'; balance: number }>;
 }
 
@@ -161,6 +162,7 @@ export const tauriCloudAdminTablesService: CloudAdminTablesService & CloudCustom
   listCustomers: (query) => call<LoyaltyCustomerRow[]>('cloud_admin_list_loyalty_customers', { query }),
   getCustomer: (customerId) => call<LoyaltyCustomerDetail>('cloud_admin_get_loyalty_customer', { customerId }),
   revealPhone: (customerId) => call<string>('cloud_admin_reveal_loyalty_phone', { customerId }),
+  updateCustomer: (customerId, displayName, phone) => call<LoyaltyMember>('cloud_admin_update_loyalty_customer', { customerId, displayName, phone }),
   quickPurchase: (input) => call<{ status: string; range: string | null }>('cloud_admin_quick_purchase', { input }),
   adjustPoints: (input) => call<{ status: 'adjusted' | 'duplicate'; balance: number }>('cloud_admin_adjust_loyalty_points', { input }),
   getLoyaltyRule: () => call<CloudLoyaltyRuleDto | null>('cloud_admin_get_loyalty_rule'),

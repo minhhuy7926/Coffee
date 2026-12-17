@@ -101,6 +101,7 @@ const routes: Route[] = [
   { method: "POST", pattern: /^\/api\/v1\/admin\/loyalty\/rules$/, role: "ADMIN", handler: postRules },
   { method: "GET", pattern: /^\/api\/v1\/admin\/loyalty\/customers$/, role: "ADMIN", handler: listCustomers },
   { method: "GET", pattern: /^\/api\/v1\/admin\/loyalty\/customers\/([A-Za-z0-9_-]{8,64})$/, role: "ADMIN", handler: customerDetail },
+  { method: "POST", pattern: /^\/api\/v1\/admin\/loyalty\/customers\/([A-Za-z0-9_-]{8,64})$/, role: "ADMIN", handler: updateCustomer },
   { method: "POST", pattern: /^\/api\/v1\/admin\/loyalty\/customers\/([A-Za-z0-9_-]{8,64})\/reveal$/, role: "ADMIN", handler: revealPhone },
   { method: "POST", pattern: /^\/api\/v1\/admin\/loyalty\/adjustments$/, role: "ADMIN", handler: adjustPoints },
   { method: "GET", pattern: /^\/api\/v1\/devices\/self\/loyalty\/rules$/, role: "DEVICE", handler: (_r, db) => getRules(db) },
@@ -249,6 +250,27 @@ async function revealPhone(_request: Request, db: D1Database, principal: Princip
   await db.prepare("INSERT INTO loyalty_audit (audit_id, actor_principal, action, customer_id) VALUES (?1, ?2, 'PHONE_REVEALED', ?3)")
     .bind(crypto.randomUUID(), principal.principal_id, customerId).run();
   return json({ phone: `0${customer.phone_e164.slice(3)}` });
+}
+
+async function updateCustomer(request: Request, db: D1Database, principal: Principal, customerId?: string): Promise<Response> {
+  const body = await readBody(request, 1024);
+  const name = typeof body?.display_name === "string" ? body.display_name.normalize("NFC").trim() : "";
+  const phone = normalizePhone(body?.phone);
+  if (!customerId || !body || name.length > 60 || !phone) {
+    return error("INVALID_INPUT", "Enter a valid name and phone number", 400);
+  }
+  const existing = await db.prepare("SELECT customer_id FROM loyalty_customers WHERE customer_id = ?1")
+    .bind(customerId).first();
+  if (!existing) return error("NOT_FOUND", "Customer not found", 404);
+  const duplicate = await db.prepare("SELECT customer_id FROM loyalty_customers WHERE phone_e164 = ?1 AND customer_id != ?2")
+    .bind(phone, customerId).first();
+  if (duplicate) return error("PHONE_IN_USE", "Phone belongs to another customer", 409);
+  const result = await db.prepare("UPDATE loyalty_customers SET display_name = ?2, phone_e164 = ?3 WHERE customer_id = ?1")
+    .bind(customerId, name || null, phone).run();
+  if ((result.meta.changes ?? 0) !== 1) return error("NOT_FOUND", "Customer not found", 404);
+  await db.prepare("INSERT INTO loyalty_audit (audit_id, actor_principal, action, customer_id) VALUES (?1, ?2, 'CUSTOMER_UPDATED', ?3)")
+    .bind(crypto.randomUUID(), principal.principal_id, customerId).run();
+  return json({ customer: { customer_id: customerId, display_name: name || null, phone_masked: maskPhone(phone) } });
 }
 
 async function adjustPoints(request: Request, db: D1Database, principal: Principal): Promise<Response> {

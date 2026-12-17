@@ -207,6 +207,7 @@ pub fn map_cloud_error(status: u16, body: &Value, on_tables: bool) -> CloudAdmin
         (400, "REASON_REQUIRED") => err("INVALID_INPUT", "Nhập lý do từ 5 đến 200 ký tự."),
         (400, "INVALID_INPUT") => err("INVALID_INPUT", "Kiểm tra lại thông tin đã nhập."),
         (404, "NOT_FOUND") => err("NOT_FOUND", "Không tìm thấy khách. Hãy tải lại danh sách."),
+        (409, "PHONE_IN_USE") => err("INVALID_INPUT", "Số điện thoại này đã thuộc khách khác."),
         (502, "SHEET_WRITE_FAILED") => err("SERVER", "Chưa ghi được vào Sheet. Kiểm tra quyền sửa Sheet và kiểm tra dòng mới trước khi thử lại."),
         (503, "GOOGLE_SHEETS_NOT_CONNECTED") => err("SERVER", "Cloud chưa kết nối Google Sheet để ghi khoản mua."),
         (409, "IDEMPOTENCY_KEY_CONFLICT") => err(
@@ -707,6 +708,23 @@ impl CloudAdminSessions {
             })
             .map(str::to_owned)
             .ok_or_else(customer_error)
+    }
+
+    pub async fn update_loyalty_customer(
+        &self, manager: &StorageManager, local: &str, id: &str,
+        display_name: &str, phone: &str,
+    ) -> Result<Member, CloudAdminError> {
+        if !valid_id(id, 64) || display_name.trim().chars().count() > 60
+            || phone.len() != 10 || !phone.starts_with('0') || !phone.bytes().all(|c| c.is_ascii_digit()) {
+            return Err(err("INVALID_INPUT", "Kiểm tra tên và số điện thoại khách."));
+        }
+        let body = self.call_tables(manager, local, |http, base| {
+            http.post(format!("{base}/api/v1/admin/loyalty/customers/{id}"))
+                .json(&json!({"display_name": display_name.trim(), "phone": phone}))
+        }).await?;
+        let member: Member = serde_json::from_value(body["customer"].clone()).map_err(|_| customer_error())?;
+        check_member(&member)?;
+        Ok(member)
     }
 
     pub async fn quick_purchase(
