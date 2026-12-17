@@ -74,17 +74,31 @@ export function AdminExpensesPanel({
   const [quickBusy, setQuickBusy] = useState(false);
   const [quickError, setQuickError] = useState('');
   const [quickNotice, setQuickNotice] = useState('');
+  const quickIdempotencyRef = useRef<{ signature: string; key: string } | null>(null);
   const quickParsed = parseQuickPurchase(quickText);
 
   async function quickSave(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!quickParsed || quickBusy) return;
+    const signature = JSON.stringify({
+      tab: quickTab,
+      itemName: quickParsed.itemName,
+      quantity: quickParsed.quantity,
+      unit: quickParsed.unit,
+      amountVnd: quickParsed.amountVnd,
+      note: quickNote.trim(),
+    });
+    if (!quickIdempotencyRef.current || quickIdempotencyRef.current.signature !== signature) {
+      quickIdempotencyRef.current = { signature, key: crypto.randomUUID() };
+    }
     setQuickBusy(true);
     setQuickError('');
     setQuickNotice('');
     try {
       await tauriCloudAdminTablesService.quickPurchase({ tab: quickTab, item_name: quickParsed.itemName,
-        quantity: quickParsed.quantity, unit: quickParsed.unit, amount_vnd: quickParsed.amountVnd, note: quickNote.trim() });
+        quantity: quickParsed.quantity, unit: quickParsed.unit, amount_vnd: quickParsed.amountVnd, note: quickNote.trim(),
+        idempotency_key: quickIdempotencyRef.current.key });
+      quickIdempotencyRef.current = null;
       const next = [{
         id: `sheet-${Date.now()}`,
         date: new Date().toISOString().slice(0, 10),

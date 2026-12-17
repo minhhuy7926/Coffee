@@ -65,6 +65,7 @@ export interface QuickPurchaseInput {
   unit: string;
   amount_vnd: number;
   note: string;
+  idempotency_key?: string;
 }
 
 /** Loyalty rule on the Cloud (same fields and ranges as the Worker's admin rules API). */
