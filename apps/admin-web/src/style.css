@@ -2,6 +2,7 @@
 html, body { overflow-x: clip; }
 body { margin: 0; min-width: 320px; background: var(--color-bg-canvas); color: var(--color-text-primary); font-family: var(--font-sans); line-height: var(--line-height-normal); }
 button, input { font: inherit; }
+input::-ms-reveal, input::-ms-clear { display: none; }
 button { touch-action: manipulation; cursor: pointer; }
 
 /* === BREWPOS ADMIN LOGIN (MILK-TEA CANVAS / WARM SURFACE / BLACK ACTION / BRASS ACCENT) === */
@@ -361,8 +362,11 @@ html.is-login-canvas body {
 .admin-stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-5); }
 .admin-toolbar-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-3); }
 .admin-toolbar-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); margin-left: auto; }
-.admin-inline-search { display: grid; gap: var(--space-1); min-width: 220px; flex: 1 1 240px; max-width: 340px; font-size: var(--font-size-sm); font-weight: var(--font-weight-semibold); }
-.admin-inline-search input { width: 100%; min-height: var(--size-touch-min); padding: 0 var(--space-3); border: 1px solid var(--color-border-default); border-radius: var(--radius-sm); background: var(--color-bg-surface); color: var(--color-text-primary); }
+.admin-inline-search { position: relative; display: flex; align-items: center; min-width: 220px; flex: 1 1 240px; max-width: 340px; font-size: var(--font-size-sm); font-weight: var(--font-weight-semibold); color: var(--color-text-muted); }
+.admin-inline-search svg { position: absolute; left: var(--space-3); pointer-events: none; }
+.admin-inline-search input { width: 100%; min-height: var(--size-touch-min); padding: 0 var(--space-3) 0 var(--space-9); border: 1px solid var(--color-border-default); border-radius: var(--radius-sm); background: var(--color-bg-surface); color: var(--color-text-primary); }
+.admin-toolbar-row .admin-primary-button,
+.admin-quick-purchase-form .admin-primary-button { width: auto; margin-top: 0; }
 .admin-kpi-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); }
 .admin-kpi-card { min-width: 0; min-height: 112px; display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-2); padding: var(--space-4); border: 1px solid var(--color-border-subtle); border-radius: var(--radius-md); background: var(--color-bg-surface); color: var(--color-text-primary); text-align: left; transition: border-color var(--duration-fast) var(--ease-standard), background-color var(--duration-fast) var(--ease-standard), transform var(--duration-fast) var(--ease-standard); }
 .admin-kpi-card:hover { border-color: var(--color-primary-border); background: var(--color-bg-hover); }
@@ -424,10 +428,11 @@ html.is-login-canvas body {
 .admin-menu-table td:first-child { display: grid; gap: var(--space-1); }
 .admin-menu-table code { color: var(--color-text-muted); font-family: var(--font-mono); font-size: var(--font-size-xs); overflow-wrap: anywhere; }
 .admin-menu-table td:nth-child(2) { font-variant-numeric: tabular-nums; }
-.admin-state-active, .admin-state-hidden, .admin-state-warning { display: inline-block; padding: var(--space-1) var(--space-2); border-radius: var(--radius-xs); font-size: var(--font-size-xs); font-weight: var(--font-weight-semibold); line-height: var(--line-height-snug); white-space: nowrap; }
+.admin-state-active, .admin-state-hidden, .admin-state-warning, .admin-state-danger { display: inline-block; padding: var(--space-1) var(--space-2); border-radius: var(--radius-xs); font-size: var(--font-size-xs); font-weight: var(--font-weight-semibold); line-height: var(--line-height-snug); white-space: nowrap; }
 .admin-state-active { color: var(--color-success); background: var(--color-success-bg); border: 1px solid var(--color-success-border); }
 .admin-state-hidden { color: var(--color-text-secondary); background: var(--color-bg-subtle); border: 1px solid var(--color-border-subtle); }
 .admin-state-warning { color: var(--color-warning); background: var(--color-warning-bg); border: 1px solid var(--color-warning-border); }
+.admin-state-danger { color: var(--color-danger); background: var(--color-danger-bg); border: 1px solid var(--color-danger-border); }
 .admin-col-num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .admin-table-action { min-width: var(--size-touch-min); min-height: var(--size-touch-min); padding: 0 var(--space-2); border: 1px solid var(--color-border-default); border-radius: var(--radius-sm); color: var(--color-primary-active); background: var(--color-bg-surface); }
 .admin-table-action:hover { background: var(--color-primary-subtle); }
@@ -1647,5 +1652,84 @@ button.admin-ios-row:active {
   .admin-mobile-tabbar__item,
   .admin-mobile-tabbar__item::before {
     transition-duration: 0ms;
+  }
+}
+
+.admin-shift-note-preview {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-text-secondary);
+}
+
+.loyalty-edit-form {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border-subtle);
+  background: var(--color-bg-subtle);
+}
+
+.admin-quick-purchase-form {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.admin-quick-purchase-form__wide {
+  grid-column: 1 / -1;
+}
+
+.admin-stock-row {
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.admin-stock-row__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-left: auto;
+}
+
+.admin-stock-action-btn {
+  width: auto;
+  min-width: var(--size-touch-min);
+  min-height: var(--size-touch-min);
+  margin-top: 0;
+  padding: 0 var(--space-3);
+}
+
+.admin-guide-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-4);
+}
+
+.admin-guide-card {
+  display: grid;
+  gap: var(--space-2);
+  align-content: start;
+}
+
+.admin-guide-card__body {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
+  line-height: var(--line-height-normal);
+}
+
+@media (max-width: 760px) {
+  .admin-guide-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .admin-stock-row__actions {
+    width: 100%;
+    margin-left: 0;
+  }
+  .admin-stock-action-btn {
+    flex: 1 1 0;
   }
 }

@@ -48,6 +48,29 @@ function signedMoney(value: number) {
   return (value > 0 ? '+' : '') + money(value).replace('-', '−');
 }
 
+function varianceSummary(value: number | null | undefined, emptyLabel = 'Chờ nhận ca'): string {
+  if (value === null || value === undefined) return emptyLabel;
+  if (value === 0) return 'Khớp';
+  return `${value > 0 ? 'Thừa' : 'Thiếu'} ${signedMoney(value)}`;
+}
+
+function handoverParticipantText(shift: AdminShiftSummary): string | null {
+  const lastHandover = shift.handovers.at(-1);
+  if (lastHandover) {
+    const from = lastHandover.from_staff_name_snapshot || shift.opened_by_name_snapshot || 'Ca trước';
+    const to = lastHandover.to_staff_name_snapshot || 'Nhân viên';
+    return `${from} → ${to}`;
+  }
+  if (shift.status === 'SHIFT_CLOSED') {
+    const closedBy = shift.closed_by_name_snapshot || shift.current_staff_name_snapshot || shift.opened_by_name_snapshot;
+    if (shift.next_cashier) {
+      return `${closedBy || 'Ca trước'} → ${shift.next_cashier}`;
+    }
+    return closedBy || null;
+  }
+  return null;
+}
+
 function renderShiftRow(shift: AdminShiftSummary, onSelect: (shift: AdminShiftSummary) => void) {
   const variance = shift.closing_variance_vnd ?? shift.opening_variance_vnd;
   const staff =
@@ -59,6 +82,8 @@ function renderShiftRow(shift: AdminShiftSummary, onSelect: (shift: AdminShiftSu
     shift.planned_start_hm && shift.planned_end_hm
       ? `${shift.planned_start_hm}–${shift.planned_end_hm}${shift.crosses_midnight ? ' (qua đêm)' : ''}`
       : formatDateTimeVn(shift.opened_at);
+  const handover = handoverParticipantText(shift);
+  const notePreview = shift.closing_note || shift.handovers.at(-1)?.note || shift.opening_note || '';
   return (
     <button
       key={shift.shift_id}
@@ -90,17 +115,20 @@ function renderShiftRow(shift: AdminShiftSummary, onSelect: (shift: AdminShiftSu
           </span>
         </span>
         <span className="admin-ios-row__sub admin-ios-row__sub--block">
-          <span>{staff}</span>
+          <span>Trực: {staff} · {schedule}</span>
           <span className="tabular-nums">
-            {schedule} · Quỹ {money(shift.opening_float_vnd)}
+            Đầu ca {money(shift.opening_float_vnd)} · Cuối ca{' '}
+            {shift.counted_cash_vnd === null ? 'Chưa chốt' : money(shift.counted_cash_vnd)}
           </span>
+          {handover && <span>Bàn giao: {handover}</span>}
+          {notePreview && <span className="admin-shift-note-preview">Ghi chú: {notePreview}</span>}
         </span>
       </span>
       <span className="admin-ios-row__aside">
         <strong className={`tabular-nums ${variance < 0 ? 'admin-text-danger' : variance > 0 ? 'admin-text-warning' : ''}`}>
           {shift.closing_variance_vnd !== null && shift.opening_variance_vnd !== 0
-            ? <>Đầu {signedMoney(shift.opening_variance_vnd)}<br />Cuối {signedMoney(shift.closing_variance_vnd)}</>
-            : variance === 0 ? 'Khớp két' : signedMoney(variance)}
+            ? <>Đầu {signedMoney(shift.opening_variance_vnd)}<br />Cuối {varianceSummary(shift.closing_variance_vnd, 'Chưa chốt')}</>
+            : varianceSummary(variance, 'Chưa chốt')}
         </strong>
         <span className="admin-ios-row__chevron">
           <span>Xem</span>
@@ -536,7 +564,7 @@ function ShiftDetails({ selected, onClose, onApproved, onReload, demoMode }: Shi
               </dd>
             </div>
             <div>
-              <dt>Kỳ vọng / Thực đếm</dt>
+              <dt>Tiền dự kiến / Thực đếm</dt>
               <dd className="tabular-nums">
                 {money(selected.expected_cash_vnd)} /{' '}
                 {selected.counted_cash_vnd === null ? 'Chưa chốt' : money(selected.counted_cash_vnd)}
@@ -548,8 +576,28 @@ function ShiftDetails({ selected, onClose, onApproved, onReload, demoMode }: Shi
             </div>
             {selected.status === 'SHIFT_CLOSED' && (
               <>
-                <div><dt>Lệch khi chốt</dt><dd>{selected.closing_variance_vnd == null ? '—' : signedMoney(selected.closing_variance_vnd)}</dd></div>
-                <div><dt>Chênh lệch bàn giao</dt><dd>{selected.handover_difference_vnd == null ? 'Chờ dữ liệu ca sau' : signedMoney(selected.handover_difference_vnd)}</dd></div>
+                <div>
+                  <dt>Thực bàn giao</dt>
+                  <dd className="tabular-nums">
+                    {selected.counted_cash_vnd !== null && selected.handover_withdrawn_vnd != null
+                      ? money(Math.max(0, selected.counted_cash_vnd - selected.handover_withdrawn_vnd))
+                      : selected.next_opening_vnd != null
+                        ? money(selected.next_opening_vnd)
+                        : 'Chờ nhận ca'}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Lệch chốt ca</dt>
+                  <dd className="tabular-nums">{varianceSummary(selected.closing_variance_vnd, '—')}</dd>
+                </div>
+                <div>
+                  <dt>Lệch bàn giao</dt>
+                  <dd className="tabular-nums">{varianceSummary(selected.handover_difference_vnd, 'Chờ nhận ca')}</dd>
+                </div>
+                <div>
+                  <dt>Người bàn giao</dt>
+                  <dd>{handoverParticipantText(selected) || '—'}</dd>
+                </div>
                 {selected.next_opened_at && (
                   <div><dt>Ca nhận bàn giao</dt><dd>
                     {selected.next_cashier || '—'} · {formatDateTimeVn(selected.next_opened_at)}
@@ -567,7 +615,7 @@ function ShiftDetails({ selected, onClose, onApproved, onReload, demoMode }: Shi
             )}
             {selected.closing_note && (
               <div>
-                <dt>Ghi chú bàn giao khi chốt ca</dt>
+                <dt>Ghi chú bàn giao</dt>
                 <dd>{selected.closing_note}</dd>
               </div>
             )}

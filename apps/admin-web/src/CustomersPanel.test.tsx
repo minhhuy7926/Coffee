@@ -9,6 +9,7 @@ const search = vi.fn();
 const loadCustomer = vi.fn();
 const reveal = vi.fn();
 const adjust = vi.fn();
+const updateCustomer = vi.fn();
 vi.mock('./api', () => ({
   loadLoyaltyRules: (...args: unknown[]) => loadRules(...args),
   saveLoyaltyRules: (...args: unknown[]) => saveRules(...args),
@@ -16,6 +17,7 @@ vi.mock('./api', () => ({
   loadLoyaltyCustomer: (...args: unknown[]) => loadCustomer(...args),
   revealLoyaltyPhone: (...args: unknown[]) => reveal(...args),
   adjustLoyaltyPoints: (...args: unknown[]) => adjust(...args),
+  updateLoyaltyCustomer: (...args: unknown[]) => updateCustomer(...args),
 }));
 
 const rule = { rule_version: 1, earn_unit_vnd: 10000, point_value_vnd: 500, min_redeem_points: 20,
@@ -35,6 +37,11 @@ beforeEach(() => {
   loadCustomer.mockResolvedValue(detail);
   reveal.mockResolvedValue('0912345123');
   adjust.mockResolvedValue(29);
+  updateCustomer.mockResolvedValue({
+    customer_id: 'cust-lan-0001',
+    display_name: 'Lan Anh',
+    phone_masked: '09•• ••• 888',
+  });
 });
 
 it('shows a clear "not enabled" state and saves the approved rule only on demand', async () => {
@@ -119,4 +126,31 @@ it('shows the network error instead of an empty list', async () => {
   render(<CustomersPanel />);
   expect(await screen.findByRole('alert')).toHaveTextContent('Không tìm được khách hàng');
   expect(screen.queryByText(/Chưa có khách tích điểm/)).not.toBeInTheDocument();
+});
+
+it('edits customer name and phone, handles duplicate phone conflict while keeping input', async () => {
+  updateCustomer.mockRejectedValueOnce(new Error('Số điện thoại này đã thuộc về một khách hàng khác.'));
+  render(<CustomersPanel />);
+  const row = (await screen.findByText('Lan')).closest('tr') as HTMLElement;
+  fireEvent.click(within(row).getByRole('button', { name: 'Xem lịch sử' }));
+  await screen.findByText('Lịch sử điểm');
+
+  fireEvent.click(screen.getByRole('button', { name: /Sửa thông tin/ }));
+  const nameInput = await screen.findByLabelText('Tên khách hàng');
+  const phoneInput = screen.getByLabelText('Số điện thoại');
+  await waitFor(() => expect(phoneInput).toHaveValue('0912345123'));
+
+  fireEvent.change(nameInput, { target: { value: 'Lan Anh' } });
+  fireEvent.change(phoneInput, { target: { value: '0987654888' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Lưu thay đổi' }));
+
+  expect(await screen.findByText('Số điện thoại này đã thuộc về một khách hàng khác.')).toBeVisible();
+  expect(phoneInput).toHaveValue('0987654888');
+
+  fireEvent.click(screen.getByRole('button', { name: 'Lưu thay đổi' }));
+  await waitFor(() =>
+    expect(updateCustomer).toHaveBeenLastCalledWith('cust-lan-0001', 'Lan Anh', '0987654888'),
+  );
+  expect(await screen.findByText('Đã cập nhật thông tin khách hàng.')).toBeVisible();
+  expect(screen.getByRole('dialog')).toHaveTextContent('Lan Anh');
 });

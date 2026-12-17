@@ -8,10 +8,12 @@ import {
   Ellipsis,
   Eye,
   EyeOff,
+  HelpCircle,
   KeyRound,
   Loader2,
   Lock,
   LogOut,
+  Package,
   ReceiptText,
   RefreshCw,
   ShieldCheck,
@@ -19,10 +21,23 @@ import {
   UserRound,
   Wallet,
 } from 'lucide-react';
-import { changeAdminPassword, clearSessionToken, configureAdminLogin, loginAdmin, logoutAdmin, readSessionToken, saveSessionToken, verifyAdminToken, type AdminConfig } from './api';
+import {
+  changeAdminPassword,
+  clearSessionToken,
+  configureAdminLogin,
+  loginAdmin,
+  logoutAdmin,
+  readSessionToken,
+  saveSessionToken,
+  subscribeSessionExpired,
+  verifyAdminToken,
+  type AdminConfig,
+} from './api';
 import { BottomSheet } from './components/BottomSheet';
 import { BrewPosLogo } from './components/BrewPosLogo';
 import { CostsAndProfitPanel } from './CostsAndProfitPanel';
+import { GuidePanel } from './GuidePanel';
+import { IngredientsPanel } from './IngredientsPanel';
 import { MenuManager } from './MenuManager';
 import type { Range } from './overviewData';
 import { OrderHistory } from './OrderHistory';
@@ -40,7 +55,9 @@ const NAV: readonly { id: Section; label: string; icon: typeof BarChart3 }[] = [
   { id: 'menu', label: 'Thực đơn', icon: BookOpen },
   { id: 'customers', label: 'Khách hàng', icon: Star },
   { id: 'costs', label: 'Chi phí & Báo cáo', icon: Wallet },
+  { id: 'inventory', label: 'Kho nguyên liệu', icon: Package },
   { id: 'sync', label: 'Đồng bộ', icon: RefreshCw },
+  { id: 'guide', label: 'Hướng dẫn', icon: HelpCircle },
 ];
 
 function readDemoAdminSection(): Section | null {
@@ -53,7 +70,9 @@ function readDemoAdminSection(): Section | null {
     param === 'menu' ||
     param === 'customers' ||
     param === 'costs' ||
-    param === 'sync'
+    param === 'inventory' ||
+    param === 'sync' ||
+    param === 'guide'
   ) {
     return param;
   }
@@ -79,8 +98,10 @@ interface LoginFieldErrors {
 }
 
 function Login({
+  initialNotice = '',
   onAuthorized,
 }: {
+  initialNotice?: string;
   onAuthorized: (token: string, config: AdminConfig, usedAccessCode: boolean) => void;
 }) {
   const [useAccessCode, setUseAccessCode] = useState(false);
@@ -89,9 +110,13 @@ function Login({
   const [code, setCode] = useState('');
   const [showSecret, setShowSecret] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState(initialNotice);
   const [fieldErrors, setFieldErrors] = useState<LoginFieldErrors>({});
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (initialNotice) setError(initialNotice);
+  }, [initialNotice]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -741,7 +766,7 @@ function ChangeCloudPasswordSheet({
     <BottomSheet
       open={open}
       title="Đổi mật khẩu Cloud"
-      subtitle="Chỉ đổi mật khẩu đăng nhập Cloud trên iPhone."
+      subtitle="Áp dụng cho đăng nhập Cloud trên Web và iPhone."
       onClose={onClose}
     >
       {changed ? (
@@ -901,6 +926,7 @@ export function AdminApp() {
   const [cloudSetupOpen, setCloudSetupOpen] = useState(false);
   const [passwordChangeOpen, setPasswordChangeOpen] = useState(false);
   const [configuredCloudUsername, setConfiguredCloudUsername] = useState<string | null>(null);
+  const [sessionNotice, setSessionNotice] = useState('');
 
   useEffect(() => {
     const isLogin = sessionState === 'signed_out';
@@ -928,15 +954,30 @@ export function AdminApp() {
           setSessionState('signed_in');
         }
       })
-      .catch(() => {
+      .catch((failure) => {
         if (active) {
           clearSessionToken();
+          setSessionNotice(failure instanceof Error ? failure.message : 'Phiên quản trị đã hết hạn. Vui lòng đăng nhập lại.');
           setSessionState('signed_out');
         }
       });
     return () => {
       active = false;
     };
+  }, [isDemoMode]);
+
+  useEffect(() => {
+    if (isDemoMode) return undefined;
+    return subscribeSessionExpired((message) => {
+      setConfig(null);
+      setMoreSheetOpen(false);
+      setCloudSetupOpen(false);
+      setPasswordChangeOpen(false);
+      setSignedInWithAccessCode(false);
+      setConfiguredCloudUsername(null);
+      setSessionNotice(message);
+      setSessionState('signed_out');
+    });
   }, [isDemoMode]);
 
   function logout() {
@@ -950,6 +991,7 @@ export function AdminApp() {
     setSignedInWithAccessCode(false);
     setSetupBannerDismissed(false);
     setConfiguredCloudUsername(null);
+    setSessionNotice('');
   }
 
   if (sessionState === 'checking') {
@@ -962,11 +1004,13 @@ export function AdminApp() {
   if (sessionState === 'signed_out') {
     return (
       <Login
+        initialNotice={sessionNotice}
         onAuthorized={(_token, loaded, usedAccessCode) => {
           setConfig(loaded);
           setSignedInWithAccessCode(usedAccessCode);
           setSetupBannerDismissed(false);
           setConfiguredCloudUsername(null);
+          setSessionNotice('');
           setSessionState('signed_in');
         }}
       />
@@ -978,7 +1022,14 @@ export function AdminApp() {
     label: 'Tổng quan',
     icon: BarChart3,
   };
-  const isMoreSectionActive = moreSheetOpen || section === 'customers' || section === 'costs' || section === 'sync';
+  const showFirstTimeCloudSetup = !isDemoMode && signedInWithAccessCode && !configuredCloudUsername;
+  const isMoreSectionActive =
+    moreSheetOpen ||
+    section === 'customers' ||
+    section === 'costs' ||
+    section === 'inventory' ||
+    section === 'sync' ||
+    section === 'guide';
 
   return (
     <div className="admin-shell">
@@ -1009,22 +1060,25 @@ export function AdminApp() {
             <ShieldCheck size={17} strokeWidth={1.75} aria-hidden="true" />
             <span>{isDemoMode ? 'Chế độ dữ liệu mẫu' : 'Phiên Cloud hợp lệ'}</span>
           </div>
-          <button
-            type="button"
-            className="admin-sidebar-setup-btn"
-            onClick={() => setCloudSetupOpen(true)}
-          >
-            <KeyRound size={15} strokeWidth={1.75} aria-hidden="true" />
-            <span>Tài khoản Cloud</span>
-          </button>
-          <button
-            type="button"
-            className="admin-sidebar-setup-btn"
-            onClick={() => setPasswordChangeOpen(true)}
-          >
-            <KeyRound size={15} strokeWidth={1.75} aria-hidden="true" />
-            <span>Đổi mật khẩu Cloud</span>
-          </button>
+          {showFirstTimeCloudSetup ? (
+            <button
+              type="button"
+              className="admin-sidebar-setup-btn"
+              onClick={() => setCloudSetupOpen(true)}
+            >
+              <KeyRound size={15} strokeWidth={1.75} aria-hidden="true" />
+              <span>Thiết lập tài khoản Cloud</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="admin-sidebar-setup-btn"
+              onClick={() => setPasswordChangeOpen(true)}
+            >
+              <KeyRound size={15} strokeWidth={1.75} aria-hidden="true" />
+              <span>Đổi mật khẩu Cloud</span>
+            </button>
+          )}
         </div>
       </aside>
       <div className="admin-workspace">
@@ -1093,7 +1147,9 @@ export function AdminApp() {
           {section === 'menu' && <MenuManager demoMode={isDemoMode} />}
           {section === 'customers' && <CustomersPanel demoMode={isDemoMode} />}
           {section === 'costs' && <CostsAndProfitPanel demoMode={isDemoMode} />}
+          {section === 'inventory' && <IngredientsPanel demoMode={isDemoMode} />}
           {section === 'sync' && <RevenueDashboard mode="sync" demoMode={isDemoMode} />}
+          {section === 'guide' && <GuidePanel />}
         </main>
       </div>
 
@@ -1145,7 +1201,9 @@ export function AdminApp() {
             {([
               { id: 'customers', label: 'Khách hàng', icon: Star },
               { id: 'costs', label: 'Chi phí & Báo cáo', icon: Wallet },
+              { id: 'inventory', label: 'Kho nguyên liệu', icon: Package },
               { id: 'sync', label: 'Đồng bộ', icon: RefreshCw },
+              { id: 'guide', label: 'Hướng dẫn', icon: HelpCircle },
             ] as const).map(({ id, label, icon: Icon }) => (
               <button
                 key={id}
@@ -1161,31 +1219,32 @@ export function AdminApp() {
               </button>
             ))}
           </div>
-          <button
-            type="button"
-            className="admin-account-sheet__setup"
-            onClick={() => {
-              setMoreSheetOpen(false);
-              setPasswordChangeOpen(true);
-            }}
-          >
-            <KeyRound size={17} strokeWidth={1.75} aria-hidden="true" />
-            <span>Đổi mật khẩu Cloud</span>
-          </button>
-          <button
-            type="button"
-            className="admin-account-sheet__setup"
-            onClick={() => {
-              setMoreSheetOpen(false);
-              setCloudSetupOpen(true);
-            }}
-          >
-            <KeyRound size={17} strokeWidth={1.75} aria-hidden="true" />
-            <span>Thiết lập tài khoản Cloud</span>
-            {signedInWithAccessCode && !configuredCloudUsername && (
+          {showFirstTimeCloudSetup ? (
+            <button
+              type="button"
+              className="admin-account-sheet__setup"
+              onClick={() => {
+                setMoreSheetOpen(false);
+                setCloudSetupOpen(true);
+              }}
+            >
+              <KeyRound size={17} strokeWidth={1.75} aria-hidden="true" />
+              <span>Thiết lập tài khoản Cloud</span>
               <span className="admin-account-sheet__badge">Khuyên dùng</span>
-            )}
-          </button>
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="admin-account-sheet__setup"
+              onClick={() => {
+                setMoreSheetOpen(false);
+                setPasswordChangeOpen(true);
+              }}
+            >
+              <KeyRound size={17} strokeWidth={1.75} aria-hidden="true" />
+              <span>Đổi mật khẩu Cloud</span>
+            </button>
+          )}
           <button
             type="button"
             className="admin-account-sheet__logout"

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { AlertTriangle, Eye, RefreshCw, Search, Settings2, Star, UserRound } from 'lucide-react';
+import { AlertTriangle, Eye, Pencil, RefreshCw, Search, Settings2, Star, UserRound } from 'lucide-react';
 import {
   adjustLoyaltyPoints,
   loadLoyaltyCustomer,
@@ -7,6 +7,7 @@ import {
   revealLoyaltyPhone,
   saveLoyaltyRules,
   searchLoyaltyCustomers,
+  updateLoyaltyCustomer,
   type LoyaltyCustomerDetail,
   type LoyaltyCustomerSummary,
   type LoyaltyEntryKind,
@@ -405,6 +406,12 @@ function CustomerDetail({
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState('');
   const [notice, setNotice] = useState('');
+  const [editingProfile, setEditingProfile] = useState(false);
+  const [editName, setEditName] = useState('');
+  const [editPhone, setEditPhone] = useState('');
+  const [editLoadingPhone, setEditLoadingPhone] = useState(false);
+  const [editSaving, setEditSaving] = useState(false);
+  const [editError, setEditError] = useState('');
   const submitLockRef = useRef(false);
 
   const load = useCallback(async () => {
@@ -506,6 +513,74 @@ function CustomerDetail({
     }
   }
 
+  async function startEditingProfile() {
+    if (!detail || demoMode) return;
+    setEditError('');
+    setNotice('');
+    setEditName(detail.customer.display_name ?? '');
+    setEditingProfile(true);
+    if (phone) {
+      setEditPhone(phone);
+      return;
+    }
+    setEditLoadingPhone(true);
+    try {
+      const revealed = await revealLoyaltyPhone(customerId);
+      setPhone(revealed);
+      setEditPhone(revealed);
+    } catch {
+      setEditPhone('');
+    } finally {
+      setEditLoadingPhone(false);
+    }
+  }
+
+  async function saveProfile(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!detail || editSaving || demoMode) return;
+    const trimmedName = editName.trim();
+    const compactPhone = editPhone.replace(/[\s.()-]/g, '');
+    const normalizedLocal = /^\+84\d{9}$/.test(compactPhone)
+      ? `0${compactPhone.slice(3)}`
+      : /^84\d{9}$/.test(compactPhone)
+        ? `0${compactPhone.slice(2)}`
+        : compactPhone;
+    if (trimmedName.length > 60) {
+      setEditError('Tên khách hàng tối đa 60 ký tự.');
+      return;
+    }
+    if (!/^0[35789]\d{8}$/.test(normalizedLocal)) {
+      setEditError('Nhập số điện thoại di động Việt Nam hợp lệ (10 số, vd: 0901234567).');
+      return;
+    }
+    setEditSaving(true);
+    setEditError('');
+    setNotice('');
+    try {
+      const updated = await updateLoyaltyCustomer(customerId, trimmedName, normalizedLocal);
+      setPhone(normalizedLocal);
+      setDetail((current) =>
+        current
+          ? {
+              ...current,
+              customer: {
+                ...current.customer,
+                display_name: updated.display_name,
+                phone_masked: updated.phone_masked,
+              },
+            }
+          : current,
+      );
+      setEditingProfile(false);
+      setNotice('Đã cập nhật thông tin khách hàng.');
+      onChanged();
+    } catch (failure) {
+      setEditError(failure instanceof Error ? failure.message : 'Không cập nhật được thông tin khách.');
+    } finally {
+      setEditSaving(false);
+    }
+  }
+
   return (
     <div className="loyalty-detail" aria-busy={loading}>
       {loading && <p role="status" className="admin-table-state">Đang tải hồ sơ…</p>}
@@ -518,17 +593,86 @@ function CustomerDetail({
                 <Star size={14} strokeWidth={1.75} aria-hidden="true" /> {detail.customer.display_name ?? 'Khách hàng'}
               </span>
               <span className="tabular-nums">{phone ?? detail.customer.phone_masked}</span>
-              {!phone && (
-                <button
-                  type="button"
-                  className="loyalty-card__reveal"
-                  onClick={() => void reveal()}
-                  disabled={demoMode || revealing}
-                >
-                  <Eye size={16} aria-hidden="true" /> {revealing ? 'Đang mở…' : 'Xem số đầy đủ'}
-                </button>
-              )}
+              <div className="admin-inline-actions">
+                {!phone && (
+                  <button
+                    type="button"
+                    className="loyalty-card__reveal"
+                    onClick={() => void reveal()}
+                    disabled={demoMode || revealing}
+                  >
+                    <Eye size={16} aria-hidden="true" /> {revealing ? 'Đang mở…' : 'Xem số đầy đủ'}
+                  </button>
+                )}
+                {!editingProfile && (
+                  <button
+                    type="button"
+                    className="loyalty-card__reveal"
+                    onClick={() => void startEditingProfile()}
+                    disabled={demoMode}
+                  >
+                    <Pencil size={15} aria-hidden="true" /> Sửa thông tin
+                  </button>
+                )}
+              </div>
             </div>
+            {editingProfile && (
+              <form className="loyalty-edit-form" onSubmit={(event) => void saveProfile(event)}>
+                <div className="admin-form-grid">
+                  <div>
+                    <label htmlFor="loyalty-edit-name">Tên khách hàng</label>
+                    <input
+                      id="loyalty-edit-name"
+                      name="loyalty_edit_name"
+                      autoComplete="off"
+                      maxLength={60}
+                      placeholder="Để trống nếu chưa có tên…"
+                      value={editName}
+                      onChange={(event) => setEditName(event.target.value)}
+                      disabled={editSaving}
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="loyalty-edit-phone">Số điện thoại</label>
+                    <input
+                      id="loyalty-edit-phone"
+                      name="loyalty_edit_phone"
+                      type="tel"
+                      inputMode="tel"
+                      autoComplete="off"
+                      className="tabular-nums"
+                      placeholder={editLoadingPhone ? 'Đang tải số hiện tại…' : '09xxxxxxxx'}
+                      value={editPhone}
+                      onChange={(event) => setEditPhone(event.target.value)}
+                      disabled={editSaving || editLoadingPhone}
+                      required
+                    />
+                  </div>
+                </div>
+                {editError && <p role="alert" className="admin-form-error">{editError}</p>}
+                <div className="admin-form-actions">
+                  <button
+                    type="button"
+                    className="admin-secondary-button"
+                    onClick={() => {
+                      setEditingProfile(false);
+                      setEditError('');
+                    }}
+                    disabled={editSaving}
+                  >
+                    Hủy
+                  </button>
+                  <button
+                    type="submit"
+                    className="admin-primary-button"
+                    disabled={editSaving || editLoadingPhone}
+                    aria-busy={editSaving}
+                  >
+                    {editSaving ? 'Đang lưu…' : 'Lưu thay đổi'}
+                  </button>
+                </div>
+              </form>
+            )}
             <div className="loyalty-card__balance">
               <span className="loyalty-card__label">Điểm hiện có</span>
               <strong className="tabular-nums">{points(detail.balance)}</strong>

@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from 'react';
-import { AlertTriangle, CheckCircle2, FileSpreadsheet, RefreshCw, Wallet } from 'lucide-react';
-import { loadAdminCostsSummary, syncAdminCosts, type AdminCostsSummary } from './api';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { AlertTriangle, CheckCircle2, FileSpreadsheet, PlusCircle, RefreshCw, Wallet } from 'lucide-react';
+import { loadAdminCostsSummary, submitQuickPurchase, syncAdminCosts, type AdminCostsSummary } from './api';
 import { SYNTHETIC_COSTS } from './demoFixtures';
 import { LedgerReports } from './LedgerReports';
+import { parseQuickPurchase } from './quickPurchase';
 
 const money = (value: number) => `${new Intl.NumberFormat('vi-VN').format(value)}\u00a0₫`;
 
@@ -35,6 +36,14 @@ export function CostsAndProfitPanel({ demoMode = false }: { demoMode?: boolean }
   const [syncing, setSyncing] = useState(false);
   const [error, setError] = useState('');
   const [syncNotice, setSyncNotice] = useState('');
+  const [quickText, setQuickText] = useState('');
+  const [quickTab, setQuickTab] = useState<'INGREDIENTS' | 'SUPPLIES'>('INGREDIENTS');
+  const [quickNote, setQuickNote] = useState('');
+  const [quickBusy, setQuickBusy] = useState(false);
+  const [quickError, setQuickError] = useState('');
+  const [quickNotice, setQuickNotice] = useState('');
+  const quickIdempotencyRef = useRef<{ signature: string; key: string } | null>(null);
+  const quickParsed = parseQuickPurchase(quickText);
 
   const refresh = useCallback(
     async (preserveError = false) => {
@@ -80,6 +89,60 @@ export function CostsAndProfitPanel({ demoMode = false }: { demoMode?: boolean }
       await refresh(true);
     } finally {
       setSyncing(false);
+    }
+  }
+
+  async function handleQuickPurchase(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!quickParsed || quickBusy) return;
+    if (demoMode) {
+      setQuickError('Chế độ dữ liệu mẫu không ghi lên Google Sheet.');
+      return;
+    }
+    const noteText = quickNote.trim();
+    const signature = JSON.stringify({
+      tab: quickTab,
+      itemName: quickParsed.itemName,
+      quantity: quickParsed.quantity,
+      unit: quickParsed.unit,
+      amountVnd: quickParsed.amountVnd,
+      note: noteText,
+    });
+    if (!quickIdempotencyRef.current || quickIdempotencyRef.current.signature !== signature) {
+      quickIdempotencyRef.current = { signature, key: crypto.randomUUID() };
+    }
+    setQuickBusy(true);
+    setQuickError('');
+    setQuickNotice('');
+    try {
+      const saved = await submitQuickPurchase({
+        tab: quickTab,
+        item_name: quickParsed.itemName,
+        quantity: quickParsed.quantity,
+        unit: quickParsed.unit,
+        amount_vnd: quickParsed.amountVnd,
+        note: noteText,
+        idempotency_key: quickIdempotencyRef.current.key,
+      });
+      quickIdempotencyRef.current = null;
+      const targetTabLabel = quickTab === 'INGREDIENTS' ? 'Sổ mua hàng (Nguyên liệu)' : 'Mua đồ dùng';
+      setQuickNotice(
+        saved.status === 'duplicate'
+          ? `Khoản mua "${quickParsed.itemName}" đã được ghi trước đó (${saved.range ?? targetTabLabel}), không ghi trùng.`
+          : `Đã ghi ${quickParsed.itemName} (${quickParsed.quantity} ${quickParsed.unit} · ${money(quickParsed.amountVnd)}) vào ${targetTabLabel}${saved.range ? ` (${saved.range})` : ''}.`,
+      );
+      setQuickText('');
+      setQuickNote('');
+      try {
+        await syncAdminCosts();
+        await refresh(false);
+      } catch {
+        /* Sheet write already succeeded; costs table refresh can be retried separately. */
+      }
+    } catch (failure) {
+      setQuickError(failure instanceof Error ? failure.message : 'Không ghi được khoản mua vào Sheet.');
+    } finally {
+      setQuickBusy(false);
     }
   }
 
@@ -143,6 +206,90 @@ export function CostsAndProfitPanel({ demoMode = false }: { demoMode?: boolean }
           <span>{error}</span>
         </div>
       )}
+
+      <section className="admin-section" aria-labelledby="quick-purchase-heading">
+        <div className="admin-section-heading">
+          <h2 id="quick-purchase-heading">
+            <PlusCircle size={18} strokeWidth={1.75} aria-hidden="true" /> Ghi nhanh khoản mua vào Sheet
+          </h2>
+          <span className="admin-field-hint">Đích: demochitieu</span>
+        </div>
+        <form className="admin-quick-purchase-form" onSubmit={(event) => void handleQuickPurchase(event)} aria-busy={quickBusy}>
+          <div className="admin-form-grid">
+            <div className="admin-quick-purchase-form__wide">
+              <label htmlFor="quick-purchase-text">Nội dung mua</label>
+              <input
+                id="quick-purchase-text"
+                name="quickPurchaseText"
+                autoComplete="off"
+                placeholder="vd: Mua sữa 3 hộp giá 200k"
+                value={quickText}
+                onChange={(event) => {
+                  setQuickText(event.target.value);
+                  setQuickError('');
+                }}
+                disabled={quickBusy}
+              />
+            </div>
+            <div>
+              <label htmlFor="quick-purchase-tab">Nhóm Sheet</label>
+              <select
+                id="quick-purchase-tab"
+                name="quickPurchaseTab"
+                value={quickTab}
+                onChange={(event) => setQuickTab(event.target.value as 'INGREDIENTS' | 'SUPPLIES')}
+                disabled={quickBusy}
+              >
+                <option value="INGREDIENTS">Nguyên liệu</option>
+                <option value="SUPPLIES">Đồ dùng</option>
+              </select>
+            </div>
+            <div>
+              <label htmlFor="quick-purchase-note">Ghi chú (tùy chọn)</label>
+              <input
+                id="quick-purchase-note"
+                name="quickPurchaseNote"
+                autoComplete="off"
+                maxLength={240}
+                placeholder="vd: Trả tiền mặt tại quầy"
+                value={quickNote}
+                onChange={(event) => setQuickNote(event.target.value)}
+                disabled={quickBusy}
+              />
+            </div>
+          </div>
+          {quickText.trim() && (
+            <p className="admin-field-hint tabular-nums">
+              {quickParsed
+                ? `Xem trước: ${quickParsed.itemName} · ${quickParsed.quantity} ${quickParsed.unit} · ${money(quickParsed.amountVnd)}`
+                : 'Nhập theo mẫu: "Mua sữa 3 hộp giá 200k" hoặc "Ly nhựa 500 cái 350000".'}
+            </p>
+          )}
+          {quickError && (
+            <div className="admin-inline-error" role="alert">
+              <AlertTriangle size={18} strokeWidth={1.75} aria-hidden="true" />
+              <span>{quickError}</span>
+            </div>
+          )}
+          {quickNotice && (
+            <p className="admin-inline-success" role="status" aria-live="polite">
+              {quickNotice}
+            </p>
+          )}
+          <div className="admin-form-actions">
+            <button
+              type="submit"
+              className="admin-primary-button"
+              disabled={!quickParsed || quickBusy}
+              aria-busy={quickBusy}
+            >
+              <FileSpreadsheet size={16} strokeWidth={1.75} aria-hidden="true" />
+              <span>{quickBusy ? 'Đang ghi Sheet…' : 'Ghi vào Sheet'}</span>
+            </button>
+          </div>
+        </form>
+      </section>
+
       {loading && <p className="admin-table-state" role="status" aria-busy="true">Đang tải chi phí…</p>}
 
       {data && !loading && (
