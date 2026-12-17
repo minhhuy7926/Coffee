@@ -28,49 +28,217 @@ export interface SheetsImporterEnv {
   GOOGLE_SHEETS_SPREADSHEET_ID?: string;
 }
 
-export async function appendQuickPurchase(request: Request, env: SheetsImporterEnv): Promise<Response> {
-  const configuredId = env.GOOGLE_SHEETS_SPREADSHEET_ID?.trim();
+const QUICK_PURCHASE_IDEMPOTENCY_PATTERN = /^[A-Za-z0-9:_-]{8,128}$/;
+
+async function sha256HexText(value: string): Promise<string> {
+  const bytes = new TextEncoder().encode(value);
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+export interface WriteQuickPurchaseParams {
+  env: SheetsImporterEnv;
+  db?: D1Database;
+  principalId?: string;
+  tab: "INGREDIENTS" | "SUPPLIES";
+  itemName: string;
+  quantity: number;
+  unit: string;
+  amountVnd: number;
+  note: string;
+  idempotencyKey?: string | null;
+  fetcher?: typeof fetch;
+}
+
+export type WriteQuickPurchaseResult =
+  | { ok: true; status: "saved" | "duplicate"; tab: "INGREDIENTS" | "SUPPLIES"; range: string | null }
+  | { ok: false; statusCode: number; code: string; message: string };
+
+export async function writeQuickPurchaseToSheet(
+  params: WriteQuickPurchaseParams,
+): Promise<WriteQuickPurchaseResult> {
+  const configuredId = params.env.GOOGLE_SHEETS_SPREADSHEET_ID?.trim();
   if (configuredId && configuredId !== DEMO_SPREADSHEET_ID) {
-    return reply({ error: { code: "FORBIDDEN_SPREADSHEET_TARGET", message: "Sai bảng Google Sheet." } }, 403);
+    return { ok: false, statusCode: 403, code: "FORBIDDEN_SPREADSHEET_TARGET", message: "Sai bảng Google Sheet." };
   }
-  const email = env.GOOGLE_SERVICE_ACCOUNT_EMAIL?.trim();
-  const key = env.GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY?.trim();
-  if (!email || !key) return reply({ error: { code: "GOOGLE_SHEETS_NOT_CONNECTED", message: "Chưa kết nối Google Sheet." } }, 503);
+  const email = params.env.GOOGLE_SERVICE_ACCOUNT_EMAIL?.trim();
+  const key = params.env.GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY?.trim();
+  if (!email || !key) {
+    return { ok: false, statusCode: 503, code: "GOOGLE_SHEETS_NOT_CONNECTED", message: "Chưa kết nối Google Sheet." };
+  }
+
+  const tabName = params.tab === "INGREDIENTS" ? SHEET_TABS.INGREDIENTS : SHEET_TABS.SUPPLIES;
+  const itemName = params.itemName.normalize("NFC").trim();
+  const unit = params.unit.normalize("NFC").trim();
+  const note = params.note.normalize("NFC").trim();
+  if (
+    !itemName ||
+    itemName.length > 120 ||
+    unit.length > 30 ||
+    note.length > 240 ||
+    !Number.isFinite(params.quantity) ||
+    params.quantity <= 0 ||
+    params.quantity > 100000 ||
+    !Number.isSafeInteger(params.amountVnd) ||
+    params.amountVnd <= 0 ||
+    params.amountVnd > 1_000_000_000
+  ) {
+    return { ok: false, statusCode: 400, code: "INVALID_INPUT", message: "Kiểm tra tên, số lượng và số tiền." };
+  }
+
+  const rawKey = typeof params.idempotencyKey === "string" ? params.idempotencyKey.trim() : "";
+  if (rawKey && !QUICK_PURCHASE_IDEMPOTENCY_PATTERN.test(rawKey)) {
+    return { ok: false, statusCode: 400, code: "INVALID_IDEMPOTENCY_KEY", message: "Mã chống trùng không hợp lệ." };
+  }
+
+  const payloadHash = await sha256HexText(
+    JSON.stringify({
+      tab: params.tab,
+      itemName,
+      quantity: Math.round(params.quantity * 1000) / 1000,
+      unit,
+      amountVnd: params.amountVnd,
+      note,
+    }),
+  );
+
+  if (params.db && rawKey) {
+    const existing = await params.db
+      .prepare(
+        `SELECT payload_hash, tab_key, updated_range
+           FROM sheet_quick_purchases
+          WHERE idempotency_key = ?1`,
+      )
+      .bind(rawKey)
+      .first<{ payload_hash: string; tab_key: "INGREDIENTS" | "SUPPLIES"; updated_range: string | null }>();
+    if (existing) {
+      if (existing.payload_hash !== payloadHash) {
+        return {
+          ok: false,
+          statusCode: 409,
+          code: "IDEMPOTENCY_CONFLICT",
+          message: "Mã giao dịch đã được dùng cho khoản mua khác.",
+        };
+      }
+      return {
+        ok: true,
+        status: "duplicate",
+        tab: existing.tab_key,
+        range: existing.updated_range ?? null,
+      };
+    }
+  }
+
+  const fetchImpl = params.fetcher ?? fetch;
+  const date = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Ho_Chi_Minh",
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+  }).format(new Date());
+  const range = encodeURIComponent(`'${tabName}'!A4:F`);
+  const endpoint = `https://sheets.googleapis.com/v4/spreadsheets/${DEMO_SPREADSHEET_ID}/values/${range}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`;
+  try {
+    const token = await mintGoogleReadOnlyAccessToken(email, key, fetchImpl, GOOGLE_SHEETS_WRITE_SCOPE);
+    const response = await fetchImpl(endpoint, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${token}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ majorDimension: "ROWS", values: [[date, itemName, params.quantity, unit, params.amountVnd, note]] }),
+    });
+    if (!response.ok) {
+      return {
+        ok: false,
+        statusCode: 502,
+        code: "SHEET_WRITE_FAILED",
+        message:
+          response.status === 403
+            ? "Tài khoản kết nối chưa có quyền sửa Sheet."
+            : "Không ghi được vào Google Sheet. Hãy kiểm tra Sheet trước khi thử lại.",
+      };
+    }
+    const result = (await response.json()) as { updates?: { updatedRange?: string } };
+    const updatedRange = result.updates?.updatedRange ?? null;
+    if (params.db && rawKey) {
+      await params.db
+        .prepare(
+          `INSERT OR IGNORE INTO sheet_quick_purchases (
+            idempotency_key, payload_hash, tab_key, item_name, quantity, unit,
+            amount_vnd, updated_range, created_by, created_at_epoch
+          ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)`,
+        )
+        .bind(
+          rawKey,
+          payloadHash,
+          params.tab,
+          itemName,
+          params.quantity,
+          unit,
+          params.amountVnd,
+          updatedRange,
+          params.principalId ?? "admin",
+          Math.floor(Date.now() / 1000),
+        )
+        .run();
+    }
+    return { ok: true, status: "saved", tab: params.tab, range: updatedRange };
+  } catch {
+    return {
+      ok: false,
+      statusCode: 502,
+      code: "SHEET_WRITE_FAILED",
+      message: "Chưa rõ kết quả ghi. Hãy kiểm tra Sheet trước khi thử lại.",
+    };
+  }
+}
+
+export async function appendQuickPurchase(
+  request: Request,
+  env: SheetsImporterEnv,
+  db?: D1Database,
+  principalId?: string,
+  fetcher?: typeof fetch,
+): Promise<Response> {
   let body: Record<string, unknown>;
   try {
     const raw = await request.text();
-    if (raw.length > 2048) throw new Error();
+    if (raw.length > 4096) throw new Error();
     body = JSON.parse(raw) as Record<string, unknown>;
   } catch {
     return reply({ error: { code: "INVALID_INPUT", message: "Thông tin khoản mua không hợp lệ." } }, 400);
   }
-  const tab = body.tab === "INGREDIENTS" ? SHEET_TABS.INGREDIENTS
-    : body.tab === "SUPPLIES" ? SHEET_TABS.SUPPLIES : null;
-  const name = typeof body.item_name === "string" ? body.item_name.normalize("NFC").trim() : "";
-  const unit = typeof body.unit === "string" ? body.unit.normalize("NFC").trim() : "";
-  const note = typeof body.note === "string" ? body.note.normalize("NFC").trim() : "";
-  const quantity = body.quantity;
-  const amount = body.amount_vnd;
-  if (!tab || !name || name.length > 120 || unit.length > 30 || note.length > 240
-    || typeof quantity !== "number" || !Number.isFinite(quantity) || quantity <= 0 || quantity > 100000
-    || typeof amount !== "number" || !Number.isSafeInteger(amount) || amount <= 0 || amount > 1_000_000_000) {
+  const tab = body.tab === "INGREDIENTS" ? "INGREDIENTS" : body.tab === "SUPPLIES" ? "SUPPLIES" : null;
+  if (!tab) {
     return reply({ error: { code: "INVALID_INPUT", message: "Kiểm tra tên, số lượng và số tiền." } }, 400);
   }
-  const date = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Ho_Chi_Minh", day: "2-digit", month: "2-digit", year: "numeric" }).format(new Date());
-  const range = encodeURIComponent(`'${tab}'!A4:F`);
-  const endpoint = `https://sheets.googleapis.com/v4/spreadsheets/${DEMO_SPREADSHEET_ID}/values/${range}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`;
-  try {
-    const token = await mintGoogleReadOnlyAccessToken(email, key, fetch, GOOGLE_SHEETS_WRITE_SCOPE);
-    const response = await fetch(endpoint, { method: "POST", headers: {
-      authorization: `Bearer ${token}`, "content-type": "application/json",
-    }, body: JSON.stringify({ majorDimension: "ROWS", values: [[date, name, quantity, unit, amount, note]] }) });
-    if (!response.ok) return reply({ error: { code: "SHEET_WRITE_FAILED", message: response.status === 403
-      ? "Tài khoản kết nối chưa có quyền sửa Sheet." : "Không ghi được vào Google Sheet. Hãy kiểm tra Sheet trước khi thử lại." } }, 502);
-    const result = await response.json() as { updates?: { updatedRange?: string } };
-    return reply({ status: "saved", tab: body.tab, range: result.updates?.updatedRange ?? null });
-  } catch {
-    return reply({ error: { code: "SHEET_WRITE_FAILED", message: "Chưa rõ kết quả ghi. Hãy kiểm tra Sheet trước khi thử lại." } }, 502);
+  const name = typeof body.item_name === "string" ? body.item_name : "";
+  const unit = typeof body.unit === "string" ? body.unit : "";
+  const note = typeof body.note === "string" ? body.note : "";
+  const quantity = body.quantity;
+  const amount = body.amount_vnd;
+  const idempotencyKey = typeof body.idempotency_key === "string" ? body.idempotency_key : null;
+  if (typeof quantity !== "number" || typeof amount !== "number") {
+    return reply({ error: { code: "INVALID_INPUT", message: "Kiểm tra tên, số lượng và số tiền." } }, 400);
   }
+  const outcome = await writeQuickPurchaseToSheet({
+    env,
+    db,
+    principalId,
+    tab,
+    itemName: name,
+    quantity,
+    unit,
+    amountVnd: amount,
+    note,
+    idempotencyKey,
+    fetcher,
+  });
+  if (!outcome.ok) {
+    return reply({ error: { code: outcome.code, message: outcome.message } }, outcome.statusCode);
+  }
+  return reply({ status: outcome.status, tab: outcome.tab, range: outcome.range });
 }
 
 export type CostCategory = "INGREDIENT" | "CONSUMABLE" | "ASSET_MULTI_PERIOD";

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, generateKeyPairSync } from "node:crypto";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -418,4 +418,100 @@ test("P1 Cloud API enforces ADMIN-only RBAC on costs, ingredients, and shifts (S
     }
     await rm(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 250 }).catch(() => {});
   }
+});
+
+test("quick purchase writes to demochitieu only, deduplicates retries by idempotency_key, and does not persist failed writes", async () => {
+  const mod = await import("../src/sheetsImporter.ts");
+  const mig22 = await readFile(join(process.cwd(), "migrations", "0022_quick_purchase_and_inventory_stock.sql"), "utf8");
+  const d1 = createInMemoryD1([mig22]);
+  const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const testPem = privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+  const baseEnv = {
+    GOOGLE_SERVICE_ACCOUNT_EMAIL: "test-sa@brewpos-demo.iam.gserviceaccount.com",
+    GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY: testPem,
+  };
+
+  // Wrong spreadsheet ID must be rejected immediately with 403.
+  const wrongResp = await mod.appendQuickPurchase(
+    new Request("https://local.test/api/v1/admin/costs/quick-purchase", {
+      method: "POST",
+      body: JSON.stringify({
+        tab: "INGREDIENTS",
+        item_name: "Sữa tươi",
+        quantity: 3,
+        unit: "hộp",
+        amount_vnd: 200000,
+        note: "",
+        idempotency_key: "qp-wrong-target-1",
+      }),
+    }),
+    { ...baseEnv, GOOGLE_SHEETS_SPREADSHEET_ID: "WRONG_SHEET" },
+    d1,
+    "admin-1",
+  );
+  assert.equal(wrongResp.status, 403);
+
+  // Google Sheets 502 error must NOT store idempotency record, allowing safe retry.
+  let sheetAppendCalls = 0;
+  let shouldFailSheet = true;
+  const mockFetcher = async (url) => {
+    if (String(url).includes("oauth2.googleapis.com/token")) {
+      return new Response(JSON.stringify({ access_token: "mock-google-token" }), { status: 200 });
+    }
+    assert.ok(String(url).includes(mod.DEMO_SPREADSHEET_ID), "Must target demochitieu only");
+    sheetAppendCalls += 1;
+    if (shouldFailSheet) {
+      return new Response(JSON.stringify({ error: { message: "upstream unavailable" } }), { status: 503 });
+    }
+    return new Response(JSON.stringify({ updates: { updatedRange: "'Sổ mua hàng (Nguyên liệu)'!A10:F10" } }), {
+      status: 200,
+    });
+  };
+
+  const makeReq = (key, amount = 200000) =>
+    new Request("https://local.test/api/v1/admin/costs/quick-purchase", {
+      method: "POST",
+      body: JSON.stringify({
+        tab: "INGREDIENTS",
+        item_name: "Sữa tươi",
+        quantity: 3,
+        unit: "hộp",
+        amount_vnd: amount,
+        note: "Mua tại chợ",
+        idempotency_key: key,
+      }),
+    });
+
+  const failResp = await mod.appendQuickPurchase(makeReq("qp-retry-key-01"), baseEnv, d1, "admin-1", mockFetcher);
+  assert.equal(failResp.status, 502);
+  assert.equal(sheetAppendCalls, 1);
+  const countAfterFail = await d1.prepare("SELECT COUNT(*) AS c FROM sheet_quick_purchases").first();
+  assert.equal(countAfterFail.c, 0);
+
+  // Retry after transient Sheet error -> succeeds and appends row once.
+  shouldFailSheet = false;
+  const okResp = await mod.appendQuickPurchase(makeReq("qp-retry-key-01"), baseEnv, d1, "admin-1", mockFetcher);
+  assert.equal(okResp.status, 200);
+  const okBody = await okResp.json();
+  assert.equal(okBody.status, "saved");
+  assert.equal(okBody.range, "'Sổ mua hàng (Nguyên liệu)'!A10:F10");
+  assert.equal(sheetAppendCalls, 2);
+
+  // Replay with same idempotency_key -> returns duplicate without calling Google Sheets again.
+  const dupResp = await mod.appendQuickPurchase(makeReq("qp-retry-key-01"), baseEnv, d1, "admin-1", mockFetcher);
+  assert.equal(dupResp.status, 200);
+  const dupBody = await dupResp.json();
+  assert.equal(dupBody.status, "duplicate");
+  assert.equal(sheetAppendCalls, 2);
+
+  // Reusing key with different payload -> 409 IDEMPOTENCY_CONFLICT.
+  const conflictResp = await mod.appendQuickPurchase(
+    makeReq("qp-retry-key-01", 250000),
+    baseEnv,
+    d1,
+    "admin-1",
+    mockFetcher,
+  );
+  assert.equal(conflictResp.status, 409);
+  assert.equal(sheetAppendCalls, 2);
 });
