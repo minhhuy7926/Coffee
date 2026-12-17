@@ -1,6 +1,6 @@
 /**
  * STRICT TARGET GUARD:
- * Only the test copy `demochitieu` may be read in this phase.
+ * Only the test copy `demochitieu` may be accessed.
  * Original `quanLyChiTieu` must NEVER be accessed, edited, deleted, or swapped automatically.
  */
 export const DEMO_SPREADSHEET_ID = "12MWN5RLmFE4J-ik3M2WA_aNOow_TnXSTSkQRJ9C_Zf8";
@@ -8,6 +8,7 @@ export const DEMO_SPREADSHEET_URL =
   "https://docs.google.com/spreadsheets/d/12MWN5RLmFE4J-ik3M2WA_aNOow_TnXSTSkQRJ9C_Zf8/edit";
 export const DEMO_SPREADSHEET_LABEL = "demochitieu (Bản sao thử nghiệm)";
 export const GOOGLE_SHEETS_READONLY_SCOPE = "https://www.googleapis.com/auth/spreadsheets.readonly";
+const GOOGLE_SHEETS_WRITE_SCOPE = "https://www.googleapis.com/auth/spreadsheets";
 
 export const SHEET_TABS = {
   INGREDIENTS: "Sổ mua hàng (Nguyên liệu)",
@@ -25,6 +26,51 @@ export interface SheetsImporterEnv {
   GOOGLE_SERVICE_ACCOUNT_EMAIL?: string;
   GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY?: string;
   GOOGLE_SHEETS_SPREADSHEET_ID?: string;
+}
+
+export async function appendQuickPurchase(request: Request, env: SheetsImporterEnv): Promise<Response> {
+  const configuredId = env.GOOGLE_SHEETS_SPREADSHEET_ID?.trim();
+  if (configuredId && configuredId !== DEMO_SPREADSHEET_ID) {
+    return reply({ error: { code: "FORBIDDEN_SPREADSHEET_TARGET", message: "Sai bảng Google Sheet." } }, 403);
+  }
+  const email = env.GOOGLE_SERVICE_ACCOUNT_EMAIL?.trim();
+  const key = env.GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY?.trim();
+  if (!email || !key) return reply({ error: { code: "GOOGLE_SHEETS_NOT_CONNECTED", message: "Chưa kết nối Google Sheet." } }, 503);
+  let body: Record<string, unknown>;
+  try {
+    const raw = await request.text();
+    if (raw.length > 2048) throw new Error();
+    body = JSON.parse(raw) as Record<string, unknown>;
+  } catch {
+    return reply({ error: { code: "INVALID_INPUT", message: "Thông tin khoản mua không hợp lệ." } }, 400);
+  }
+  const tab = body.tab === "INGREDIENTS" ? SHEET_TABS.INGREDIENTS
+    : body.tab === "SUPPLIES" ? SHEET_TABS.SUPPLIES : null;
+  const name = typeof body.item_name === "string" ? body.item_name.normalize("NFC").trim() : "";
+  const unit = typeof body.unit === "string" ? body.unit.normalize("NFC").trim() : "";
+  const note = typeof body.note === "string" ? body.note.normalize("NFC").trim() : "";
+  const quantity = body.quantity;
+  const amount = body.amount_vnd;
+  if (!tab || !name || name.length > 120 || unit.length > 30 || note.length > 240
+    || typeof quantity !== "number" || !Number.isFinite(quantity) || quantity <= 0 || quantity > 100000
+    || typeof amount !== "number" || !Number.isSafeInteger(amount) || amount <= 0 || amount > 1_000_000_000) {
+    return reply({ error: { code: "INVALID_INPUT", message: "Kiểm tra tên, số lượng và số tiền." } }, 400);
+  }
+  const date = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Ho_Chi_Minh", day: "2-digit", month: "2-digit", year: "numeric" }).format(new Date());
+  const range = encodeURIComponent(`'${tab}'!A4:F`);
+  const endpoint = `https://sheets.googleapis.com/v4/spreadsheets/${DEMO_SPREADSHEET_ID}/values/${range}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`;
+  try {
+    const token = await mintGoogleReadOnlyAccessToken(email, key, fetch, GOOGLE_SHEETS_WRITE_SCOPE);
+    const response = await fetch(endpoint, { method: "POST", headers: {
+      authorization: `Bearer ${token}`, "content-type": "application/json",
+    }, body: JSON.stringify({ majorDimension: "ROWS", values: [[date, name, quantity, unit, amount, note]] }) });
+    if (!response.ok) return reply({ error: { code: "SHEET_WRITE_FAILED", message: response.status === 403
+      ? "Tài khoản kết nối chưa có quyền sửa Sheet." : "Không ghi được vào Google Sheet. Hãy kiểm tra Sheet trước khi thử lại." } }, 502);
+    const result = await response.json() as { updates?: { updatedRange?: string } };
+    return reply({ status: "saved", tab: body.tab, range: result.updates?.updatedRange ?? null });
+  } catch {
+    return reply({ error: { code: "SHEET_WRITE_FAILED", message: "Chưa rõ kết quả ghi. Hãy kiểm tra Sheet trước khi thử lại." } }, 502);
+  }
 }
 
 export type CostCategory = "INGREDIENT" | "CONSUMABLE" | "ASSET_MULTI_PERIOD";
@@ -695,13 +741,14 @@ async function mintGoogleReadOnlyAccessToken(
   email: string,
   privateKeyPem: string,
   fetchImpl: typeof fetch = fetch,
+  scope: string = GOOGLE_SHEETS_READONLY_SCOPE,
 ): Promise<string> {
   const now = Math.floor(Date.now() / 1000);
   const header = base64UrlEncode(JSON.stringify({ alg: "RS256", typ: "JWT" }));
   const claim = base64UrlEncode(
     JSON.stringify({
       iss: email,
-      scope: GOOGLE_SHEETS_READONLY_SCOPE,
+      scope,
       aud: "https://oauth2.googleapis.com/token",
       exp: now + 300,
       iat: now,

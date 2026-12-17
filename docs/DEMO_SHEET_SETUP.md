@@ -1,4 +1,4 @@
-# BrewPOS — Hướng dẫn Kết nối Chỉ đọc Google Sheet Thử nghiệm (`demochitieu`)
+# BrewPOS — Kết nối Google Sheet thử nghiệm (`demochitieu`)
 
 > [!IMPORTANT]
 > **Ranh giới đích dữ liệu bắt buộc:**
@@ -29,18 +29,18 @@ $$\text{Lợi nhuận tạm tính} = \text{Doanh thu thuần (Ledger)} - \text{M
 
 ---
 
-## 2. Tạo Google Service Account Chỉ đọc (Viewer)
+## 2. Kết nối Google Service Account
 
 1. Mở [Google Cloud Console](https://console.cloud.google.com/) và chọn/tạo một project riêng cho BrewPOS.
 2. Vào **APIs & Services → Library**, tìm và bật **Google Sheets API**.
 3. Vào **IAM & Admin → Service Accounts → Create Service Account**:
-   - Đặt tên ví dụ: `brewpos-demochitieu-readonly`.
+   - Đặt tên ví dụ: `brewpos-sheet-writer`.
    - Không cần gán quyền chỉnh sửa project (không cấp Owner/Editor).
 4. Mở Service Account vừa tạo → tab **Keys → Add Key → Create new key → JSON** để tải tệp khóa JSON về máy an toàn.
    - **Tuyệt đối không commit tệp JSON này vào Git**, không gửi lên chat công khai và không nhúng vào `apps/admin-web` hay `apps/pos-desktop`.
 5. Mở Google Sheet **`demochitieu`** (`12MWN5RLmFE4J-ik3M2WA_aNOow_TnXSTSkQRJ9C_Zf8`) → bấm **Chia sẻ (Share)**:
    - Dán `client_email` của Service Account.
-   - Chọn quyền **Người xem (Viewer)** — **KHÔNG** cấp quyền Người chỉnh sửa (Editor).
+   - Chọn quyền **Người chỉnh sửa (Editor)** cho riêng bản sao thử nghiệm này để ứng dụng ghi nhanh khoản mua. Giữ quyền truy cập chung ở mức **Hạn chế**.
    - **Không chia sẻ bản gốc `quanLyChiTieu`** cho Service Account này.
 
 ---
@@ -71,7 +71,7 @@ Khi chưa nạp hai biến bí mật này, ứng dụng sẽ fail-closed an toà
 1. Đăng nhập Web Admin bằng Bearer Token Quản trị viên.
 2. Mở mục **Chi phí & lợi nhuận** → bấm **"Đồng bộ chi phí"**.
 3. Kiểm tra:
-   - Nhãn nguồn luôn hiển thị **"Bản sao thử nghiệm demochitieu (Chỉ đọc)"**.
+   - Đồng bộ chi phí chỉ đọc dữ liệu từ bản sao thử nghiệm; thao tác **Ghi nhanh khoản mua** trên ứng dụng mới ghi thêm vào Sheet.
    - Tab **Lỗi dòng & lịch sử** báo rõ số dòng hợp lệ và từng dòng lỗi ngày/số tiền (nếu có) trên Sheet để chủ quán chỉnh sửa nguồn mà không làm hỏng toàn bộ bảng.
    - Tab **Bảng lương kỳ** hiển thị cột `Thực nhận (J)` và đối chiếu với `Lương theo ngày`.
 4. Kiểm tra bảo mật: tài khoản `STAFF` gọi `/api/v1/admin/costs/summary`, `/api/v1/admin/costs/sync`, `/api/v1/admin/ingredients`, `/api/v1/admin/shifts` phải luôn nhận `403 FORBIDDEN`.

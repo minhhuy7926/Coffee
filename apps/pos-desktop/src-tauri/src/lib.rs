@@ -3908,6 +3908,18 @@ async fn cloud_admin_reveal_loyalty_phone(
         .await
 }
 
+
+#[tauri::command]
+async fn cloud_admin_quick_purchase(
+    state: tauri::State<'_, AppStorageState>,
+    sessions: tauri::State<'_, cloud_admin_tables::CloudAdminSessions>,
+    session_token: String,
+    input: serde_json::Value,
+) -> Result<serde_json::Value, cloud_admin_tables::CloudAdminError> {
+    let manager = cloud_admin_manager(&state)?;
+    sessions.quick_purchase(&manager, &session_token, &input).await
+}
+
 #[tauri::command]
 async fn cloud_admin_adjust_loyalty_points(
     state: tauri::State<'_, AppStorageState>,
@@ -4002,6 +4014,7 @@ pub fn run() {
             cloud_admin_list_loyalty_customers,
             cloud_admin_get_loyalty_customer,
             cloud_admin_reveal_loyalty_phone,
+            cloud_admin_quick_purchase,
             cloud_admin_adjust_loyalty_points,
             auth_status,
             bootstrap_admin,

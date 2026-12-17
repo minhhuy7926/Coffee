@@ -17,9 +17,12 @@ import {
   loadDemoSheetSnapshot,
   parseDemoSheetCsvTabs,
   persistDemoSheetSnapshot,
+  syncDemoSheetDirectly,
   type DemoSheetSnapshot,
 } from '../../data/sheets/demoSheetService';
 import { formatVnd } from '../../utils/formatMoney';
+import { tauriCloudAdminTablesService } from '../../data/tables/cloudAdminTablesService';
+import { parseQuickPurchase } from '../../data/sheets/quickPurchase';
 import { Alert, Badge, Button, Input } from '../ui';
 
 export interface AdminExpensesPanelProps {
@@ -71,6 +74,53 @@ export function AdminExpensesPanel({
   const [sheetNotice, setSheetNotice] = useState<string | null>(null);
   const [costSource, setCostSource] = useState<'CSV' | 'LOCAL'>('LOCAL');
   const csvInputRef = useRef<HTMLInputElement | null>(null);
+  const [quickText, setQuickText] = useState('');
+  const [quickTab, setQuickTab] = useState<'INGREDIENTS' | 'SUPPLIES'>('INGREDIENTS');
+  const [quickNote, setQuickNote] = useState('');
+  const [quickBusy, setQuickBusy] = useState(false);
+  const [quickSignedIn, setQuickSignedIn] = useState(false);
+  const [quickError, setQuickError] = useState('');
+  const [quickNotice, setQuickNotice] = useState('');
+  const quickParsed = parseQuickPurchase(quickText);
+
+  useEffect(() => {
+    if (!tauriCloudAdminTablesService.available) return;
+    void tauriCloudAdminTablesService.status().then(status => setQuickSignedIn(status.signed_in)).catch(() => {});
+  }, []);
+
+  async function quickLogin(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    event.currentTarget.reset();
+    setQuickBusy(true);
+    setQuickError('');
+    try {
+      await tauriCloudAdminTablesService.login(String(data.get('username') || ''), String(data.get('password') || ''));
+      setQuickSignedIn(true);
+    } catch (error) { setQuickError(error instanceof Error ? error.message : 'Không đăng nhập được Cloud.'); }
+    finally { setQuickBusy(false); }
+  }
+
+  async function quickSave(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!quickParsed || quickBusy) return;
+    setQuickBusy(true);
+    setQuickError('');
+    setQuickNotice('');
+    try {
+      await tauriCloudAdminTablesService.quickPurchase({ tab: quickTab, item_name: quickParsed.itemName,
+        quantity: quickParsed.quantity, unit: quickParsed.unit, amount_vnd: quickParsed.amountVnd, note: quickNote.trim() });
+      setQuickNotice(`Đã ghi ${quickParsed.itemName} vào ${quickTab === 'INGREDIENTS' ? 'Sổ mua hàng' : 'Mua đồ dùng'}.`);
+      setQuickText('');
+      setQuickNote('');
+      try {
+        const refreshed = await syncDemoSheetDirectly();
+        setSheetSnapshot(refreshed);
+        setCostSource('CSV');
+      } catch { /* The Sheet write succeeded; local read can be retried separately. */ }
+    } catch (error) { setQuickError(error instanceof Error ? error.message : 'Không ghi được vào Sheet.'); }
+    finally { setQuickBusy(false); }
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -303,6 +353,32 @@ export function AdminExpensesPanel({
             />
           </div>
         )}
+      </section>
+
+      <section className="dadmin-card" aria-label="Ghi nhanh khoản mua vào Google Sheet">
+        <div className="dadmin-card__head"><h2>Ghi nhanh khoản mua</h2></div>
+        {quickNotice && <Alert variant="success" title="Đã lưu" message={quickNotice} />}
+        {quickError && <Alert variant="error" title="Chưa lưu" message={quickError} />}
+        {!tauriCloudAdminTablesService.available ? <p>Mở ứng dụng BrewPOS để ghi vào Sheet.</p>
+          : !quickSignedIn ? <form className="dadmin-inline-actions" onSubmit={e => void quickLogin(e)}>
+            <Input label="Tài khoản Cloud" name="username" autoComplete="username" required disabled={quickBusy} />
+            <Input label="Mật khẩu Cloud" name="password" type="password" autoComplete="current-password" required disabled={quickBusy} />
+            <Button type="submit" loading={quickBusy}>Đăng nhập để ghi</Button>
+          </form> : <form onSubmit={e => void quickSave(e)}>
+            <div className="dadmin-inline-actions">
+              <select className="dadmin-select" aria-label="Loại khoản mua" value={quickTab}
+                onChange={e => setQuickTab(e.target.value as 'INGREDIENTS' | 'SUPPLIES')} disabled={quickBusy}>
+                <option value="INGREDIENTS">Nguyên liệu</option><option value="SUPPLIES">Đồ dùng</option>
+              </select>
+              <Input label="Khoản mua" placeholder="Mua sữa 3 hộp giá 200k" value={quickText}
+                autoComplete="off" required disabled={quickBusy} onChange={e => setQuickText(e.target.value)} />
+              <Input label="Ghi chú (tùy chọn)" value={quickNote} maxLength={240}
+                disabled={quickBusy} onChange={e => setQuickNote(e.target.value)} />
+              <Button type="submit" disabled={!quickParsed || quickBusy} loading={quickBusy}>Ghi vào Sheet</Button>
+            </div>
+            {quickParsed && <p role="status">{quickParsed.itemName} · {quickParsed.quantity} {quickParsed.unit} · {formatVnd(quickParsed.amountVnd)}</p>}
+            {quickText && !quickParsed && <p role="status">Nhập theo mẫu: Mua sữa 3 hộp giá 200k.</p>}
+          </form>}
       </section>
 
       <div className="dadmin-kpi-grid">

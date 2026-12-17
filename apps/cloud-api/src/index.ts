@@ -15,6 +15,7 @@ import {
 } from "./bankConnect";
 import {
   getAdminCostsSummary,
+  appendQuickPurchase,
   getAdminIngredientsReport,
   syncDemoSheetSnapshot,
   type SheetsImporterEnv,
@@ -122,6 +123,7 @@ export default {
     const adminLedgerCsv = url.pathname === "/api/v1/admin/reports/ledger.csv";
     const adminCostsSummary = url.pathname === "/api/v1/admin/costs/summary";
     const adminCostsSync = url.pathname === "/api/v1/admin/costs/sync";
+    const adminQuickPurchase = url.pathname === "/api/v1/admin/costs/quick-purchase";
     const adminIngredients = url.pathname === "/api/v1/admin/ingredients";
     const adminShifts = url.pathname === "/api/v1/admin/shifts";
     const adminShiftReviewMatch = /^\/api\/v1\/admin\/shifts\/([A-Za-z0-9_.:-]{1,128})\/review$/.exec(url.pathname);
@@ -176,6 +178,7 @@ export default {
       !adminLedgerCsv &&
       !adminCostsSummary &&
       !adminCostsSync &&
+      !adminQuickPurchase &&
       !adminIngredients &&
       !adminShifts &&
       !adminShiftReviewMatch &&
@@ -229,6 +232,7 @@ export default {
         deviceShiftSync ||
         adminBankConnectStart ||
         adminCostsSync ||
+        adminQuickPurchase ||
         adminPassword ||
         adminPasswordChange ||
         logout
@@ -275,7 +279,7 @@ export default {
         if (principal.role !== "ADMIN") return json({ error: { code: "FORBIDDEN", message: "Access denied" } }, 403);
         return logoutAdmin(env.BREWPOS_DB, principal);
       }
-      if (adminConfig || adminPassword || adminPasswordChange || adminBankConnectStatus || adminBankConnectStart || revokeMatch || adminMenuCatalog || adminMenuRevision || adminTables || adminTableMatch || adminInventory || adminIngredientsDraft || adminIngredientDraftMatch || adminRecipeDraftMatch || adminPromotions || adminPromotionMatch || adminPayrollDrafts || adminBackupDetailMatch || adminPayrollDraftMatch || adminBackups || adminBackupDownloadMatch || adminRevenue || adminOrders || adminOrderMatch || adminLedgerReport || adminLedgerCsv || adminCostsSummary || adminCostsSync || adminIngredients || adminShifts || adminShiftReviewMatch || adminTimekeeping) {
+      if (adminConfig || adminPassword || adminPasswordChange || adminBankConnectStatus || adminBankConnectStart || revokeMatch || adminMenuCatalog || adminMenuRevision || adminTables || adminTableMatch || adminInventory || adminIngredientsDraft || adminIngredientDraftMatch || adminRecipeDraftMatch || adminPromotions || adminPromotionMatch || adminPayrollDrafts || adminBackupDetailMatch || adminPayrollDraftMatch || adminBackups || adminBackupDownloadMatch || adminRevenue || adminOrders || adminOrderMatch || adminLedgerReport || adminLedgerCsv || adminCostsSummary || adminCostsSync || adminQuickPurchase || adminIngredients || adminShifts || adminShiftReviewMatch || adminTimekeeping) {
         if (principal.role !== "ADMIN") {
           return json({ error: { code: "FORBIDDEN", message: "Access denied" } }, 403);
         }
@@ -313,6 +317,7 @@ export default {
           return getAdminCostsSummary(request, env.BREWPOS_DB, env, await getSyncSummary(env.BREWPOS_DB, env.BREWPOS_BACKUPS));
         }
         if (adminCostsSync) return syncDemoSheetSnapshot(env.BREWPOS_DB, env);
+        if (adminQuickPurchase) return appendQuickPurchase(request, env);
         if (adminIngredients) return getAdminIngredientsReport(env.BREWPOS_DB, env);
         if (adminShifts) return getAdminShifts(env.BREWPOS_DB);
         if (adminShiftReviewMatch) return reviewAdminShift(request, env.BREWPOS_DB, principal, adminShiftReviewMatch[1]);

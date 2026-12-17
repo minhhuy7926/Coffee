@@ -58,6 +58,15 @@ export interface CloudAdminTablesService {
   saveTable(tableId: string | null, input: CloudTableInput): Promise<CloudTableDto>;
 }
 
+export interface QuickPurchaseInput {
+  tab: 'INGREDIENTS' | 'SUPPLIES';
+  item_name: string;
+  quantity: number;
+  unit: string;
+  amount_vnd: number;
+  note: string;
+}
+
 /** Loyalty rule on the Cloud (same fields and ranges as the Worker's admin rules API). */
 export interface CloudLoyaltyRuleInput {
   readonly earn_unit_vnd: number;
@@ -138,7 +147,9 @@ async function call<T>(command: string, args: Record<string, unknown> = {}): Pro
   }
 }
 
-export const tauriCloudAdminTablesService: CloudAdminTablesService & CloudCustomerService & CloudAdminLoyaltyService = {
+export const tauriCloudAdminTablesService: CloudAdminTablesService & CloudCustomerService & CloudAdminLoyaltyService & {
+  quickPurchase(input: QuickPurchaseInput): Promise<{ status: string; range: string | null }>;
+} = {
   get available() {
     return isTauriRuntime();
   },
@@ -150,6 +161,7 @@ export const tauriCloudAdminTablesService: CloudAdminTablesService & CloudCustom
   listCustomers: (query) => call<LoyaltyCustomerRow[]>('cloud_admin_list_loyalty_customers', { query }),
   getCustomer: (customerId) => call<LoyaltyCustomerDetail>('cloud_admin_get_loyalty_customer', { customerId }),
   revealPhone: (customerId) => call<string>('cloud_admin_reveal_loyalty_phone', { customerId }),
+  quickPurchase: (input) => call<{ status: string; range: string | null }>('cloud_admin_quick_purchase', { input }),
   adjustPoints: (input) => call<{ status: 'adjusted' | 'duplicate'; balance: number }>('cloud_admin_adjust_loyalty_points', { input }),
   getLoyaltyRule: () => call<CloudLoyaltyRuleDto | null>('cloud_admin_get_loyalty_rule'),
   saveLoyaltyRule: (input) => call<CloudLoyaltyRuleDto>('cloud_admin_save_loyalty_rule', { input }),

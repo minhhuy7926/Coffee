@@ -207,6 +207,8 @@ pub fn map_cloud_error(status: u16, body: &Value, on_tables: bool) -> CloudAdmin
         (400, "REASON_REQUIRED") => err("INVALID_INPUT", "Nhập lý do từ 5 đến 200 ký tự."),
         (400, "INVALID_INPUT") => err("INVALID_INPUT", "Kiểm tra lại thông tin đã nhập."),
         (404, "NOT_FOUND") => err("NOT_FOUND", "Không tìm thấy khách. Hãy tải lại danh sách."),
+        (502, "SHEET_WRITE_FAILED") => err("SERVER", "Chưa ghi được vào Sheet. Kiểm tra quyền sửa Sheet và kiểm tra dòng mới trước khi thử lại."),
+        (503, "GOOGLE_SHEETS_NOT_CONNECTED") => err("SERVER", "Cloud chưa kết nối Google Sheet để ghi khoản mua."),
         (409, "IDEMPOTENCY_KEY_CONFLICT") => err(
             "INVALID_INPUT",
             "Mã điều chỉnh đã dùng. Hãy kiểm tra lịch sử.",
@@ -705,6 +707,14 @@ impl CloudAdminSessions {
             })
             .map(str::to_owned)
             .ok_or_else(customer_error)
+    }
+
+    pub async fn quick_purchase(
+        &self, manager: &StorageManager, local: &str, input: &Value,
+    ) -> Result<Value, CloudAdminError> {
+        self.call_tables(manager, local, |http, base| {
+            http.post(format!("{base}/api/v1/admin/costs/quick-purchase")).json(input)
+        }).await
     }
 
     pub async fn adjust_loyalty_points(
