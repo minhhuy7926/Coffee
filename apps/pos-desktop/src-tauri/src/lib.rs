@@ -20,16 +20,17 @@ use storage::{
     ConfigureSepayInput, ConfirmCashPaymentInput, ConfirmCashPaymentResult, CreatePayosQrInput,
     CreateProductInput, CreateStaffInput, DeleteStaffInput, EncryptedBackupArtifact,
     EncryptedRestorePreview, HandoverCashShiftInput, IntegrityReport, LabelPrintJob, LoginInput,
-    LoginResult, MenuCacheStatus, OpenCashShiftInput, OrderDetail, OrderSummary, PayosConfigStatus,
-    PayosConnectionTestResult, PayosQrPaymentLink, PrintJob, RawDemoSheetCsvBundle,
-    RecordCashMovementInput, RefundPaymentInput, RefundPaymentResult, ReprintInput,
-    ResetStaffPinInput, RestorePreview, SalesHistorySummary, SaveOrderInput, SaveOrderLineInput,
-    SaveOrderModifierInput, SaveWorkspaceOpsInput, SepayConfigStatus, SepayConnectionTestResult,
-    SetStaffActiveInput, ShiftOpeningContext, ShiftSummary, StaffAccountSummary, StorageConfig,
-    StorageError, StorageManager, StoreSettingsRecord, SystemPrinterInfo, TableCacheStatus,
-    UpdateProductInput, VerifyPayosQrInput, VerifyPayosQrResult, VerifySepayQrInput,
-    VerifySepayQrResult, WindowsSpoolerPrinter, WorkspaceOpsSnapshot, DEMO_SHEET_URL,
-    PAYOS_PAYMENT_REQUESTS_ENDPOINT, SEPAY_TRANSACTIONS_ENDPOINT, TEST_DB_PATH_ENV,
+    LoginResult, MenuCacheStatus, OpenCashShiftInput, OrderDetail, OrderStatus, OrderSummary,
+    PayosConfigStatus, PayosConnectionTestResult, PayosQrPaymentLink, PrintJob,
+    RawDemoSheetCsvBundle, RecordCashMovementInput, RefundPaymentInput, RefundPaymentResult,
+    ReprintInput, ResetStaffPinInput, RestorePreview, SalesHistorySummary, SaveOrderInput,
+    SaveOrderLineInput, SaveOrderModifierInput, SaveWorkspaceOpsInput, SepayConfigStatus,
+    SepayConnectionTestResult, SetStaffActiveInput, ShiftOpeningContext, ShiftSummary,
+    StaffAccountSummary, StorageConfig, StorageError, StorageManager, StoreSettingsRecord,
+    SystemPrinterInfo, TableCacheStatus, UpdateProductInput, VerifyPayosQrInput,
+    VerifyPayosQrResult, VerifySepayQrInput, VerifySepayQrResult, WindowsSpoolerPrinter,
+    WorkspaceOpsSnapshot, DEMO_SHEET_URL, PAYOS_PAYMENT_REQUESTS_ENDPOINT,
+    SEPAY_TRANSACTIONS_ENDPOINT, TEST_DB_PATH_ENV,
 };
 use tauri::{Emitter, Manager};
 
@@ -777,6 +778,12 @@ pub struct UnpaidOrdersResponse {
 pub struct OrderDetailResponse {
     pub available: bool,
     pub order: Option<OrderDetail>,
+    pub error: Option<StorageError>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CancelUnpaidOrderResponse {
+    pub available: bool,
     pub error: Option<StorageError>,
 }
 
@@ -3441,6 +3448,41 @@ fn list_unpaid_orders(
 }
 
 #[tauri::command]
+fn cancel_unpaid_order(
+    state: tauri::State<'_, AppStorageState>,
+    session_token: String,
+    order_id: String,
+    expected_revision: i64,
+) -> CancelUnpaidOrderResponse {
+    let Some(manager) = &state.manager else {
+        return CancelUnpaidOrderResponse {
+            available: false,
+            error: state.init_error.clone(),
+        };
+    };
+    if let Err(error) = manager.require_role(&session_token, "STAFF") {
+        return CancelUnpaidOrderResponse {
+            available: false,
+            error: Some(error),
+        };
+    }
+    match manager.transition_order_status(
+        &order_id,
+        OrderStatus::Cancelled,
+        Some(expected_revision),
+    ) {
+        Ok(_) => CancelUnpaidOrderResponse {
+            available: true,
+            error: None,
+        },
+        Err(error) => CancelUnpaidOrderResponse {
+            available: false,
+            error: Some(error),
+        },
+    }
+}
+
+#[tauri::command]
 fn get_order_detail(
     state: tauri::State<'_, AppStorageState>,
     session_token: String,
@@ -4157,6 +4199,7 @@ pub fn run() {
             get_product_by_id,
             save_draft_or_open_order,
             list_unpaid_orders,
+            cancel_unpaid_order,
             get_order_detail,
             confirm_cash_payment,
             confirm_qr_payment,

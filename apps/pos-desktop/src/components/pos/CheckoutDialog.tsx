@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Banknote,
@@ -15,8 +15,8 @@ import type {
   LoyaltyRuleDto,
 } from '../../data/loyalty';
 import type { SepayConfigStatusDto } from '../../data/payments/sepayService';
+import { buildVietQrImageDataUrl } from '../../data/payments/vietQrOffline';
 import {
-  buildVietQrImageUrl,
   formatVietQrTransferCode,
   isVietQrConfigured,
   loadStoreSettings,
@@ -191,6 +191,7 @@ export function CheckoutDialog({
   const [qrImgFailed, setQrImgFailed] = useState(false);
   const [bankReference, setBankReference] = useState('');
   const [statementChecked, setStatementChecked] = useState(false);
+  const [isOffline, setIsOffline] = useState(() => !window.navigator.onLine);
 
   const [preparedQrOrder, setPreparedQrOrder] = useState<PreparedQrOrder | null>(null);
   const [isPreparingQr, setIsPreparingQr] = useState(false);
@@ -216,6 +217,24 @@ export function CheckoutDialog({
     };
   }, []);
 
+  useEffect(() => {
+    const updateConnection = () => setIsOffline(!window.navigator.onLine);
+    window.addEventListener('online', updateConnection);
+    window.addEventListener('offline', updateConnection);
+    updateConnection();
+    return () => {
+      window.removeEventListener('online', updateConnection);
+      window.removeEventListener('offline', updateConnection);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isOffline) {
+      setBankReference('');
+      setStatementChecked(false);
+    }
+  }, [isOffline]);
+
   const effectiveTotalVnd = loyaltySelection ? loyaltySelection.total_vnd : totals.totalVnd;
   const isZeroTotalLoyalty = Boolean(
     loyaltySelection &&
@@ -239,11 +258,12 @@ export function CheckoutDialog({
   const effectiveOrderCode = preparedQrOrder?.displayCode ?? preparedQrOrder?.orderCode ?? cartOrderCode;
   const transferReference = preparedQrOrder?.orderCode ?? (onPrepareQrOrder ? null : cartOrderCode);
   const transferOrderCode = transferReference && formatVietQrTransferCode(transferReference);
+  const qrBankCode = effectiveSettings.bankCode;
+  const qrAccountNumber = effectiveSettings.bankAccountNumber;
 
-  const displayedQrUrl = transferReference && buildVietQrImageUrl(
-    effectiveSettings,
-    effectiveTotalVnd,
-    transferReference,
+  const displayedQrUrl = useMemo(
+    () => transferReference && buildVietQrImageDataUrl({ bankCode: qrBankCode, bankAccountNumber: qrAccountNumber }, effectiveTotalVnd, transferReference),
+    [qrBankCode, qrAccountNumber, effectiveTotalVnd, transferReference],
   );
   const qrConfiguredForDisplay = vietQrReady;
 
@@ -372,6 +392,7 @@ export function CheckoutDialog({
   const runAutoQrCheck = useCallback(
     async (manualTrigger = false) => {
       if (
+        isOffline ||
         !sepayActive ||
         !onVerifySepayQrPayment ||
         !preparedQrOrder ||
@@ -446,7 +467,7 @@ export function CheckoutDialog({
         }
       }
     },
-    [sepayActive, completedPayment, onVerifySepayQrPayment, preparedQrOrder, isZeroTotalLoyalty],
+    [isOffline, sepayActive, completedPayment, onVerifySepayQrPayment, preparedQrOrder, isZeroTotalLoyalty],
   );
 
   // Automatic polling while QR view is visible and ready.
@@ -457,6 +478,7 @@ export function CheckoutDialog({
       isZeroTotalLoyalty ||
       paymentMethod !== 'QR' ||
       completedPayment ||
+      isOffline ||
       !sepayActive ||
       !preparedQrOrder ||
       autoQrPaused
@@ -484,6 +506,7 @@ export function CheckoutDialog({
     isZeroTotalLoyalty,
     paymentMethod,
     completedPayment,
+    isOffline,
     sepayActive,
     preparedQrOrder,
     autoQrPaused,
@@ -503,6 +526,7 @@ export function CheckoutDialog({
   };
 
   const manualQrReady =
+    isOffline &&
     Boolean(transferReference) &&
     qrConfiguredForDisplay &&
     operatorRole === 'ADMIN' &&
@@ -542,8 +566,12 @@ export function CheckoutDialog({
     }
 
     if (paymentMethod === 'QR') {
-      if (sepayActive && !manualQrReady) {
+      if (!isOffline && sepayActive) {
         void runAutoQrCheck(true);
+        return;
+      }
+      if (!isOffline) {
+        setPaymentError('Chưa bật SePay để xác nhận chuyển khoản.');
         return;
       }
 
@@ -616,9 +644,9 @@ export function CheckoutDialog({
     (isZeroTotalLoyalty
       ? true
       : paymentMethod === 'QR'
-        ? sepayActive && !manualQrReady
-          ? autoCheckReady
-          : manualQrReady
+        ? isOffline
+          ? manualQrReady
+          : sepayActive && autoCheckReady
         : evaluation.canConfirmDemo);
 
   const primaryButtonLabel = isZeroTotalLoyalty
@@ -628,11 +656,13 @@ export function CheckoutDialog({
     : isSubmitting
       ? 'Đang thanh toán…'
       : paymentMethod === 'QR'
-        ? sepayActive && !manualQrReady
+        ? !isOffline && sepayActive
           ? isCheckingAutoQr
             ? 'Đang kiểm tra SePay…'
             : 'Kiểm tra ngay'
-          : 'Xác nhận đã nhận chuyển khoản'
+          : isOffline
+            ? 'Xác nhận đã nhận chuyển khoản'
+            : 'Chưa bật SePay'
         : 'Xác nhận thanh toán';
 
   const isMissingShiftError =
@@ -857,15 +887,6 @@ export function CheckoutDialog({
 
   const renderManualReviewBlock = () => (
     <div className="pos-checkout__qr-review">
-      <Alert
-        variant="warning"
-        title="Xác nhận thủ công từ sao kê"
-        message={
-          sepayActive
-            ? 'Chỉ dùng khi SePay tạm gián đoạn và bạn đã thấy tiền về đúng số tiền trên app ngân hàng.'
-            : 'Chỉ xác nhận khi tài khoản ngân hàng đã nhận đúng số tiền của đơn này. Ứng dụng chưa tự kiểm tra giao dịch ngân hàng.'
-        }
-      />
       <Input
         label="Mã giao dịch trên sao kê"
         value={bankReference}
@@ -875,7 +896,6 @@ export function CheckoutDialog({
         }}
         maxLength={128}
         autoComplete="off"
-        helperText="Mã này được lưu cùng giao dịch và không thể dùng cho hai đơn."
         required
       />
       <label className="pos-checkout__qr-check">
@@ -884,7 +904,7 @@ export function CheckoutDialog({
           checked={statementChecked}
           onChange={(event) => setStatementChecked(event.target.checked)}
         />
-        <span>Tôi đã đối chiếu đúng giao dịch và số tiền trên sao kê ngân hàng.</span>
+        <span>Đã đối chiếu sao kê ngân hàng</span>
       </label>
     </div>
   );
@@ -909,8 +929,8 @@ export function CheckoutDialog({
           isSubmitting ||
           (!isZeroTotalLoyalty &&
             paymentMethod === 'QR' &&
+            !isOffline &&
             sepayActive &&
-            !manualQrReady &&
             isCheckingAutoQr),
         loadingText: isZeroTotalLoyalty ? 'Đang chốt đơn…' : undefined,
         variant: 'primary',
@@ -1051,17 +1071,17 @@ export function CheckoutDialog({
                     ) : (
                       <Alert
                         variant="info"
-                        title="Chế độ Offline — Hiện thông tin chuyển khoản"
-                        message="Không tải được ảnh VietQR khi mất mạng. Khách có thể chuyển khoản theo thông tin bên dưới."
+                        title="Không thể tạo mã VietQR"
+                        message="Kiểm tra ngân hàng, số tài khoản và mã đơn. Có thể chuyển khoản theo thông tin bên dưới."
                       />
                     )}
 
                     <div className="pos-checkout__qr-details">
                       <div>
-                        Ngân hàng: <strong>{effectiveSettings.bankCode}</strong> · STK:{' '}
-                        <strong className="tabular-nums">
-                          {effectiveSettings.bankAccountNumber}
-                        </strong>
+                        Ngân hàng: <strong>{effectiveSettings.bankCode}</strong>
+                      </div>
+                      <div>
+                        STK: <strong className="tabular-nums">{effectiveSettings.bankAccountNumber}</strong>
                       </div>
                       {effectiveSettings.bankAccountName && (
                         <div>
@@ -1069,10 +1089,9 @@ export function CheckoutDialog({
                         </div>
                       )}
                       <div>
-                        Số tiền:{' '}
-                        <strong className="tabular-nums">{formatVnd(effectiveTotalVnd)}</strong> ·
-                        {transferOrderCode && <>Nội dung: <strong>TT {transferOrderCode}</strong></>}
+                        Số tiền: <strong className="tabular-nums">{formatVnd(effectiveTotalVnd)}</strong>
                       </div>
+                      {transferOrderCode && <div>Nội dung: <strong>TT {transferOrderCode}</strong></div>}
                     </div>
                   </div>
                 ) : (
@@ -1121,7 +1140,7 @@ export function CheckoutDialog({
                   />
                 )}
 
-                {sepayActive ? (
+                {!isOffline && sepayActive ? (
                   <>
                     {/* SePay is checked in the background every 4 s; the cashier only sees one quiet line
                         (owner request 16/12: no flashing box, no timestamps). */}
@@ -1155,48 +1174,28 @@ export function CheckoutDialog({
                       />
                     )}
 
-                    {operatorRole === 'ADMIN' && (
-                      <details className="pos-sepay-manual-details">
-                        <summary className="pos-sepay-manual-details__summary">
-                          Xác nhận thủ công từ sao kê (dự phòng cho Quản trị viên)
-                        </summary>
-                        <div className="pos-sepay-manual-details__body">
-                          {renderManualReviewBlock()}
-                        </div>
-                      </details>
-                    )}
                   </>
-                ) : operatorRole === 'ADMIN' ? (
-                  <>
-                    {renderManualReviewBlock()}
-                    {onOpenStoreSettings && (
-                      <Alert
-                        variant="info"
-                        title="Muốn tự động xác nhận khi khách chuyển khoản?"
-                        message="Bật SePay trong Cài đặt quán để BrewPOS tự đối chiếu giao dịch ngân hàng thật."
-                        action={
-                          <Button
-                            variant="secondary"
-                            size="sm"
-                            leadingIcon={<Settings size={15} strokeWidth={1.75} aria-hidden="true" />}
-                            onClick={() => {
-                              onClose();
-                              onOpenStoreSettings();
-                            }}
-                          >
-                            Cấu hình SePay
-                          </Button>
-                        }
-                      />
-                    )}
-                  </>
-                ) : (
+                ) : isOffline && operatorRole === 'ADMIN' ? (
+                  renderManualReviewBlock()
+                ) : !isOffline && operatorRole === 'ADMIN' && onOpenStoreSettings ? (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    leadingIcon={<Settings size={15} strokeWidth={1.75} aria-hidden="true" />}
+                    onClick={() => {
+                      onClose();
+                      onOpenStoreSettings();
+                    }}
+                  >
+                    Cấu hình SePay
+                  </Button>
+                ) : isOffline ? (
                   <Alert
                     variant="warning"
                     title="Cần quản trị viên xác nhận"
-                    message="Nhân viên không thể tự đánh dấu đã thanh toán chuyển khoản thủ công. Hãy nhờ Quản trị viên bật SePay trong Cài đặt quán, hoặc lưu đơn và nhờ Quản trị viên đối chiếu sao kê."
+                    message="Lưu đơn và nhờ Quản trị viên đối chiếu sao kê."
                   />
-                )}
+                ) : null}
               </div>
             ) : (
               <>

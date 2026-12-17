@@ -2687,6 +2687,14 @@ fn tc_bp10_03_order_state_machine_transitions() {
     assert_eq!(paid.status, OrderStatus::Paid);
     assert!(manager.list_unpaid_orders().expect("unpaid").is_empty());
     assert!(matches!(
+        manager.transition_order_status(
+            &paid.order_id,
+            OrderStatus::Cancelled,
+            Some(paid.revision)
+        ),
+        Err(StorageError::InvalidStateTransition { .. })
+    ));
+    assert!(matches!(
         manager.transition_order_status(&paid.order_id, OrderStatus::Refunded, Some(paid.revision)),
         Err(StorageError::ValidationFailed(_))
     ));
@@ -2725,10 +2733,24 @@ fn tc_bp10_03_order_state_machine_transitions() {
             lines: vec![sample_den_da_line(1, "")],
         })
         .expect("create order B");
+    assert!(matches!(
+        manager.transition_order_status(&order_b.order_id, OrderStatus::Cancelled, Some(0)),
+        Err(StorageError::RevisionConflict { .. })
+    ));
+    assert_eq!(manager.list_unpaid_orders().expect("unpaid").len(), 1);
     let cancelled = manager
         .transition_order_status(&order_b.order_id, OrderStatus::Cancelled, Some(1))
         .expect("OPEN -> CANCELLED");
     assert_eq!(cancelled.status, OrderStatus::Cancelled);
+    assert!(manager.list_unpaid_orders().expect("unpaid").is_empty());
+    assert_eq!(
+        manager
+            .get_order_detail(&order_b.order_id)
+            .expect("read cancellation")
+            .unwrap()
+            .status,
+        OrderStatus::Cancelled
+    );
     assert!(matches!(
         manager.transition_order_status(&cancelled.order_id, OrderStatus::Paid, None),
         Err(StorageError::InvalidStateTransition { .. })

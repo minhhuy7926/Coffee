@@ -50,6 +50,7 @@ import {
   type LoyaltySyncStatusDto,
 } from '../data/loyalty';
 import {
+  cancelUnpaidOrderInSqlite,
   confirmCashPaymentInSqlite,
   confirmQrPaymentInSqlite,
   createClientSaveKey,
@@ -105,7 +106,7 @@ import {
   type DemoCartSeedPreset,
   type SizeOption,
 } from '../domain/cart';
-import { Dialog } from '../components/ui';
+import { Alert, Dialog } from '../components/ui';
 import {
   applyRecipeStockConsumption,
   loadDismissedLowStock,
@@ -129,6 +130,7 @@ export interface OrderServicePort {
   readonly saveOrder: (input: SaveOrderInputDto) => Promise<OrderDetailDto>;
   readonly listUnpaidOrders: () => Promise<readonly OrderSummaryDto[]>;
   readonly getOrderDetail: (orderId: string) => Promise<OrderDetailDto>;
+  readonly cancelUnpaidOrder?: (orderId: string, expectedRevision: number) => Promise<void>;
   readonly confirmCashPayment?: (
     input: ConfirmCashPaymentInputDto,
   ) => Promise<ConfirmCashPaymentResultDto>;
@@ -145,6 +147,7 @@ const DEFAULT_ORDER_SERVICE: OrderServicePort = {
   saveOrder: saveOrderToSqlite,
   listUnpaidOrders: listUnpaidOrdersFromSqlite,
   getOrderDetail: getOrderDetailFromSqlite,
+  cancelUnpaidOrder: cancelUnpaidOrderInSqlite,
   confirmCashPayment: confirmCashPaymentInSqlite,
   confirmQrPayment: confirmQrPaymentInSqlite,
   verifySepayQrPayment: verifySepayQrPaymentViaTauri,
@@ -428,6 +431,9 @@ export function POSShellPage({
       }),
       listUnpaidOrders: async () => [],
       getOrderDetail: async () => {
+        throw new Error('Không dùng trong chế độ xem trước.');
+      },
+      cancelUnpaidOrder: async () => {
         throw new Error('Không dùng trong chế độ xem trước.');
       },
       confirmCashPayment: async (input) => ({
@@ -1007,6 +1013,9 @@ export function POSShellPage({
   const [unpaidLoading, setUnpaidLoading] = useState<boolean>(false);
   const [openingOrderId, setOpeningOrderId] = useState<string | null>(null);
   const [unpaidError, setUnpaidError] = useState<string | null>(null);
+  const [pendingDeleteOrder, setPendingDeleteOrder] = useState<OrderSummaryDto | null>(null);
+  const [deletingOrderId, setDeletingOrderId] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [pendingSwitchAction, setPendingSwitchAction] = useState<
     { readonly kind: 'new' } | { readonly kind: 'open'; readonly orderId: string } | null
   >(null);
@@ -1325,6 +1334,44 @@ export function POSShellPage({
     },
     [effectiveOrderService, resetLoyaltyOrderState],
   );
+
+  const handleRequestDeleteOrder = useCallback((order: OrderSummaryDto) => {
+    setDeleteError(null);
+    setPendingDeleteOrder(order);
+    setUnpaidDialogOpen(false);
+  }, []);
+
+  const handleCancelDeleteOrder = useCallback(() => {
+    setPendingDeleteOrder(null);
+    setDeleteError(null);
+    setUnpaidDialogOpen(true);
+  }, []);
+
+  const handleConfirmDeleteOrder = useCallback(async () => {
+    if (!pendingDeleteOrder || deletingOrderId || isSavingOrder || saveLockRef.current) return;
+    if (!effectiveOrderService.cancelUnpaidOrder) {
+      setDeleteError('Không thể xóa đơn chờ trong chế độ hiện tại.');
+      return;
+    }
+    const order = pendingDeleteOrder;
+    setDeletingOrderId(order.order_id);
+    setDeleteError(null);
+    try {
+      await effectiveOrderService.cancelUnpaidOrder(order.order_id, order.revision);
+      setUnpaidOrders((current) => current.filter((item) => item.order_id !== order.order_id));
+      if (activeOrder?.orderId === order.order_id) {
+        executeStartNewOrder();
+      }
+      setPendingDeleteOrder(null);
+      setUnpaidDialogOpen(true);
+      setFeedbackMessage(`Đã xóa đơn chờ ${order.display_code ?? order.order_code}`);
+      void refreshUnpaidOrders();
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : 'Không thể xóa đơn chờ. Hãy thử lại.');
+    } finally {
+      setDeletingOrderId(null);
+    }
+  }, [activeOrder?.orderId, deletingOrderId, effectiveOrderService, executeStartNewOrder, isSavingOrder, pendingDeleteOrder, refreshUnpaidOrders]);
 
   const ensureOrderPersisted = useCallback(async (): Promise<ActivePersistedOrderMeta> => {
     if (cart.lines.length === 0) {
@@ -1978,7 +2025,6 @@ export function POSShellPage({
           onOpenStoreSettings={
             onLock && operatorRole !== 'STAFF' ? () => setStoreSettingsDialogOpen(true) : undefined
           }
-          onCloseShift={operatorRole === 'STAFF' ? () => setCashShiftDialogOpen(true) : undefined}
           onOpenTour={() => setTourOpen(true)}
           operatorName={operatorName}
           onLock={operatorRole === 'STAFF' ? undefined : onLock}
@@ -1993,6 +2039,7 @@ export function POSShellPage({
           totalItemsCount={itemsSource.length}
           activeCategoryId={activeCategoryId}
           onSelectCategory={handleSelectCategory}
+          onCloseShift={operatorRole === 'STAFF' ? () => setCashShiftDialogOpen(true) : undefined}
         />
       }
       catalog={
@@ -2079,12 +2126,34 @@ export function POSShellPage({
             activeOrderId={activeOrder?.orderId ?? null}
             loading={unpaidLoading}
             openingOrderId={openingOrderId}
+            deletingOrderId={deletingOrderId}
             errorMessage={unpaidError}
             onClose={() => setUnpaidDialogOpen(false)}
             onRefresh={() => void refreshUnpaidOrders()}
             onSelectOrder={handleRequestSelectOrder}
+            onDeleteOrder={handleRequestDeleteOrder}
             onStartNewOrder={handleRequestNewOrder}
           />
+          <Dialog
+            open={pendingDeleteOrder !== null}
+            onClose={handleCancelDeleteOrder}
+            title={`Xóa đơn chờ ${pendingDeleteOrder?.display_code ?? pendingDeleteOrder?.order_code ?? ''}?`}
+            description={activeOrder?.orderId === pendingDeleteOrder?.order_id && hasUnsavedChanges
+              ? 'Đơn chưa thanh toán sẽ rời danh sách chờ. Các thay đổi chưa lưu trong giỏ cũng sẽ mất.'
+              : 'Đơn chưa thanh toán sẽ rời danh sách chờ. Không thể mở lại đơn này.'}
+            busy={deletingOrderId !== null}
+            secondaryAction={{ label: 'Giữ đơn', onClick: handleCancelDeleteOrder, variant: 'secondary' }}
+            primaryAction={{
+              label: 'Xóa đơn chờ',
+              onClick: () => void handleConfirmDeleteOrder(),
+              variant: 'destructive',
+              loading: deletingOrderId !== null,
+              loadingText: 'Đang xóa...',
+              disabled: isSavingOrder,
+            }}
+          >
+            {deleteError && <Alert variant="error" title="Chưa xóa được đơn" message={deleteError} />}
+          </Dialog>
           <Dialog
             open={pendingSwitchAction !== null}
             onClose={() => setPendingSwitchAction(null)}

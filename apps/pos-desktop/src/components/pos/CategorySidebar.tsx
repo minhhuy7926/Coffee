@@ -1,5 +1,6 @@
 import { useRef, type KeyboardEvent } from 'react';
 import {
+  Banknote,
   Cherry,
   CircleDot,
   Citrus,
@@ -20,6 +21,7 @@ export interface CategorySidebarProps {
   readonly totalItemsCount: number;
   readonly activeCategoryId: string;
   readonly onSelectCategory: (categoryId: string) => void;
+  readonly onCloseShift?: () => void;
 }
 
 function renderCategoryIcon(categoryId: string) {
@@ -57,6 +59,7 @@ export function CategorySidebar({
   totalItemsCount,
   activeCategoryId,
   onSelectCategory,
+  onCloseShift,
 }: CategorySidebarProps) {
   const buttonRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
@@ -123,8 +126,14 @@ export function CategorySidebar({
         })}
       </nav>
 
-      <div className="pos-sidebar__footer">
-        <div>{totalItemsCount} món</div>
+      <div className={`pos-sidebar__footer${onCloseShift ? ' pos-sidebar__footer--shift' : ''}`}>
+        <span>{totalItemsCount} món</span>
+        {onCloseShift && (
+          <button type="button" className="pos-sidebar__close-shift" onClick={onCloseShift}>
+            <Banknote size={16} strokeWidth={1.75} aria-hidden="true" />
+            Kết ca
+          </button>
+        )}
       </div>
     </aside>
   );

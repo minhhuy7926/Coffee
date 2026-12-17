@@ -576,20 +576,6 @@ export function DesktopAdminShell({
                 : 'Chưa có ca tiền mặt đang mở'}
             </p>
           </div>
-          {activeShift && (
-            <Button
-              variant="secondary"
-              size="sm"
-              leadingIcon={<Banknote size={15} strokeWidth={1.75} aria-hidden="true" />}
-              onClick={() => {
-                setMobileNavOpen(false);
-                setShiftDialogOpen(true);
-              }}
-              className="dadmin-logout-btn"
-            >
-              Kết ca
-            </Button>
-          )}
           <Button
             variant="secondary"
             size="sm"
@@ -639,16 +625,14 @@ export function DesktopAdminShell({
           </div>
 
           <div className="dadmin-topbar__right">
-            {!activeShift && (
-              <Button
-                variant="secondary"
-                size="sm"
-                leadingIcon={<Banknote size={15} strokeWidth={1.75} aria-hidden="true" />}
-                onClick={() => setShiftDialogOpen(true)}
-              >
-                Mở ca tiền mặt
-              </Button>
-            )}
+            <Button
+              variant="secondary"
+              size="sm"
+              leadingIcon={<Banknote size={15} strokeWidth={1.75} aria-hidden="true" />}
+              onClick={() => setShiftDialogOpen(true)}
+            >
+              {activeShift ? `Đóng ca (${activeShift.shift.shift_code || 'Đang mở'})` : 'Mở ca tiền mặt'}
+            </Button>
             <Button
               variant="ghost"
               size="sm"

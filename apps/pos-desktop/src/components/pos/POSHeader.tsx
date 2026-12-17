@@ -30,7 +30,6 @@ export interface POSHeaderProps {
   readonly onSearchCommit: (committedValue: string) => void;
   readonly onClearSearch: () => void;
   readonly onOpenCashShift?: () => void;
-  readonly onCloseShift?: () => void;
   readonly onOpenAdminHome?: () => void;
   readonly operatorName?: string;
   readonly staffLogout?: boolean;
@@ -55,7 +54,6 @@ export function POSHeader({
   onSearchCommit,
   onClearSearch,
   onOpenCashShift,
-  onCloseShift,
   onOpenAdminHome,
   operatorName,
   staffLogout,
@@ -197,7 +195,6 @@ export function POSHeader({
           <UserRound size={15} strokeWidth={1.75} aria-hidden="true" />
           <span>{operatorName ?? 'Thu ngân'}</span>
         </span>
-        {onCloseShift && <button type="button" className="pos-header__shift-button pos-header__utility" onClick={onCloseShift} aria-label="Kết ca"><Banknote size={16} strokeWidth={1.75} aria-hidden="true" /><span>Kết ca</span></button>}
         {onLock && <button type="button" className="pos-header__shift-button pos-header__utility" onClick={onLock} aria-label={staffLogout ? 'Đăng xuất' : 'Khóa phiên làm việc'}><LockKeyhole size={16} strokeWidth={1.75} aria-hidden="true" /><span>{staffLogout ? 'Đăng xuất' : 'Khóa phiên'}</span></button>}
         {!onOpenAdminHome && onManageStaff && <button type="button" className="pos-header__shift-button pos-header__utility" onClick={onManageStaff} aria-label="Quản lý nhân viên"><UsersRound size={16} strokeWidth={1.75} aria-hidden="true" /><span>Nhân viên</span></button>}
         {!onOpenAdminHome && onOpenBackup && <button type="button" className="pos-header__shift-button pos-header__utility" onClick={onOpenBackup} aria-label="Sao lưu và phục hồi"><DatabaseBackup size={16} strokeWidth={1.75} aria-hidden="true" /><span>Sao lưu</span></button>}

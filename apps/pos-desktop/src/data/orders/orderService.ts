@@ -152,6 +152,11 @@ export interface UnpaidOrdersResponseDto {
   readonly error: StorageErrorDto | null;
 }
 
+export interface CancelUnpaidOrderResponseDto {
+  readonly available: boolean;
+  readonly error: StorageErrorDto | null;
+}
+
 export interface OrderDetailResponseDto {
   readonly available: boolean;
   readonly order: OrderDetailDto | null;
@@ -404,6 +409,30 @@ export async function listUnpaidOrdersFromSqlite(): Promise<readonly OrderSummar
   }
 
   return response.orders;
+}
+
+export async function cancelUnpaidOrderInSqlite(orderId: string, expectedRevision: number): Promise<void> {
+  if (!isTauriRuntime()) {
+    throw new OrderStorageError('TAURI_UNAVAILABLE', 'Không thể xóa đơn chờ ngoài Tauri Desktop Runtime.');
+  }
+  let response: CancelUnpaidOrderResponseDto;
+  try {
+    response = await invoke<CancelUnpaidOrderResponseDto>('cancel_unpaid_order', {
+      orderId,
+      expectedRevision,
+      sessionToken: getActiveSessionToken(),
+    });
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    throw new OrderStorageError('IPC_ERROR', `Lỗi xóa đơn chờ: ${detail}`);
+  }
+  if (!response?.available) {
+    handleAuthError(response?.error ?? null);
+    throw new OrderStorageError(
+      response?.error?.code ?? 'CANCEL_FAILED',
+      `Không thể xóa đơn chờ (${formatStorageError(response?.error ?? null, 'Lỗi không xác định')}).`,
+    );
+  }
 }
 
 export async function getOrderDetailFromSqlite(orderId: string): Promise<OrderDetailDto> {

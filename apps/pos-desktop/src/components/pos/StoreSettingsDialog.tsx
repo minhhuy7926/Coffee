@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { isTauriRuntime } from '../../data/menu';
 import { openBankPortalInBrowser } from '../../data/payments/bankConnectService';
+import { buildVietQrImageDataUrl } from '../../data/payments/vietQrOffline';
 import {
   configureSepay,
   EMPTY_SEPAY_STATUS,
@@ -18,7 +19,6 @@ import {
   type SepayConfigStatusDto,
 } from '../../data/payments/sepayService';
 import {
-  buildVietQrImageUrl,
   loadStoreSettings,
   loadStoreSettingsFromSqlite,
   saveStoreSettings,
@@ -103,7 +103,7 @@ export function StoreSettingsDialog({
 
   if (!open) return null;
 
-  const previewUrl = buildVietQrImageUrl(form, 35000, 'ORD-0001');
+  const previewUrl = buildVietQrImageDataUrl(form, 35000, 'ORD-0001');
 
   const buildCleanedSettings = (): StoreSettings => ({
     storeName: form.storeName.trim() || 'BrewPOS Coffee',
@@ -405,8 +405,8 @@ export function StoreSettingsDialog({
               <strong>Xem trước VietQR</strong>
               <div>
                 {previewFailed
-                  ? 'Không tải được ảnh xem trước khi offline. Thông tin STK vẫn sẽ hiển thị khi thanh toán.'
-                  : 'Khi bật SePay, ứng dụng tự đối chiếu giao dịch ngân hàng theo đúng STK, số tiền VND và mã đơn.'}
+                  ? 'Không thể hiển thị ảnh xem trước. Hãy kiểm tra ngân hàng và số tài khoản.'
+                  : 'Mã QR được tạo trên máy, dùng được khi mất mạng. SePay chỉ xác nhận khi có kết nối và tiền đã về.'}
               </div>
             </div>
           </div>

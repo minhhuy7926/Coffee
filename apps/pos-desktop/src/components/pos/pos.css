@@ -362,6 +362,43 @@
   flex-shrink: 0;
 }
 
+.pos-sidebar__footer--shift {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.pos-sidebar__close-shift {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: var(--size-touch-min);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-md);
+  background-color: var(--color-bg-surface);
+  color: var(--color-text-primary);
+  font: inherit;
+  font-weight: var(--font-weight-semibold);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.pos-sidebar__close-shift:hover {
+  background-color: var(--color-bg-hover);
+}
+
+.pos-sidebar__close-shift:active {
+  background-color: var(--color-bg-active);
+}
+
+.pos-sidebar__close-shift:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 2px;
+}
+
 /* === 4. CENTER COLUMN: PRODUCT CATALOG === */
 .pos-catalog {
   display: flex;
@@ -1465,6 +1502,10 @@
     display: none;
   }
 
+  .pos-sidebar__footer--shift {
+    display: flex;
+  }
+
   .pos-sidebar__nav {
     flex-direction: row;
     overflow-x: auto;
@@ -1720,6 +1761,22 @@
   align-items: center;
   gap: var(--space-3);
   flex-shrink: 0;
+}
+
+@media (max-width: 560px) {
+  .pos-unpaid-item {
+    flex-wrap: wrap;
+  }
+
+  .pos-unpaid-item__actions {
+    width: 100%;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+  }
+
+  .pos-unpaid-item__actions .bp-money {
+    margin-right: auto;
+  }
 }
 
 /* === 8. SHARED POS MANAGEMENT & DIALOG SURFACES === */
@@ -2080,34 +2137,6 @@
   line-height: var(--line-height-normal);
   color: var(--color-text-secondary);
   font-variant-numeric: tabular-nums;
-}
-
-.pos-sepay-manual-details {
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-md);
-  background-color: var(--color-bg-surface);
-  padding: var(--space-2) var(--space-3);
-}
-
-.pos-sepay-manual-details__summary {
-  display: flex;
-  align-items: center;
-  min-height: var(--size-touch-min);
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-semibold);
-  color: var(--color-text-secondary);
-  cursor: pointer;
-  list-style: none;
-}
-
-.pos-sepay-manual-details__summary:focus-visible {
-  outline: 2px solid var(--color-focus-ring);
-  outline-offset: 2px;
-  border-radius: var(--radius-sm);
-}
-
-.pos-sepay-manual-details__body {
-  padding-top: var(--space-2);
 }
 
 @keyframes pos-sepay-spin {

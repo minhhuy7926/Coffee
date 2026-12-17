@@ -149,7 +149,7 @@ describe('Order Persistence Service & POS Save/Restore UI (BP-10)', () => {
         return saved;
       }),
       listUnpaidOrders: vi.fn(async (): Promise<readonly OrderSummaryDto[]> => {
-        return Array.from(storedOrders.values()).map((o) => ({
+        return Array.from(storedOrders.values()).filter((o) => o.status === 'DRAFT' || o.status === 'OPEN').map((o) => ({
           order_id: o.order_id,
           order_code: o.order_code,
           status: o.status,
@@ -174,6 +174,13 @@ describe('Order Persistence Service & POS Save/Restore UI (BP-10)', () => {
           throw new OrderStorageError('NOT_FOUND', `Missing ${orderId}`);
         }
         return found;
+      }),
+      cancelUnpaidOrder: vi.fn(async (orderId, expectedRevision) => {
+        const found = storedOrders.get(orderId);
+        if (!found || found.revision !== expectedRevision || !['DRAFT', 'OPEN'].includes(found.status)) {
+          throw new OrderStorageError('REVISION_CONFLICT', 'Đơn đã thay đổi, hãy tải lại.');
+        }
+        storedOrders.set(orderId, { ...found, status: 'CANCELLED', revision: found.revision + 1 });
       }),
     };
 
@@ -262,7 +269,20 @@ describe('Order Persistence Service & POS Save/Restore UI (BP-10)', () => {
     const mappedBack = mapOrderDetailToCartState(storedOrders.get('ord-0001')!);
     expect(mappedBack.cart.lines[0].basePriceVnd).toBe(30000);
     expect(storedOrders.get('ord-0001')!.total_vnd).toBe(107000);
-  });
+
+    fireEvent.click(within(reopenedPanel).getByRole('button', { name: 'Đơn chờ (1)' }));
+    const listDialog = await screen.findByRole('dialog');
+    fireEvent.click(within(listDialog).getByRole('button', { name: 'Xóa đơn chờ ORD-0001' }));
+    const deleteDialog = screen.getByRole('dialog');
+    expect(within(deleteDialog).getByText('Xóa đơn chờ ORD-0001?')).toBeInTheDocument();
+    fireEvent.click(within(deleteDialog).getByRole('button', { name: 'Giữ đơn' }));
+    expect(storedOrders.get('ord-0001')?.status).toBe('OPEN');
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Xóa đơn chờ ORD-0001' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Xóa đơn chờ' }));
+    expect(await screen.findByText('Đã xóa đơn chờ ORD-0001')).toBeInTheDocument();
+    expect(storedOrders.get('ord-0001')?.status).toBe('CANCELLED');
+    expect(await screen.findByText('Chưa có đơn chưa thanh toán')).toBeInTheDocument();
+  }, 20_000);
 
   it('keeps cart edits made while a save response is pending', async () => {
     let resolveFirst!: (order: OrderDetailDto) => void;

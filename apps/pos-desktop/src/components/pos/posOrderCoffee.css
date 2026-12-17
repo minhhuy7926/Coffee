@@ -356,16 +356,8 @@
 .pos-checkout__loyalty-note p { margin: 0 0 var(--space-2); }
 .pos-sepay-live__meta:empty { display: none; }
 .pos-customize__summary-row { background: var(--color-brand-subtle); }
-@media (min-width: 640px) {
-  .pos-checkout__qr-box:has(.pos-checkout__qr-img) {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    align-items: center;
-    gap: var(--space-3);
-  }
-  .pos-checkout__qr-box .pos-checkout__qr-img { max-width: 100%; height: auto; }
-  .pos-checkout__qr-details { text-align: start; overflow-wrap: anywhere; }
-}
+.pos-checkout__qr-box .pos-checkout__qr-img { max-width: 100%; height: auto; }
+.pos-checkout__qr-details { width: 100%; overflow-wrap: anywhere; }
 
 .pos-order-item .pos-line-icon-btn,
 .pos-order-item .pos-qty-btn,

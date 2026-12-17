@@ -64,10 +64,12 @@ vi.mock('@tauri-apps/api/core', () => ({
 describe('BrewPOS Cash Checkout UI & SQLite Payment Integration', () => {
   beforeEach(() => {
     (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
+    Object.defineProperty(window.navigator, 'onLine', { configurable: true, value: true });
   });
 
   afterEach(() => {
     delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
+    Reflect.deleteProperty(window.navigator, 'onLine');
   });
 
   it('opens cash checkout for 70.000 VND cart, computes 30.000 VND change for 100.000 VND & supports Vừa đủ', async () => {
@@ -181,6 +183,7 @@ describe('BrewPOS Cash Checkout UI & SQLite Payment Integration', () => {
   });
 
   it('requires Admin statement review before confirming QR and reports automatic bill dispatch', async () => {
+    Object.defineProperty(window.navigator, 'onLine', { configurable: true, value: false });
     const cart = createSeededDemoCart('tc07');
     const totals = calculateCartTotal(cart.lines, cart.discount);
     const storeSettings = {
@@ -215,15 +218,46 @@ describe('BrewPOS Cash Checkout UI & SQLite Payment Integration', () => {
     fireEvent.click(screen.getByRole('radio', { name: /Chuyển khoản QR/ }));
     const confirmButton = screen.getByRole('button', { name: 'Xác nhận đã nhận chuyển khoản' });
     expect(confirmButton).toBeDisabled();
+    expect(screen.queryByText('Xác nhận thủ công từ sao kê')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Chỉ dùng khi SePay/)).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText(/Mã giao dịch trên sao kê/), {
       target: { value: 'BANK-TX-001' },
     });
     expect(confirmButton).toBeDisabled();
-    fireEvent.click(screen.getByRole('checkbox', { name: /Tôi đã đối chiếu đúng giao dịch/ }));
+    fireEvent.click(screen.getByRole('checkbox', { name: /Đã đối chiếu sao kê ngân hàng/ }));
     expect(confirmButton).toBeEnabled();
     await act(async () => fireEvent.click(confirmButton));
     expect(confirmQr).toHaveBeenCalledWith('BANK-TX-001');
     expect(await screen.findByText('Đã gửi lệnh in bill')).toBeInTheDocument();
+  });
+
+  it('shows manual review only while offline and clears it when connection returns', () => {
+    const cart = createSeededDemoCart('tc07');
+    const totals = calculateCartTotal(cart.lines, cart.discount);
+    const storeSettings = { ...DEFAULT_STORE_SETTINGS, bankAccountNumber: '123456789' };
+    render(<CheckoutDialog open cartOrderCode="ORD-QR-1" totals={totals}
+      storeSettings={storeSettings} operatorRole="ADMIN" onClose={() => {}}
+      sepayStatus={{ configured: true, enabled: true, account_number: '123456789', token_hint: '' }}
+      onVerifySepayQrPayment={vi.fn()} onConfirmQrPayment={vi.fn()} />);
+    fireEvent.click(screen.getByRole('radio', { name: /Chuyển khoản QR/ }));
+    expect(screen.queryByLabelText('Mã giao dịch trên sao kê')).not.toBeInTheDocument();
+    expect(screen.queryByText(/dự phòng cho Quản trị viên/)).not.toBeInTheDocument();
+
+    Object.defineProperty(window.navigator, 'onLine', { configurable: true, value: false });
+    act(() => window.dispatchEvent(new Event('offline')));
+    expect(screen.getByLabelText(/Mã giao dịch trên sao kê/)).toBeInTheDocument();
+    expect(screen.queryByText(/Chỉ dùng khi SePay/)).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/Mã giao dịch trên sao kê/), { target: { value: 'BANK-TX-002' } });
+    fireEvent.click(screen.getByRole('checkbox', { name: /Đã đối chiếu sao kê ngân hàng/ }));
+
+    Object.defineProperty(window.navigator, 'onLine', { configurable: true, value: true });
+    act(() => window.dispatchEvent(new Event('online')));
+    expect(screen.queryByLabelText(/Mã giao dịch trên sao kê/)).not.toBeInTheDocument();
+
+    Object.defineProperty(window.navigator, 'onLine', { configurable: true, value: false });
+    act(() => window.dispatchEvent(new Event('offline')));
+    expect(screen.getByLabelText(/Mã giao dịch trên sao kê/)).toHaveValue('');
+    expect(screen.getByRole('checkbox', { name: /Đã đối chiếu sao kê ngân hàng/ })).not.toBeChecked();
   });
 
   it('saves unsaved cart and confirms cash payment via OrderServicePort, then clears cart for next customer', async () => {
@@ -347,7 +381,7 @@ describe('BrewPOS Cash Checkout UI & SQLite Payment Integration', () => {
     expect(prepareQrOrder).toHaveBeenCalledTimes(1);
     expect(await screen.findByText('TT ORD0007')).toBeInTheDocument();
     const qr = screen.getByRole('img', { name: /Mã VietQR/ });
-    expect(new URL(qr.getAttribute('src')!).searchParams.get('addInfo')).toBe('TT ORD0007');
+    expect(qr.getAttribute('src')).toMatch(/^data:image\/svg\+xml,/);
     expect(screen.queryByText('TT ĐƠN MỚI')).not.toBeInTheDocument();
     expect(screen.queryByLabelText(/Mã giao dịch trên sao kê/)).not.toBeInTheDocument();
 
