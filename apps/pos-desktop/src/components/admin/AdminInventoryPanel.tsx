@@ -872,7 +872,11 @@ export function AdminInventoryPanel({
               <tbody>
                 {filteredItems.length === 0 && (
                   <tr>
-                    <td colSpan={4} className="dadmin-empty-text">Không có nguyên liệu khớp bộ lọc.</td>
+                    <td colSpan={4} className="dadmin-empty-text">
+                      {items.length === 0
+                        ? 'Chưa có nguyên liệu. Bấm Thêm nguyên liệu, hoặc nạp mẫu ở Công thức món.'
+                        : 'Không có nguyên liệu khớp bộ lọc.'}
+                    </td>
                   </tr>
                 )}
                 {filteredItems.map((item) => {
