@@ -11,6 +11,7 @@ use storage::loyalty::{
     LoyaltyCustomer, LoyaltyMemberCard, LoyaltyOrderSelection, LoyaltyRuleRefresh,
     LoyaltySyncStatus,
 };
+use storage::recipe_stock::RecipeConsumptionResult;
 use storage::{
     fetch_demo_sheet_csv_bundle, list_system_printers, resolve_app_db_path, BackupEncryptionStatus,
     BackupEntrySummary, BackupHealth, BackupManifest, BootstrapAdminInput, CashShift,
@@ -2431,6 +2432,13 @@ pub struct LaunchAtStartupResponse {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct RecipeConsumptionResponse {
+    pub available: bool,
+    pub result: Option<RecipeConsumptionResult>,
+    pub error: Option<StorageError>,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct WorkspaceOpsResponse {
     pub available: bool,
     pub snapshot: Option<WorkspaceOpsSnapshot>,
@@ -2578,6 +2586,33 @@ fn get_workspace_ops_data(
         None => WorkspaceOpsResponse {
             available: false,
             snapshot: None,
+            error: state.init_error.clone(),
+        },
+    }
+}
+
+/// Trừ kho theo công thức cho các đơn đã thanh toán chưa được trừ (idempotent).
+#[tauri::command]
+fn apply_recipe_stock_consumption(
+    state: tauri::State<'_, AppStorageState>,
+    session_token: String,
+) -> RecipeConsumptionResponse {
+    match &state.manager {
+        Some(manager) => match manager.apply_recipe_stock_consumption(&session_token) {
+            Ok(result) => RecipeConsumptionResponse {
+                available: true,
+                result: Some(result),
+                error: None,
+            },
+            Err(error) => RecipeConsumptionResponse {
+                available: false,
+                result: None,
+                error: Some(error),
+            },
+        },
+        None => RecipeConsumptionResponse {
+            available: false,
+            result: None,
             error: state.init_error.clone(),
         },
     }
@@ -4121,6 +4156,7 @@ pub fn run() {
             set_launch_at_startup,
             get_workspace_ops_data,
             save_workspace_ops_data,
+            apply_recipe_stock_consumption,
             fetch_demo_sheet_tabs,
             get_demo_sheet_snapshot,
             save_demo_sheet_snapshot,

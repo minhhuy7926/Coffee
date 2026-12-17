@@ -106,9 +106,22 @@ import {
   type SizeOption,
 } from '../domain/cart';
 import { Dialog } from '../components/ui';
+import {
+  applyRecipeStockConsumption,
+  type LowStockAlertDto,
+} from '../data/inventory/recipeStockService';
+import type { SoldLine } from '../domain/inventory/recipes';
 import { BackupDialog } from '../components/backup/BackupDialog';
 import { POS_TOUR_STEPS, ProductTour } from '../components/tour/ProductTour';
 import type { BackupServicePort } from '../data/backup/backupService';
+
+function toSoldLines(lines: readonly CartLine[]): SoldLine[] {
+  return lines.map((line) => ({
+    productId: line.productId,
+    quantity: line.quantity,
+    modifiers: line.modifiers.map((m) => ({ id: m.id, quantity: m.quantity ?? 1 })),
+  }));
+}
 
 export interface OrderServicePort {
   readonly saveOrder: (input: SaveOrderInputDto) => Promise<OrderDetailDto>;
@@ -904,6 +917,30 @@ export function POSShellPage({
     hasRestoredDraft && draftRestoredNotice ? draftRestoredNotice : null,
   );
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
+  const [lowStockAlerts, setLowStockAlerts] = useState<readonly LowStockAlertDto[]>([]);
+  const dismissedLowStockRef = useRef<Set<string>>(new Set());
+
+  /** Trừ kho theo công thức (idempotent) rồi cập nhật cảnh báo nguyên liệu sắp hết. */
+  const runRecipeStockConsumption = useCallback(async (soldLines: readonly SoldLine[] = []) => {
+    const result = await applyRecipeStockConsumption(soldLines);
+    if (!result) return;
+    const lowIds = new Set(result.lowStock.map((item) => item.id));
+    for (const id of [...dismissedLowStockRef.current]) {
+      if (!lowIds.has(id)) dismissedLowStockRef.current.delete(id);
+    }
+    setLowStockAlerts(result.lowStock.filter((item) => !dismissedLowStockRef.current.has(item.id)));
+  }, []);
+
+  const handleDismissLowStock = useCallback(() => {
+    setLowStockAlerts((current) => {
+      for (const item of current) dismissedLowStockRef.current.add(item.id);
+      return [];
+    });
+  }, []);
+
+  useEffect(() => {
+    void runRecipeStockConsumption();
+  }, [runRecipeStockConsumption]);
 
   const [activeOrder, setActiveOrder] = useState<ActivePersistedOrderMeta | null>(() =>
     hasRestoredDraft && initialDraftSnapshot
@@ -1585,6 +1622,7 @@ export function POSShellPage({
       }
 
       const orderForPayment = await ensureOrderPersisted();
+      const paidCartLines = cart.lines;
       const receiptLines = mapCartLinesToReceiptPreview(cart.lines);
       const snapshotSubtotalVnd = cartTotals.subtotalVnd;
       const snapshotLoyaltySelection = loyaltySelection;
@@ -1627,6 +1665,7 @@ export function POSShellPage({
           : `Đã thanh toán đơn ${paidOrderCode}`,
       );
       void refreshUnpaidOrders();
+      void runRecipeStockConsumption(toSoldLines(paidCartLines));
       void refreshLoyaltyConfigAndSync();
 
       return {
@@ -1663,6 +1702,7 @@ export function POSShellPage({
       };
     },
     [
+      runRecipeStockConsumption,
       cart.lines,
       cartTotals.discountVnd,
       cartTotals.subtotalVnd,
@@ -1701,6 +1741,7 @@ export function POSShellPage({
       if (result.status === 'CONFIRMED' && result.payment) {
         const payment = result.payment;
         const paidOrderCode = preparedOrder.displayCode ?? preparedOrder.orderCode;
+        const paidCartLines = cart.lines;
         const receiptLines = mapCartLinesToReceiptPreview(cart.lines);
         const snapshotSubtotalVnd = cartTotals.subtotalVnd;
         const snapshotLoyaltySelection = loyaltySelection;
@@ -1723,6 +1764,7 @@ export function POSShellPage({
             : `SePay đã xác nhận đơn ${paidOrderCode} · Kiểm tra hàng đợi in bill`,
         );
         void refreshUnpaidOrders();
+        void runRecipeStockConsumption(toSoldLines(paidCartLines));
         void refreshLoyaltyConfigAndSync();
 
         return {
@@ -1777,6 +1819,7 @@ export function POSShellPage({
       };
     },
     [
+      runRecipeStockConsumption,
       cart.lines,
       cartTotals.discountVnd,
       cartTotals.subtotalVnd,
@@ -1824,6 +1867,7 @@ export function POSShellPage({
       );
 
       const paidOrderCode = orderForPayment.displayCode ?? orderForPayment.orderCode;
+      const paidCartLines = cart.lines;
       cartSessionRef.current += 1;
       cartVersionRef.current += 1;
       pendingCreatePayloadRef.current = null;
@@ -1841,6 +1885,7 @@ export function POSShellPage({
           : `Đã thanh toán VietQR đơn ${paidOrderCode} · Kiểm tra hàng đợi in bill`,
       );
       void refreshUnpaidOrders();
+      void runRecipeStockConsumption(toSoldLines(paidCartLines));
       void refreshLoyaltyConfigAndSync();
 
       return {
@@ -1881,6 +1926,7 @@ export function POSShellPage({
       };
     },
     [
+      runRecipeStockConsumption,
       cart.lines,
       cartTotals.discountVnd,
       cartTotals.subtotalVnd,
@@ -1952,6 +1998,8 @@ export function POSShellPage({
           feedbackMessage={feedbackMessage}
           errorBanner={errorBanner}
           menuWarning={menuWarning}
+          lowStockAlerts={lowStockAlerts}
+          onDismissLowStock={handleDismissLowStock}
           quantityByProductId={quantityByProductId}
           onQuickAddItem={handleQuickAddItem}
           onCustomizeItem={handleOpenCustomizeItem}

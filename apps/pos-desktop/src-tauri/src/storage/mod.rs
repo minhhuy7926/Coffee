@@ -18,6 +18,7 @@ pub mod orders;
 pub mod payments;
 pub mod payos;
 pub mod printing;
+pub mod recipe_stock;
 pub mod refunds;
 pub mod repository;
 pub mod sepay;

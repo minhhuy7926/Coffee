@@ -5,10 +5,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 const STORE_SETTINGS_KEY: &str = "store_settings_json";
-const WORKSPACE_INVENTORY_KEY: &str = "workspace_inventory_json";
-const WORKSPACE_MOVEMENTS_KEY: &str = "workspace_stock_movements_json";
+pub(crate) const WORKSPACE_INVENTORY_KEY: &str = "workspace_inventory_json";
+pub(crate) const WORKSPACE_MOVEMENTS_KEY: &str = "workspace_stock_movements_json";
 const WORKSPACE_EXPENSES_KEY: &str = "workspace_expenses_json";
-const MAX_WORKSPACE_JSON_BYTES: usize = 2 * 1024 * 1024;
+pub(crate) const WORKSPACE_RECIPES_KEY: &str = "workspace_recipes_json";
+pub(crate) const MAX_WORKSPACE_JSON_BYTES: usize = 2 * 1024 * 1024;
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -34,18 +35,24 @@ pub struct WorkspaceOpsSnapshot {
     pub inventory: Option<Value>,
     pub movements: Option<Value>,
     pub expenses: Option<Value>,
+    pub recipes: Option<Value>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SaveWorkspaceOpsInput {
     pub expected: Option<WorkspaceOpsSnapshot>,
     pub inventory: Option<Value>,
     pub movements: Option<Value>,
     pub expenses: Option<Value>,
+    #[serde(default)]
+    pub recipes: Option<Value>,
 }
 
-fn read_meta_text(conn: &rusqlite::Connection, key: &str) -> Result<Option<String>, StorageError> {
+pub(crate) fn read_meta_text(
+    conn: &rusqlite::Connection,
+    key: &str,
+) -> Result<Option<String>, StorageError> {
     conn.query_row(
         "SELECT meta_value FROM app_metadata WHERE meta_key = ?1",
         params![key],
@@ -55,7 +62,7 @@ fn read_meta_text(conn: &rusqlite::Connection, key: &str) -> Result<Option<Strin
     .map_err(|err| map_rusqlite_error(err, "Read app_metadata for workspace"))
 }
 
-fn upsert_meta_text(
+pub(crate) fn upsert_meta_text(
     tx: &rusqlite::Transaction<'_>,
     key: &str,
     value: &str,
@@ -72,7 +79,10 @@ fn upsert_meta_text(
     Ok(())
 }
 
-fn serialize_checked_array(value: &Value, field_label: &str) -> Result<String, StorageError> {
+pub(crate) fn serialize_checked_array(
+    value: &Value,
+    field_label: &str,
+) -> Result<String, StorageError> {
     if !value.is_array() {
         return Err(StorageError::ValidationFailed(format!(
             "Dữ liệu {field_label} phải ở dạng danh sách JSON hợp lệ."
@@ -89,7 +99,7 @@ fn serialize_checked_array(value: &Value, field_label: &str) -> Result<String, S
     Ok(json)
 }
 
-fn parse_optional_json(raw: Option<String>) -> Option<Value> {
+pub(crate) fn parse_optional_json(raw: Option<String>) -> Option<Value> {
     raw.and_then(|text| serde_json::from_str::<Value>(&text).ok())
 }
 
@@ -178,6 +188,7 @@ impl StorageManager {
             inventory: parse_optional_json(read_meta_text(&conn, WORKSPACE_INVENTORY_KEY)?),
             movements: parse_optional_json(read_meta_text(&conn, WORKSPACE_MOVEMENTS_KEY)?),
             expenses: parse_optional_json(read_meta_text(&conn, WORKSPACE_EXPENSES_KEY)?),
+            recipes: parse_optional_json(read_meta_text(&conn, WORKSPACE_RECIPES_KEY)?),
         })
     }
 
@@ -202,16 +213,24 @@ impl StorageManager {
             .as_ref()
             .map(|v| serialize_checked_array(v, "chi phí vận hành"))
             .transpose()?;
+        let recipes_json = input
+            .recipes
+            .as_ref()
+            .map(|v| serialize_checked_array(v, "công thức món"))
+            .transpose()?;
 
         let mut conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|err| map_rusqlite_error(err, "Begin save workspace ops transaction"))?;
         if let Some(expected) = input.expected {
+            // The sample cleanup only sends inventory, movements and expenses: recipes are not part of
+            // this stale check, so saved recipes never make a cleanup look outdated.
             let current = WorkspaceOpsSnapshot {
                 inventory: parse_optional_json(read_meta_text(&tx, WORKSPACE_INVENTORY_KEY)?),
                 movements: parse_optional_json(read_meta_text(&tx, WORKSPACE_MOVEMENTS_KEY)?),
                 expenses: parse_optional_json(read_meta_text(&tx, WORKSPACE_EXPENSES_KEY)?),
+                recipes: expected.recipes.clone(),
             };
             if current != expected {
                 return Err(StorageError::ValidationFailed(
@@ -228,6 +247,9 @@ impl StorageManager {
         if let Some(ref json) = expenses_json {
             upsert_meta_text(&tx, WORKSPACE_EXPENSES_KEY, json)?;
         }
+        if let Some(ref json) = recipes_json {
+            upsert_meta_text(&tx, WORKSPACE_RECIPES_KEY, json)?;
+        }
         tx.commit()
             .map_err(|err| map_rusqlite_error(err, "Commit workspace ops data"))?;
 
@@ -235,6 +257,7 @@ impl StorageManager {
             inventory: parse_optional_json(read_meta_text(&conn, WORKSPACE_INVENTORY_KEY)?),
             movements: parse_optional_json(read_meta_text(&conn, WORKSPACE_MOVEMENTS_KEY)?),
             expenses: parse_optional_json(read_meta_text(&conn, WORKSPACE_EXPENSES_KEY)?),
+            recipes: parse_optional_json(read_meta_text(&conn, WORKSPACE_RECIPES_KEY)?),
         })
     }
 }

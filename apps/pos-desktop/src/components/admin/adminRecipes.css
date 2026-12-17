@@ -1,0 +1,218 @@
+/* "Công thức món" panel (recipe / BOM editor). Tokens only; layout base from desktopAdmin.css. */
+.dadmin-recipes-intro {
+  margin: 0;
+  max-width: 72ch;
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-normal);
+  color: var(--color-text-secondary);
+}
+
+.dadmin-recipes-layout {
+  grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
+}
+
+.dadmin-recipes-layout .dadmin-table-wrap {
+  max-height: 640px;
+  overflow-y: auto;
+}
+
+.dadmin-recipes-row {
+  cursor: pointer;
+}
+
+.dadmin-recipes-row:hover td {
+  background-color: var(--color-bg-hover);
+}
+
+.dadmin-recipes-row.is-selected td {
+  background-color: var(--color-primary-subtle);
+}
+
+.dadmin-recipes-pick {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-height: var(--size-touch-min);
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-text-primary);
+  font: inherit;
+  line-height: var(--line-height-normal);
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.dadmin-recipes-pick:focus-visible,
+.dadmin-recipes-input:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 2px;
+}
+
+.dadmin-recipes-editor {
+  position: sticky;
+  top: var(--space-4);
+}
+
+.dadmin-recipes-editor form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.dadmin-recipes-editor h2 {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.dadmin-recipes-lines {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  align-items: flex-start;
+}
+
+.dadmin-recipes-line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 104px 84px 44px;
+  gap: var(--space-2);
+  align-items: center;
+  width: 100%;
+}
+
+.dadmin-recipes-line--head {
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-muted);
+  line-height: var(--line-height-snug);
+}
+
+.dadmin-recipes-line--head .is-num {
+  text-align: right;
+}
+
+.dadmin-recipes-qty {
+  position: relative;
+  display: block;
+}
+
+.dadmin-recipes-qty .dadmin-recipes-input {
+  padding-right: 40px;
+}
+
+.dadmin-recipes-qty__unit {
+  position: absolute;
+  top: 50%;
+  right: var(--space-2);
+  transform: translateY(-50%);
+  max-width: 34px;
+  overflow: hidden;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-muted);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.dadmin-recipes-line .dadmin-select,
+.dadmin-recipes-input {
+  width: 100%;
+  min-height: var(--size-touch-min);
+  font-size: var(--font-size-sm);
+}
+
+.dadmin-recipes-input {
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--input-border);
+  background-color: var(--input-bg);
+  color: var(--color-text-primary);
+  font-family: var(--font-sans);
+  text-align: right;
+}
+
+.dadmin-recipes-input:hover {
+  border-color: var(--input-border-hover);
+}
+
+.dadmin-recipes-line__cost {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: center;
+  min-height: var(--size-touch-min);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-primary);
+}
+
+.dadmin-recipes-line__cost small {
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-regular);
+  color: var(--color-text-muted);
+}
+
+.dadmin-recipes-summary {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-3);
+  margin: 0;
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background-color: var(--color-bg-subtle);
+}
+
+.dadmin-recipes-summary dt {
+  font-size: var(--font-size-xs);
+  color: var(--color-text-muted);
+  line-height: var(--line-height-snug);
+}
+
+.dadmin-recipes-summary dd {
+  margin: var(--space-1) 0 0;
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-primary);
+}
+
+.dadmin-recipes-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  padding: var(--space-4);
+  text-align: center;
+  font-size: var(--font-size-sm);
+  color: var(--color-text-muted);
+}
+
+@media (max-width: 1100px) {
+  .dadmin-recipes-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .dadmin-recipes-editor {
+    position: static;
+  }
+
+  .dadmin-recipes-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 520px) {
+  .dadmin-recipes-line {
+    grid-template-columns: minmax(0, 1fr) 104px 44px;
+  }
+
+  .dadmin-recipes-line__item {
+    grid-column: 1 / -1;
+  }
+
+  .dadmin-recipes-line--head {
+    display: none;
+  }
+}

@@ -393,6 +393,9 @@ export function AdminInventoryPanel({
               >
                 <option value="Cà phê & Trà">Cà phê & Trà</option>
                 <option value="Sữa & Topping">Sữa & Topping</option>
+                <option value="Đường & Siro">Đường & Siro</option>
+                <option value="Hoa quả tươi">Hoa quả tươi</option>
+                <option value="Đồ ăn vặt">Đồ ăn vặt</option>
                 <option value="Bao bì tiêu hao">Bao bì tiêu hao</option>
               </select>
             </label>

@@ -54,6 +54,7 @@ function readDemoAdminDesktop(): DesktopAdminSection | null {
     param === 'shifts' ||
     param === 'menu' ||
     param === 'inventory' ||
+    param === 'recipes' ||
     param === 'costs' ||
     param === 'settings'
   ) {
