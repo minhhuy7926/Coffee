@@ -175,6 +175,16 @@ const UNIFIED_SERVICE_SELECTION: OrderServiceSelection = {
   tableNameSnapshot: '',
 };
 
+export interface PosDraftSnapshot {
+  readonly cart: CartState;
+  readonly activeOrder: ActivePersistedOrderMeta | null;
+  readonly hasUnsavedChanges: boolean;
+  readonly clientSaveKey: string;
+  readonly loyaltyDecision: 'undecided' | 'declined' | 'attached';
+  readonly loyaltyCustomer: LoyaltyCustomerDto | null;
+  readonly loyaltySelection: LoyaltyOrderSelectionDto | null;
+}
+
 export interface POSShellPageProps {
   readonly initialCategoryId?: string;
   readonly initialSearchQuery?: string;
@@ -206,6 +216,10 @@ export interface POSShellPageProps {
   readonly onOpenBackup?: () => void;
   readonly operatorRole?: 'STAFF' | 'ADMIN';
   readonly sepayStatusOverride?: SepayConfigStatusDto;
+  readonly initialDraftSnapshot?: PosDraftSnapshot | null;
+  readonly draftRestoredNotice?: string | null;
+  readonly onDraftSnapshotChange?: (snapshot: PosDraftSnapshot | null) => void;
+  readonly onShiftClosedLogout?: () => void;
 }
 
 type DemoLoyaltyMode =
@@ -362,8 +376,16 @@ export function POSShellPage({
   onOpenBackup,
   operatorRole,
   sepayStatusOverride,
+  initialDraftSnapshot,
+  draftRestoredNotice,
+  onDraftSnapshotChange,
+  onShiftClosedLogout,
 }: POSShellPageProps) {
   const demoLoyaltyMode = useMemo(() => (isTauriRuntime() ? null : readDemoLoyaltyMode()), []);
+  const hasRestoredDraft = Boolean(
+    initialDraftSnapshot &&
+      (initialDraftSnapshot.cart.lines.length > 0 || initialDraftSnapshot.activeOrder !== null),
+  );
 
   const demoOrderService = useMemo<OrderServicePort | null>(() => {
     if (!demoLoyaltyMode || orderService !== DEFAULT_ORDER_SERVICE) return null;
@@ -702,7 +724,9 @@ export function POSShellPage({
   );
 
   const [cart, setCart] = useState<CartState>(() =>
-    resolveInitialCart(demoCartSeed, demoLoyaltyMode),
+    hasRestoredDraft && initialDraftSnapshot
+      ? initialDraftSnapshot.cart
+      : resolveInitialCart(demoCartSeed, demoLoyaltyMode),
   );
   const [customizeTarget, setCustomizeTarget] = useState<{
     readonly item: MenuItem;
@@ -762,31 +786,40 @@ export function POSShellPage({
 
   // Loyalty state for the active order
   const [loyaltyDecision, setLoyaltyDecision] = useState<'undecided' | 'declined' | 'attached'>(
-    () => (demoLoyaltyMode === 'zero' || demoLoyaltyMode === 'offline' ? 'attached' : 'undecided'),
+    () =>
+      hasRestoredDraft && initialDraftSnapshot
+        ? initialDraftSnapshot.loyaltyDecision
+        : demoLoyaltyMode === 'zero' || demoLoyaltyMode === 'offline'
+          ? 'attached'
+          : 'undecided',
   );
   const [loyaltyCustomer, setLoyaltyCustomer] = useState<LoyaltyCustomerDto | null>(() =>
-    demoLoyaltyMode === 'zero' || demoLoyaltyMode === 'offline'
-      ? {
-          customer_id: 'demo-cust-a',
-          display_name: 'Khách mẫu A',
-          phone_masked: '09•• ••• 123',
-          balance: 120,
-          cloud_confirmed: demoLoyaltyMode !== 'offline',
-        }
-      : null,
+    hasRestoredDraft && initialDraftSnapshot
+      ? initialDraftSnapshot.loyaltyCustomer
+      : demoLoyaltyMode === 'zero' || demoLoyaltyMode === 'offline'
+        ? {
+            customer_id: 'demo-cust-a',
+            display_name: 'Khách mẫu A',
+            phone_masked: '09•• ••• 123',
+            balance: 120,
+            cloud_confirmed: demoLoyaltyMode !== 'offline',
+          }
+        : null,
   );
   const [loyaltySelection, setLoyaltySelection] = useState<LoyaltyOrderSelectionDto | null>(() =>
-    demoLoyaltyMode === 'zero'
-      ? {
-          order_id: 'ord-demo-0030',
-          customer_id: 'demo-cust-a',
-          redeem_points: 60,
-          redeem_value_vnd: 30000,
-          discount_label: 'Đổi điểm',
-          order_revision: 2,
-          total_vnd: 0,
-        }
-      : null,
+    hasRestoredDraft && initialDraftSnapshot
+      ? initialDraftSnapshot.loyaltySelection
+      : demoLoyaltyMode === 'zero'
+        ? {
+            order_id: 'ord-demo-0030',
+            customer_id: 'demo-cust-a',
+            redeem_points: 60,
+            redeem_value_vnd: 30000,
+            discount_label: 'Đổi điểm',
+            order_revision: 2,
+            total_vnd: 0,
+          }
+        : null,
   );
   const [loyaltyBusy, setLoyaltyBusy] = useState(false);
   const [loyaltyError, setLoyaltyError] = useState<string | null>(null);
@@ -866,25 +899,61 @@ export function POSShellPage({
 
   const [initialCheckoutTender] = useState<string>(() => readUrlOption('demoTender') ?? '');
   const paymentIdempotencyKeyRef = useRef<string | null>(null);
-  const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
+  const [feedbackMessage, setFeedbackMessage] = useState<string | null>(() =>
+    hasRestoredDraft && draftRestoredNotice ? draftRestoredNotice : null,
+  );
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
 
   const [activeOrder, setActiveOrder] = useState<ActivePersistedOrderMeta | null>(() =>
-    demoLoyaltyMode === 'zero'
-      ? {
-          orderId: 'ord-demo-0030',
-          orderCode: 'ORD-0030',
-          status: 'OPEN',
-          revision: 2,
-          updatedAt: new Date().toISOString(),
-          serviceMode: 'TAKEAWAY',
-          tableId: null,
-          tableNameSnapshot: '',
-        }
-      : null,
+    hasRestoredDraft && initialDraftSnapshot
+      ? initialDraftSnapshot.activeOrder
+      : demoLoyaltyMode === 'zero'
+        ? {
+            orderId: 'ord-demo-0030',
+            orderCode: 'ORD-0030',
+            status: 'OPEN',
+            revision: 2,
+            updatedAt: new Date().toISOString(),
+            serviceMode: 'TAKEAWAY',
+            tableId: null,
+            tableNameSnapshot: '',
+          }
+        : null,
   );
-  const [hasUnsavedChanges, setHasUnsavedChanges] = useState<boolean>(false);
-  const [clientSaveKey, setClientSaveKey] = useState<string>(() => createClientSaveKey());
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState<boolean>(() =>
+    hasRestoredDraft && initialDraftSnapshot ? initialDraftSnapshot.hasUnsavedChanges : false,
+  );
+  const [clientSaveKey, setClientSaveKey] = useState<string>(() =>
+    hasRestoredDraft && initialDraftSnapshot
+      ? initialDraftSnapshot.clientSaveKey
+      : createClientSaveKey(),
+  );
+
+  useEffect(() => {
+    if (!onDraftSnapshotChange) return;
+    if (cart.lines.length > 0 || activeOrder !== null) {
+      onDraftSnapshotChange({
+        cart,
+        activeOrder,
+        hasUnsavedChanges,
+        clientSaveKey,
+        loyaltyDecision,
+        loyaltyCustomer,
+        loyaltySelection,
+      });
+    } else {
+      onDraftSnapshotChange(null);
+    }
+  }, [
+    activeOrder,
+    cart,
+    clientSaveKey,
+    hasUnsavedChanges,
+    loyaltyCustomer,
+    loyaltyDecision,
+    loyaltySelection,
+    onDraftSnapshotChange,
+  ]);
   const pendingCreatePayloadRef = useRef<SaveOrderInputDto | null>(null);
   const cartVersionRef = useRef(0);
   const cartSessionRef = useRef(0);
@@ -2047,7 +2116,7 @@ export function POSShellPage({
             onClose={() => setCashShiftDialogOpen(false)}
             service={shiftService}
             canManageCash={operatorRole !== 'STAFF'}
-            onLogoutAfterClose={onLock}
+            onLogoutAfterClose={onShiftClosedLogout ?? onLock}
           />
           <PrintQueueDialog
             open={printQueueDialogOpen}
