@@ -9,6 +9,7 @@ pub mod demochitieu;
 pub mod diagnostics;
 pub mod encrypted_backup;
 pub mod error;
+mod label_dispatch;
 pub mod labels;
 pub mod loyalty;
 pub mod menu_cache;

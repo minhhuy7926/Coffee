@@ -343,7 +343,7 @@ export function MenuManager({ demoMode = false }: { demoMode?: boolean }) {
             />
           </div>
           <div>
-            <label htmlFor="menu-status">Hiển thị</label>
+            <label htmlFor="menu-status">Trạng thái</label>
             <select
               id="menu-status"
               name="menuStatus"
@@ -351,8 +351,8 @@ export function MenuManager({ demoMode = false }: { demoMode?: boolean }) {
               onChange={(event) => setFilter(event.target.value as Filter)}
             >
               <option value="all">Tất cả</option>
-              <option value="visible">Đang hiện</option>
-              <option value="hidden">Đã ẩn</option>
+              <option value="visible">{kind === 'product' ? 'Đang kinh doanh' : 'Đang hiện'}</option>
+              <option value="hidden">{kind === 'product' ? 'Ngừng bán' : 'Đã ẩn'}</option>
             </select>
           </div>
         </div>
@@ -434,8 +434,8 @@ export function MenuManager({ demoMode = false }: { demoMode?: boolean }) {
                       {kind === 'product' && !(item as MenuProduct).is_available && item.is_active
                         ? 'Hết hàng'
                         : item.is_active
-                          ? 'Đang hiện'
-                          : 'Đã ẩn'}
+                          ? (kind === 'product' ? 'Đang bán' : 'Đang hiện')
+                          : (kind === 'product' ? 'Ngừng bán' : 'Đã ẩn')}
                     </span>
                   </div>
                   <div className="admin-ios-row__sub">
@@ -651,7 +651,7 @@ export function MenuManager({ demoMode = false }: { demoMode?: boolean }) {
                   checked={draft.is_active}
                   onChange={(event) => update('is_active', event.target.checked)}
                 />
-                Hiển thị trên POS
+                {draft.kind === 'product' ? 'Cho phép bán trên POS' : 'Hiển thị trên POS'}
               </label>
               {draft.kind === 'product' && (
                 <label>

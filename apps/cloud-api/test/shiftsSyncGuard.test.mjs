@@ -206,6 +206,7 @@ test('D1 shift sync refuses stale SHIFT_OPEN overwrite of SHIFT_CLOSED and prese
     assert.equal(adminShifts.shifts.length, 1);
     const saved = adminShifts.shifts[0];
     assert.equal(saved.status, 'SHIFT_CLOSED');
+    assert.equal(saved.handover_difference_vnd, null);
     assert.equal(saved.counted_cash_vnd, 795_000);
     assert.equal(saved.closing_variance_vnd, -5_000);
     assert.equal(saved.closing_note, 'Thiếu 5k tiền lẻ');
@@ -255,6 +256,9 @@ test('D1 shift sync refuses stale SHIFT_OPEN overwrite of SHIFT_CLOSED and prese
       closed_by_staff_id: 'staff_b',
       closed_by_name_snapshot: 'Nhân viên B',
       opening_float_vnd: 500_000,
+      reference_shift_id: shiftId,
+      reference_handover_vnd: 495_000,
+      opening_variance_vnd: 5_000,
       expected_cash_vnd: 740_000,
       counted_cash_vnd: 740_000,
       closing_variance_vnd: 0,
@@ -270,6 +274,12 @@ test('D1 shift sync refuses stale SHIFT_OPEN overwrite of SHIFT_CLOSED and prese
     assert.equal(body25.status, 'recorded');
     assert.equal(body25.handover_count, 25);
 
+    const history = await (await call('/api/v1/admin/shifts', adminToken)).json();
+    const previous = history.shifts.find(s => s.shift_id === shiftId);
+    assert.equal(previous.handover_difference_vnd, 5_000);
+    assert.equal(previous.handover_withdrawn_vnd, 300_000);
+    assert.equal(previous.closing_variance_vnd, -5_000);
+    assert.equal(previous.next_cashier, 'Nhân viên A');
     const tk25 = await (await call('/api/v1/admin/timekeeping?month=2026-12', adminToken)).json();
     const saved25 = tk25.shifts.find((s) => s.shift_id === shift25Id);
     assert.ok(saved25, '25-handover shift must appear in timekeeping');

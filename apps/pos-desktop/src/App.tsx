@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { DesktopAdminShell, type DesktopAdminSection } from './components/admin/DesktopAdminShell';
 import { StaffAccess } from './components/auth/StaffAccess';
 import { StaffManagerDialog } from './components/auth/StaffManagerDialog';
@@ -9,7 +9,7 @@ import { ShiftOpeningGate } from './components/shifts/ShiftOpeningGate';
 import { logoutStaff, type StaffSessionDto } from './data/auth/authService';
 import { isTauriRuntime, photodataMenu } from './data/menu';
 import type { ShiftSummaryDto } from './data/shifts';
-import { POSShellPage } from './pages/POSShellPage';
+import { POSShellPage, type PosDraftSnapshot } from './pages/POSShellPage';
 
 const DEMO_CLOSE_SHIFT_SUMMARY: ShiftSummaryDto = {
   shift: {
@@ -97,6 +97,21 @@ export default function App() {
   const [sessionNotice, setSessionNotice] = useState<string | null>(null);
   const [staffManagerOpen, setStaffManagerOpen] = useState(false);
   const [backupOpen, setBackupOpen] = useState(false);
+  const [preservedDraft, setPreservedDraft] = useState<PosDraftSnapshot | null>(null);
+  const preservedDraftRef = useRef<PosDraftSnapshot | null>(null);
+  const [draftRestoredNotice, setDraftRestoredNotice] = useState<string | null>(null);
+  const adminViewRef = useRef<'admin' | 'pos'>('admin');
+  adminViewRef.current = adminView;
+  const resumePosAfterLockRef = useRef(false);
+
+  const handleDraftSnapshotChange = useCallback((next: PosDraftSnapshot | null) => {
+    if (next === null && preservedDraftRef.current === null) return;
+    preservedDraftRef.current = next;
+    setPreservedDraft(next);
+    if (next === null) {
+      setDraftRestoredNotice(null);
+    }
+  }, []);
 
   useEffect(() => {
     if (session?.role !== 'ADMIN') return;
@@ -115,13 +130,21 @@ export default function App() {
   useEffect(() => {
     const expire = (event: Event) => {
       const detail = (event as CustomEvent<{ reason?: string }>).detail;
+      const hasDraft = preservedDraftRef.current !== null;
+      if (hasDraft) {
+        setDraftRestoredNotice('Đã khôi phục đơn đang làm dở trước khi khóa màn hình.');
+      }
+      resumePosAfterLockRef.current = hasDraft && adminViewRef.current === 'pos';
       setStaffManagerOpen(false);
       setBackupOpen(false);
       setShiftGateCleared(false);
       setAdminView('admin');
       setSession(null);
       setSessionNotice(
-        detail?.reason ?? 'Phiên làm việc đã hết hạn. Vui lòng đăng nhập lại để tiếp tục.',
+        detail?.reason ??
+          (hasDraft
+            ? 'Phiên làm việc đã hết hạn. Đơn đang làm dở vẫn được giữ tạm — vui lòng đăng nhập lại để tiếp tục.'
+            : 'Phiên làm việc đã hết hạn. Vui lòng đăng nhập lại để tiếp tục.'),
       );
     };
     window.addEventListener('brewpos-session-expired', expire);
@@ -132,6 +155,12 @@ export default function App() {
     if (!session) return;
     let timer: ReturnType<typeof setTimeout>;
     const lock = () => {
+      const hasDraft = preservedDraftRef.current !== null;
+      if (hasDraft) {
+        setDraftRestoredNotice('Đã khôi phục đơn đang làm dở trước khi khóa màn hình.');
+      }
+      resumePosAfterLockRef.current =
+        hasDraft && session.role === 'ADMIN' && adminViewRef.current === 'pos';
       setStaffManagerOpen(false);
       setBackupOpen(false);
       setShiftGateCleared(false);
@@ -139,7 +168,9 @@ export default function App() {
       void logoutStaff().catch(() => {});
       setSession(null);
       setSessionNotice(
-        'Phiên làm việc đã tự khóa sau 15 phút không thao tác. Vui lòng đăng nhập lại.',
+        hasDraft
+          ? 'Phiên làm việc đã tự khóa sau 15 phút không thao tác. Đơn đang làm dở vẫn được giữ tạm — vui lòng đăng nhập lại để tiếp tục.'
+          : 'Phiên làm việc đã tự khóa sau 15 phút không thao tác. Vui lòng đăng nhập lại.',
       );
     };
     const reset = () => {
@@ -213,6 +244,25 @@ export default function App() {
   }
 
   const handleLogout = () => {
+    const hasDraft = preservedDraftRef.current !== null;
+    if (hasDraft) {
+      setDraftRestoredNotice('Đã khôi phục đơn đang làm dở trước khi khóa màn hình.');
+    }
+    resumePosAfterLockRef.current = hasDraft && adminViewRef.current === 'pos';
+    setStaffManagerOpen(false);
+    setBackupOpen(false);
+    setShiftGateCleared(false);
+    setAdminView('admin');
+    setSessionNotice(null);
+    void logoutStaff().catch(() => {});
+    setSession(null);
+  };
+
+  const handleShiftClosedLogout = () => {
+    preservedDraftRef.current = null;
+    resumePosAfterLockRef.current = false;
+    setPreservedDraft(null);
+    setDraftRestoredNotice(null);
     setStaffManagerOpen(false);
     setBackupOpen(false);
     setShiftGateCleared(false);
@@ -229,9 +279,15 @@ export default function App() {
         onAuthenticated={(nextSession) => {
           setSessionNotice(null);
           // Staff must pass the Shift Opening / Handover gate before selling;
-          // Admin enters the dedicated Admin Workspace directly and can switch to POS in 1 click.
+          // Admin enters the dedicated Admin Workspace directly and can switch to POS in 1 click,
+          // or resumes POS directly if an unsaved draft was preserved before auto-lock.
           setShiftGateCleared(nextSession.role === 'ADMIN');
-          setAdminView('admin');
+          const resumePos =
+            nextSession.role === 'ADMIN' &&
+            resumePosAfterLockRef.current &&
+            preservedDraftRef.current !== null;
+          resumePosAfterLockRef.current = false;
+          setAdminView(resumePos ? 'pos' : 'admin');
           setSession(nextSession);
         }}
       />
@@ -263,6 +319,10 @@ export default function App() {
         <POSShellPage
           operatorName={`${session.display_name} · ${roleLabel}`}
           operatorRole={session.role}
+          initialDraftSnapshot={preservedDraft}
+          draftRestoredNotice={draftRestoredNotice}
+          onDraftSnapshotChange={handleDraftSnapshotChange}
+          onShiftClosedLogout={handleShiftClosedLogout}
           onOpenAdminHome={session.role === 'ADMIN' ? () => setAdminView('admin') : undefined}
           onManageStaff={session.role === 'ADMIN' ? () => setStaffManagerOpen(true) : undefined}
           onOpenBackup={session.role === 'ADMIN' ? () => setBackupOpen(true) : undefined}

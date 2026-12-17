@@ -5,6 +5,31 @@ use rusqlite::{params, Connection};
 use tempfile::TempDir;
 
 #[test]
+fn cloud_admin_opens_one_local_admin_session_with_audit() {
+    let dir = TempDir::new().expect("temp dir");
+    let manager = StorageManager::open(StorageConfig::new(dir.path().join("cloud-admin.sqlite")))
+        .expect("open database");
+    assert!(manager.login_admin_from_cloud("owner").is_err());
+    manager.bootstrap_admin(BootstrapAdminInput {
+        staff_id: Some("admin123".into()),
+        display_name: "Quản trị viên".into(),
+        pin: "Local@123".into(),
+    }).expect("bootstrap");
+    let session = manager.login_admin_from_cloud("owner").expect("cloud admin session");
+    assert_eq!(session.role, "ADMIN");
+    assert_eq!(session.staff_id, "admin123");
+    assert_eq!(session.display_name, "owner");
+    assert!(manager.require_role(&session.session_token, "ADMIN").is_ok());
+    assert_eq!(manager.require_role_identity(&session.session_token, "ADMIN").unwrap().display_name, "owner");
+    let conn = manager.conn.lock().expect("database");
+    let count: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM staff_auth_audit WHERE staff_id = 'admin123' AND event_type = 'LOGIN_OK' AND detail = 'CLOUD_ADMIN:owner'",
+        [], |row| row.get(0),
+    ).expect("audit");
+    assert_eq!(count, 1);
+}
+
+#[test]
 fn tc_bp27_online_backup_verifies_wal_and_preserves_last_good_on_destination_failure() {
     let dir = TempDir::new().expect("temp dir");
     let db = dir.path().join("live.sqlite");
@@ -122,6 +147,7 @@ fn tc_bp27_online_backup_verifies_wal_and_preserves_last_good_on_destination_fai
 
     let closed = manager
         .close_cash_shift(CloseCashShiftInput {
+            reviewed_expected_vnd: None,
             shift_id: shift.shift_id,
             counted_cash_vnd: 30000,
             note: String::new(),
@@ -1217,6 +1243,46 @@ impl PrinterPort for AcceptedPrinter {
 }
 
 #[test]
+fn daily_order_numbers_upgrade_and_cross_local_midnight() {
+    let mut db = Connection::open_in_memory().unwrap();
+    run_migrations_with_specs(&mut db, &MIGRATIONS[..16]).unwrap();
+    let insert = |db: &Connection, id: &str, created_at: &str| {
+        db.execute(
+            "INSERT INTO orders(order_id, order_code, status, line_count, total_quantity,
+             subtotal_vnd, total_vnd, created_at) VALUES (?1, 'ORD-' || ?1, 'DRAFT', 1, 1, 100, 100, ?2)",
+            [id, created_at],
+        ).unwrap();
+    };
+    insert(&db, "legacy", "2026-12-16T16:59:59Z");
+    run_migrations(&mut db).unwrap();
+    insert(&db, "held", "2026-12-16T16:59:59Z");
+    db.execute(
+        "UPDATE orders SET status='CANCELLED' WHERE order_id='held'",
+        [],
+    )
+    .unwrap();
+    insert(&db, "second", "2026-12-16T16:59:59Z");
+    insert(&db, "next", "2026-12-16T17:00:00Z");
+    let mut query = db.prepare(
+        "SELECT order_day || ' ' || display_code FROM orders_for_display ORDER BY creation_rowid",
+    ).unwrap();
+    let labels: Vec<String> = query
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(
+        labels,
+        [
+            "2026-12-16 ORD-legacy",
+            "2026-12-16 OR001",
+            "2026-12-16 OR002",
+            "2026-12-17 OR001"
+        ]
+    );
+}
+
+#[test]
 fn manual_qr_migration_preserves_existing_v11_data() {
     let dir = TempDir::new().expect("temp dir");
     let path = dir.path().join("upgrade.sqlite");
@@ -1400,6 +1466,7 @@ fn tc_bp14_02_reprints_never_create_new_payment_or_revenue() {
         .receipt_preview(&first.print_job_id)
         .expect("58mm preview");
     assert!(preview.contains("BẢN SAO"));
+    assert!(preview.contains(&format!("{} · OR001", order.order_day)));
     assert!(preview.contains("30.000 đ"));
     assert!(preview.lines().all(|line| line.chars().count() <= 32));
     let raw = Connection::open(path).expect("read db");
@@ -2060,13 +2127,13 @@ fn tc_bp09_02_catalog_crud_and_hide_persists_across_reopen() {
             .expect("hide coffee_04");
     }
 
-    // Reopen and verify active snapshot + persisted hidden record
+    // Reopen and verify the inactive product is visible in the offline snapshot.
     {
         let manager = StorageManager::open(StorageConfig::new(db_path)).expect("boot 2");
         let snapshot = manager.get_catalog_snapshot().expect("snapshot");
         assert_eq!(snapshot.state.total_products, 56);
         assert_eq!(snapshot.state.active_products, 55); // 55 + 1 created - 1 hidden
-        assert_eq!(snapshot.products.len(), 55);
+        assert_eq!(snapshot.products.len(), 56);
 
         let custom = manager
             .get_product_by_id("custom_coffee_99")
@@ -2087,7 +2154,10 @@ fn tc_bp09_02_catalog_crud_and_hide_persists_across_reopen() {
             .expect("get coffee_04")
             .expect("hidden row remains in SQLite");
         assert!(!hidden.is_active);
-        assert!(snapshot.products.iter().all(|p| p.id != "coffee_04"));
+        assert!(snapshot
+            .products
+            .iter()
+            .any(|p| p.id == "coffee_04" && !p.is_active));
     }
 }
 
@@ -2324,6 +2394,7 @@ fn tc_bp10_01_save_edit_reopen_and_multi_order_isolation() {
             .expect("save order 1");
         order_1_id = saved_1.order_id.clone();
         assert_eq!(saved_1.order_code, "ORD-0001");
+        assert_eq!(saved_1.display_code, "OR001");
         assert_eq!(saved_1.status, OrderStatus::Open);
         assert_eq!(saved_1.revision, 1);
         assert_eq!(saved_1.total_quantity, 3);
@@ -2346,6 +2417,7 @@ fn tc_bp10_01_save_edit_reopen_and_multi_order_isolation() {
             .expect("idempotent retry");
         assert_eq!(dup_retry.order_id, order_1_id);
         assert_eq!(dup_retry.order_code, "ORD-0001");
+        assert_eq!(dup_retry.display_code, saved_1.display_code);
 
         // Order 2: independent draft order
         let saved_2 = manager
@@ -2363,6 +2435,7 @@ fn tc_bp10_01_save_edit_reopen_and_multi_order_isolation() {
             .expect("save order 2");
         order_2_id = saved_2.order_id.clone();
         assert_eq!(saved_2.order_code, "ORD-0002");
+        assert_eq!(saved_2.display_code, "OR002");
         assert_eq!(saved_2.status, OrderStatus::Draft);
         assert_eq!(saved_2.total_vnd, 30000);
 
@@ -2381,6 +2454,7 @@ fn tc_bp10_01_save_edit_reopen_and_multi_order_isolation() {
             })
             .expect("update order 1");
         assert_eq!(updated_1.revision, 2);
+        assert_eq!(updated_1.display_code, saved_1.display_code);
         assert_eq!(updated_1.total_quantity, 4);
         assert_eq!(updated_1.total_vnd, 140000);
 
@@ -2953,6 +3027,7 @@ fn tc_bp12_01_02_shift_reconciliation_and_visible_variance() {
     assert_eq!(summary.cash_in_vnd, 20000);
     assert_eq!(summary.expected_cash_vnd, 270000);
     let no_note = manager.close_cash_shift(CloseCashShiftInput {
+        reviewed_expected_vnd: None,
         shift_id: shift.shift_id.clone(),
         counted_cash_vnd: 260000,
         note: String::new(),
@@ -2961,6 +3036,7 @@ fn tc_bp12_01_02_shift_reconciliation_and_visible_variance() {
     assert!(matches!(no_note, Err(StorageError::ValidationFailed(_))));
     let closed = manager
         .close_cash_shift(CloseCashShiftInput {
+            reviewed_expected_vnd: None,
             shift_id: shift.shift_id.clone(),
             counted_cash_vnd: 260000,
             note: "Thiếu 10.000đ, cần kiểm tra két".to_string(),
@@ -4224,6 +4300,7 @@ fn p0_migration_v13_preserves_v12_shifts_and_enforces_session_staff_midnight_var
         manager.open_cash_shift_for_session(
             &staff1.session_token,
             OpenCashShiftInput {
+                handover: None,
                 opening_float_vnd: 200_000,
                 idempotency_key: "p0-open-missing-note".into(),
                 shift_type: Some("TOI".into()),
@@ -4240,6 +4317,7 @@ fn p0_migration_v13_preserves_v12_shifts_and_enforces_session_staff_midnight_var
         .open_cash_shift_for_session(
             &staff1.session_token,
             OpenCashShiftInput {
+                handover: None,
                 opening_float_vnd: 200_000,
                 idempotency_key: "p0-open-toi-1".into(),
                 shift_type: Some("TOI".into()),
@@ -4263,6 +4341,7 @@ fn p0_migration_v13_preserves_v12_shifts_and_enforces_session_staff_midnight_var
         .open_cash_shift_for_session(
             &staff1.session_token,
             OpenCashShiftInput {
+                handover: None,
                 opening_float_vnd: 200_000,
                 idempotency_key: "p0-open-toi-1".into(),
                 shift_type: Some("TOI".into()),
@@ -4278,6 +4357,7 @@ fn p0_migration_v13_preserves_v12_shifts_and_enforces_session_staff_midnight_var
         manager.open_cash_shift_for_session(
             &staff2.session_token,
             OpenCashShiftInput {
+                handover: None,
                 opening_float_vnd: 200_000,
                 idempotency_key: "p0-open-second-blocked".into(),
                 shift_type: Some("SANG".into()),
@@ -4324,6 +4404,7 @@ fn p0_migration_v13_preserves_v12_shifts_and_enforces_session_staff_midnight_var
         manager.close_cash_shift_for_session(
             &staff1.session_token,
             CloseCashShiftInput {
+                reviewed_expected_vnd: None,
                 shift_id: opened.shift_id.clone(),
                 counted_cash_vnd: 200_000,
                 note: String::new(),
@@ -4333,13 +4414,26 @@ fn p0_migration_v13_preserves_v12_shifts_and_enforces_session_staff_midnight_var
         Err(StorageError::Unauthorized(_))
     ));
 
+    assert!(manager
+        .close_cash_shift_for_session(
+            &staff2.session_token,
+            CloseCashShiftInput {
+                reviewed_expected_vnd: Some(199_000),
+                shift_id: opened.shift_id.clone(),
+                counted_cash_vnd: 200_000,
+                note: "stale review".into(),
+                idempotency_key: "stale-count".into(),
+            }
+        )
+        .is_err());
     let closed = manager
         .close_cash_shift_for_session(
             &staff2.session_token,
             CloseCashShiftInput {
+                reviewed_expected_vnd: None,
                 shift_id: opened.shift_id.clone(),
                 counted_cash_vnd: 200_000,
-                note: String::new(),
+                note: "Đổi thêm tiền lẻ".into(),
                 idempotency_key: "p0-close-assignee-ok".into(),
             },
         )
@@ -4375,6 +4469,48 @@ fn p0_migration_v13_preserves_v12_shifts_and_enforces_session_staff_midnight_var
         .expect("reviewed shift listed");
     assert!(!listed.needs_admin_review);
     assert!(listed.reviewed_by_name.is_some());
+
+    let reference = ctx.last_closed_shift.unwrap();
+    assert_eq!(reference.close_note, "Đổi thêm tiền lẻ");
+    let mut request = OpenCashShiftInput {
+        handover: Some(super::shifts::OpeningHandoverInput {
+            previous_shift_id: closed.shift_id.clone(),
+            withdrawn_vnd: 50_000,
+        }),
+        opening_float_vnd: 148_000,
+        opening_note: Some("Thiếu 2.000".into()),
+        shift_type: None,
+        planned_start_hm: None,
+        planned_end_hm: None,
+        idempotency_key: "next-count".into(),
+    };
+    let next = manager
+        .open_cash_shift_for_session(&staff1.session_token, request.clone())
+        .unwrap();
+    assert_eq!(next.reference_handover_vnd, Some(150_000));
+    assert_eq!(next.opening_variance_vnd, -2_000);
+    assert_eq!(
+        next.reference_shift_id.as_deref(),
+        Some(closed.shift_id.as_str())
+    );
+    assert_eq!(
+        manager
+            .open_cash_shift_for_session(&staff1.session_token, request.clone())
+            .unwrap(),
+        next
+    );
+    request.handover.as_mut().unwrap().withdrawn_vnd += 1;
+    assert!(manager
+        .open_cash_shift_for_session(&staff1.session_token, request)
+        .is_err());
+    assert_eq!(
+        manager
+            .get_cash_shift_summary(&closed.shift_id)
+            .unwrap()
+            .shift
+            .counted_cash_vnd,
+        Some(200_000)
+    );
 }
 
 #[test]
@@ -4466,6 +4602,7 @@ fn workspace_store_settings_and_ops_data_persist_in_sqlite_with_rbac() {
         .save_workspace_ops_data(
             &admin.session_token,
             crate::storage::SaveWorkspaceOpsInput {
+                expected: None,
                 inventory: Some(serde_json::json!([{"id": "inv-1", "name": "Cà phê hạt"}])),
                 movements: Some(serde_json::json!([{"id": "mov-1", "kind": "IMPORT"}])),
                 expenses: Some(serde_json::json!([{"id": "exp-1", "amountVnd": 500000}])),
@@ -4475,6 +4612,27 @@ fn workspace_store_settings_and_ops_data_persist_in_sqlite_with_rbac() {
     assert!(saved_ops.inventory.is_some());
     assert!(saved_ops.movements.is_some());
     assert!(saved_ops.expenses.is_some());
+    let mut outdated = saved_ops.clone();
+    outdated.expenses = Some(serde_json::json!([]));
+    let stale_cleanup = manager.save_workspace_ops_data(
+        &admin.session_token,
+        crate::storage::SaveWorkspaceOpsInput {
+            expected: Some(outdated),
+            inventory: Some(serde_json::json!([])),
+            movements: Some(serde_json::json!([])),
+            expenses: Some(serde_json::json!([])),
+        },
+    );
+    assert!(matches!(
+        stale_cleanup,
+        Err(StorageError::ValidationFailed(_))
+    ));
+    assert_eq!(
+        manager
+            .get_workspace_ops_data(&admin.session_token)
+            .unwrap(),
+        saved_ops
+    );
 
     // Reopen database from disk and verify durability
     drop(manager);
@@ -4738,6 +4896,7 @@ fn auto_sync_cycle_pushes_outbox_and_shift_summary_dedups_and_enforces_single_fl
         .open_cash_shift_for_session(
             &staff.session_token,
             OpenCashShiftInput {
+                handover: None,
                 opening_float_vnd: 500_000,
                 idempotency_key: "shift-1a-open".into(),
                 shift_type: Some("SANG".into()),
@@ -4798,6 +4957,7 @@ fn auto_sync_cycle_pushes_outbox_and_shift_summary_dedups_and_enforces_single_fl
         .close_cash_shift_for_session(
             &admin.session_token,
             CloseCashShiftInput {
+                reviewed_expected_vnd: None,
                 shift_id: shift.shift_id.clone(),
                 counted_cash_vnd: 555_000,
                 note: "Thiếu 5k tiền lẻ".into(),
@@ -5144,6 +5304,7 @@ fn auto_sync_backfills_15_offline_shifts_across_restart_and_mid_backfill_interru
             .open_cash_shift_for_session(
                 &staff.session_token,
                 OpenCashShiftInput {
+                    handover: None,
                     opening_float_vnd: 500_000,
                     idempotency_key: format!("offline-15-open-{idx}"),
                     shift_type: Some(if idx % 2 == 0 { "CHIEU" } else { "SANG" }.into()),
@@ -5170,6 +5331,7 @@ fn auto_sync_backfills_15_offline_shifts_across_restart_and_mid_backfill_interru
             .close_cash_shift_for_session(
                 &admin.session_token,
                 CloseCashShiftInput {
+                    reviewed_expected_vnd: None,
                     shift_id: shift.shift_id.clone(),
                     counted_cash_vnd: 500_000,
                     note: String::new(),
@@ -5184,6 +5346,7 @@ fn auto_sync_backfills_15_offline_shifts_across_restart_and_mid_backfill_interru
         .open_cash_shift_for_session(
             &staff.session_token,
             OpenCashShiftInput {
+                handover: None,
                 opening_float_vnd: 500_000,
                 idempotency_key: "offline-15-open-15".into(),
                 shift_type: Some("TOI".into()),
@@ -5372,6 +5535,7 @@ fn auto_sync_backfills_15_offline_shifts_across_restart_and_mid_backfill_interru
         .close_cash_shift_for_session(
             &admin3.session_token,
             CloseCashShiftInput {
+                reviewed_expected_vnd: None,
                 shift_id: open_shift_15.shift_id.clone(),
                 counted_cash_vnd: 500_000,
                 note: String::new(),
@@ -5441,6 +5605,7 @@ fn auto_sync_sends_all_25_handovers_without_truncation_and_rejects_partial_or_41
         .open_cash_shift_for_session(
             &staff.session_token,
             OpenCashShiftInput {
+                handover: None,
                 opening_float_vnd: 500_000,
                 idempotency_key: "ho25-open".into(),
                 shift_type: Some("SANG".into()),
@@ -5473,6 +5638,7 @@ fn auto_sync_sends_all_25_handovers_without_truncation_and_rejects_partial_or_41
         .close_cash_shift_for_session(
             &admin.session_token,
             CloseCashShiftInput {
+                reviewed_expected_vnd: None,
                 shift_id: shift.shift_id.clone(),
                 counted_cash_vnd: 500_000,
                 note: String::new(),
@@ -5695,6 +5861,7 @@ fn auto_menu_pull_applies_2_revisions_preserves_open_and_paid_snapshots_handles_
         .open_cash_shift_for_session(
             &staff.session_token,
             OpenCashShiftInput {
+                handover: None,
                 opening_float_vnd: 500_000,
                 idempotency_key: "menu-1b-shift-1".into(),
                 shift_type: Some("SANG".into()),
@@ -7221,6 +7388,33 @@ fn slice_1c_label_queue_quantity_idempotency_immutability_and_no_receipt_dispatc
     assert_eq!(labels[2].payload.unit_total, 1);
     assert_eq!(labels[2].payload.order_unit_index, 3);
 
+    // With no printer configured, the same dispatcher used by the app saves one PDF per cup.
+    if crate::pdf_export::find_edge().is_some() {
+        assert_eq!(manager.label_printer_name().expect("printer setting"), None);
+        let folder = temp_dir.path().join("TemLy");
+        for job in &labels {
+            crate::cup_printing::send(&manager, &folder, job).expect("save cup PDF");
+        }
+        let files: Vec<_> = std::fs::read_dir(&folder)
+            .expect("PDF folder")
+            .map(|item| item.expect("PDF entry").path())
+            .collect();
+        assert_eq!(files.len(), 3, "one PDF per paid cup");
+        for path in &files {
+            let bytes = std::fs::read(path).expect("read cup PDF");
+            assert!(bytes.starts_with(b"%PDF-"));
+            assert!(bytes[bytes.len().saturating_sub(64)..]
+                .windows(5)
+                .any(|tail| tail == b"%%EOF"));
+        }
+        let dispatched = manager
+            .list_label_print_jobs_for_payment(&paid.payment_id)
+            .expect("PDF status");
+        assert!(dispatched
+            .iter()
+            .all(|job| job.dispatch_status == "PDF" && job.dispatch_attempt == 1));
+    }
+
     // 3. Retry enqueue AND replay payment -> 0 duplicate labels
     let retried = manager
         .enqueue_label_jobs_for_payment(&paid.payment_id)
@@ -7600,6 +7794,7 @@ fn admin_can_delete_staff_safely_preserving_audit_and_blocking_self_or_open_shif
         .open_cash_shift_for_session(
             &nv.session_token,
             OpenCashShiftInput {
+                handover: None,
                 opening_float_vnd: 500_000,
                 idempotency_key: "open-delete-block".into(),
                 shift_type: Some("SANG".into()),
@@ -7622,6 +7817,7 @@ fn admin_can_delete_staff_safely_preserving_audit_and_blocking_self_or_open_shif
         .close_cash_shift_for_session(
             &nv.session_token,
             CloseCashShiftInput {
+                reviewed_expected_vnd: None,
                 shift_id: shift.shift_id.clone(),
                 counted_cash_vnd: 500_000,
                 note: "Bàn giao".into(),

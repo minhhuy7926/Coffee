@@ -79,35 +79,35 @@ export function buildShiftReportHtml(data: ShiftReportData): string {
   return `<!doctype html>
 <html lang="vi"><head><meta charset="utf-8"><title>Biên bản ca ${esc(shiftCode)}</title>
 <style>
-@page { size: A4; margin: 12mm 14mm 12mm; }
+@page { size: A4; margin: 9mm 12mm 9mm; }
 * { box-sizing: border-box; }
-body { margin: 0; font-family: "Segoe UI", Arial, sans-serif; font-size: 10pt; line-height: 1.4; color: #1a1a1a; }
-.head { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 1.5pt solid #1a1a1a; padding-bottom: 8pt; }
-.store { font-size: 13pt; font-weight: 700; }
-.contact { color: #555; font-size: 9pt; margin-top: 2pt; }
-.meta { text-align: right; font-size: 9pt; color: #555; }
-.meta strong { color: #1a1a1a; font-size: 10pt; }
-h1 { text-align: center; font-size: 15pt; letter-spacing: .3pt; margin: 12pt 0 2pt; text-transform: uppercase; }
-.subtitle { text-align: center; color: #555; margin: 0 0 4pt; }
-.draft { text-align: center; margin: 6pt auto 0; padding: 4pt 8pt; border: 1pt dashed #b45309; color: #92400e; width: fit-content; font-size: 9pt; font-weight: 600; }
-h2 { font-size: 10pt; text-transform: uppercase; margin: 11pt 0 4pt; letter-spacing: .2pt; }
+body { margin: 0; font-family: "Segoe UI", Arial, sans-serif; font-size: 9pt; line-height: 1.3; color: #1a1a1a; }
+.head { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 1.5pt solid #1a1a1a; padding-bottom: 5pt; }
+.store { font-size: 12pt; font-weight: 700; }
+.contact { color: #555; font-size: 8.5pt; margin-top: 1pt; }
+.meta { text-align: right; font-size: 8.5pt; color: #555; }
+.meta strong { color: #1a1a1a; font-size: 9.5pt; }
+h1 { text-align: center; font-size: 13pt; letter-spacing: .3pt; margin: 7pt 0 2pt; text-transform: uppercase; }
+.subtitle { text-align: center; color: #555; font-size: 8.5pt; margin: 0 0 2pt; }
+.draft { text-align: center; margin: 4pt auto 0; padding: 2.5pt 8pt; border: 1pt dashed #b45309; color: #92400e; width: fit-content; font-size: 8.5pt; font-weight: 600; }
+h2 { font-size: 9pt; text-transform: uppercase; margin: 7pt 0 3pt; letter-spacing: .2pt; }
 table { width: 100%; border-collapse: collapse; }
-th, td { border: .75pt solid #bdbdbd; padding: 2.5pt 6pt; text-align: left; vertical-align: top; }
+th, td { border: .75pt solid #bdbdbd; padding: 2pt 5pt; text-align: left; vertical-align: top; }
 th { background: #f2f2f2; font-weight: 600; }
 .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .info td:first-child { width: 34%; color: #444; }
 .total td { font-weight: 700; background: #fafafa; }
-.cols { display: flex; gap: 12pt; align-items: flex-start; }
+.cols { display: flex; gap: 10pt; align-items: flex-start; }
 .cols > div { flex: 1; }
-.result td { font-size: 10.5pt; }
+.result td { font-size: 9.5pt; }
 .variance td { font-weight: 700; }
-.note { border: .75pt solid #bdbdbd; padding: 4pt 7pt; min-height: 22pt; white-space: pre-wrap; }
-.sign { display: flex; justify-content: space-between; margin-top: 16pt; text-align: center; page-break-inside: avoid; }
+.note { border: .75pt solid #bdbdbd; padding: 3.5pt 6pt; min-height: 18pt; white-space: pre-wrap; font-size: 9pt; }
+.sign { display: flex; justify-content: space-between; margin-top: 10pt; text-align: center; page-break-inside: avoid; break-inside: avoid; }
 .sign > div { width: 32%; }
 .sign strong { display: block; }
-.sign em { display: block; color: #666; font-size: 9pt; font-style: italic; }
-.sign .name { margin-top: 46pt; font-weight: 600; }
-.foot { margin-top: 14pt; border-top: .75pt solid #d0d0d0; padding-top: 5pt; color: #777; font-size: 8.5pt; display: flex; justify-content: space-between; }
+.sign em { display: block; color: #666; font-size: 8.5pt; font-style: italic; }
+.sign .name { margin-top: 34pt; font-weight: 600; }
+.foot { margin-top: 8pt; border-top: .75pt solid #d0d0d0; padding-top: 4pt; color: #777; font-size: 8pt; display: flex; justify-content: space-between; page-break-before: avoid; break-before: avoid; }
 </style></head>
 <body>
   <div class="head">

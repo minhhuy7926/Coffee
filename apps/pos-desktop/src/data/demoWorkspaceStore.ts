@@ -258,7 +258,7 @@ function safeWrite<T>(key: string, value: readonly T[]): void {
 }
 
 export function loadDemoInventory(): DemoInventoryItem[] {
-  return safeRead(INVENTORY_KEY, DEFAULT_INVENTORY);
+  return safeRead(INVENTORY_KEY, []);
 }
 
 export function saveDemoInventory(items: readonly DemoInventoryItem[]): void {
@@ -266,7 +266,7 @@ export function saveDemoInventory(items: readonly DemoInventoryItem[]): void {
 }
 
 export function loadDemoStockMovements(): DemoStockMovement[] {
-  return safeRead(MOVEMENTS_KEY, DEFAULT_MOVEMENTS);
+  return safeRead(MOVEMENTS_KEY, []);
 }
 
 export function saveDemoStockMovements(movements: readonly DemoStockMovement[]): void {
@@ -274,17 +274,52 @@ export function saveDemoStockMovements(movements: readonly DemoStockMovement[]):
 }
 
 export function loadDemoExpenses(): DemoExpenseRecord[] {
-  return safeRead(EXPENSES_KEY, DEFAULT_EXPENSES);
+  return safeRead(EXPENSES_KEY, []);
 }
 
 export function saveDemoExpenses(expenses: readonly DemoExpenseRecord[]): void {
   safeWrite(EXPENSES_KEY, expenses);
 }
 
-export function resetDemoExpensesToDefault(): DemoExpenseRecord[] {
-  const next = [...DEFAULT_EXPENSES];
-  saveDemoExpenses(next);
-  return next;
+export interface WorkspaceRows {
+  inventory: DemoInventoryItem[];
+  movements: DemoStockMovement[];
+  expenses: DemoExpenseRecord[];
+}
+
+// Every persisted field must still match. An edited fixture belongs to the shop.
+function unchangedFixture<T extends { id: string }>(row: T, fixtures: readonly T[]): boolean {
+  const seed = fixtures.find((item) => item.id === row.id);
+  return !!seed && Object.keys(seed).length === Object.keys(row).length &&
+    (Object.keys(seed) as (keyof T)[]).every((key) => seed[key] === row[key]);
+}
+
+export function planSampleCleanup(rows: WorkspaceRows) {
+  const movements = rows.movements.filter((row) => !unchangedFixture(row, DEFAULT_MOVEMENTS));
+  const usedItems = new Set(movements.map((row) => row.itemId));
+  const inventory = rows.inventory.filter((row) => usedItems.has(row.id) || !unchangedFixture(row, DEFAULT_INVENTORY));
+  const expenses = rows.expenses.filter((row) => !unchangedFixture(row, DEFAULT_EXPENSES));
+  const labels = [
+    ...rows.inventory.filter((row) => !inventory.includes(row)).map((row) => 'Kho · ' + row.name),
+    ...rows.movements.filter((row) => !movements.includes(row)).map((row) => 'Nhập xuất · ' + row.itemName + ' · ' + row.createdAt),
+    ...rows.expenses.filter((row) => !expenses.includes(row)).map((row) => 'Chi phí · ' + row.title),
+  ];
+  return { remaining: { inventory, movements, expenses }, labels };
+}
+
+export async function removeReviewedSamples(expected: WorkspaceRows): Promise<void> {
+  const { remaining, labels } = planSampleCleanup(expected);
+  if (!labels.length) return;
+  const response = await invoke<WorkspaceOpsResponseDto>('save_workspace_ops_data', {
+    sessionToken: getActiveSessionToken(),
+    input: { ...remaining, expected },
+  });
+  if (!response.available || !response.snapshot) {
+    throw new Error(typeof response.error?.detail === 'string' ? response.error.detail : 'Chưa dọn được dữ liệu. Hãy tải lại.');
+  }
+  saveDemoInventory(remaining.inventory);
+  saveDemoStockMovements(remaining.movements);
+  saveDemoExpenses(remaining.expenses);
 }
 
 export async function loadWorkspaceOpsFromSqlite(): Promise<{
@@ -406,7 +441,7 @@ export function exportExpensesToCsv(expenses: readonly DemoExpenseRecord[]): voi
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `brewpos-chi-phi-demo-${new Date().toISOString().slice(0, 10)}.csv`;
+  a.download = `brewpos-chi-phi-${new Date().toISOString().slice(0, 10)}.csv`;
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);

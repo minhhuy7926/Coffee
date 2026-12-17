@@ -1,5 +1,6 @@
 pub mod autostart;
 pub mod cloud_admin_tables;
+mod cup_printing;
 pub mod pdf_export;
 pub mod storage;
 
@@ -2976,6 +2977,17 @@ fn loyalty_member_card(
 }
 
 #[tauri::command]
+async fn loyalty_refresh_customer(
+    state: tauri::State<'_, AppStorageState>,
+    session_token: String,
+    customer_id: String,
+) -> Result<LoyaltyCustomer, StorageError> {
+    let manager = loyalty_manager(&state)?;
+    manager.refresh_loyalty_balance_now(&session_token).await?;
+    Ok(manager.loyalty_member_card(&customer_id)?.customer)
+}
+
+#[tauri::command]
 fn loyalty_sync_status(
     state: tauri::State<'_, AppStorageState>,
     session_token: String,
@@ -3804,6 +3816,21 @@ async fn cloud_admin_login(
 }
 
 #[tauri::command]
+async fn login_cloud_admin(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppStorageState>,
+    sessions: tauri::State<'_, cloud_admin_tables::CloudAdminSessions>,
+    username: String,
+    password: String,
+) -> Result<LoginResult, cloud_admin_tables::CloudAdminError> {
+    let manager = cloud_admin_manager(&state)?;
+    let local = sessions.login_from_cloud(&manager, &username, &password).await?;
+    trigger_background_menu_pull(&app, &manager, "login_cloud_admin");
+    trigger_background_table_pull(&app, &manager, "login_cloud_admin");
+    Ok(local)
+}
+
+#[tauri::command]
 async fn cloud_admin_logout(
     state: tauri::State<'_, AppStorageState>,
     sessions: tauri::State<'_, cloud_admin_tables::CloudAdminSessions>,
@@ -3909,6 +3936,30 @@ async fn cloud_admin_reveal_loyalty_phone(
 }
 
 #[tauri::command]
+async fn cloud_admin_update_loyalty_customer(
+    state: tauri::State<'_, AppStorageState>,
+    sessions: tauri::State<'_, cloud_admin_tables::CloudAdminSessions>,
+    session_token: String,
+    customer_id: String,
+    display_name: String,
+    phone: String,
+) -> Result<cloud_admin_tables::Member, cloud_admin_tables::CloudAdminError> {
+    let manager = cloud_admin_manager(&state)?;
+    sessions.update_loyalty_customer(&manager, &session_token, &customer_id, &display_name, &phone).await
+}
+
+#[tauri::command]
+async fn cloud_admin_quick_purchase(
+    state: tauri::State<'_, AppStorageState>,
+    sessions: tauri::State<'_, cloud_admin_tables::CloudAdminSessions>,
+    session_token: String,
+    input: serde_json::Value,
+) -> Result<serde_json::Value, cloud_admin_tables::CloudAdminError> {
+    let manager = cloud_admin_manager(&state)?;
+    sessions.quick_purchase(&manager, &session_token, &input).await
+}
+
+#[tauri::command]
 async fn cloud_admin_adjust_loyalty_points(
     state: tauri::State<'_, AppStorageState>,
     sessions: tauri::State<'_, cloud_admin_tables::CloudAdminSessions>,
@@ -3926,6 +3977,9 @@ pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
             let storage_state = initialize_storage_for_app(app.handle());
+            if let Some(manager) = storage_state.manager.clone() {
+                cup_printing::start(manager, brewpos_documents_dir(app.handle(), "TemLy"));
+            }
             app.manage(storage_state);
             app.manage(cloud_admin_tables::CloudAdminSessions::default());
             let backup_app = app.handle().clone();
@@ -3994,6 +4048,7 @@ pub fn run() {
             get_app_info,
             cloud_admin_status,
             cloud_admin_login,
+            login_cloud_admin,
             cloud_admin_logout,
             cloud_admin_list_tables,
             cloud_admin_save_table,
@@ -4002,6 +4057,8 @@ pub fn run() {
             cloud_admin_list_loyalty_customers,
             cloud_admin_get_loyalty_customer,
             cloud_admin_reveal_loyalty_phone,
+            cloud_admin_update_loyalty_customer,
+            cloud_admin_quick_purchase,
             cloud_admin_adjust_loyalty_points,
             auth_status,
             bootstrap_admin,
@@ -4019,6 +4076,10 @@ pub fn run() {
             list_windows_printers,
             dispatch_print_job_to_printer,
             get_table_cache_status,
+            cup_printing::label_output_setting,
+            cup_printing::set_label_output,
+            cup_printing::reprint_cup_label,
+            cup_printing::export_cup_label_pdf,
             list_label_print_jobs,
             mark_label_job_previewed,
             get_storage_diagnostics,
@@ -4075,6 +4136,7 @@ pub fn run() {
             loyalty_attach_customer,
             loyalty_set_redeem,
             loyalty_member_card,
+            loyalty_refresh_customer,
             loyalty_sync_status,
             loyalty_cancel_zero_total_order,
             get_sales_history,

@@ -1,7 +1,7 @@
 use crate::storage::error::{map_rusqlite_error, StorageError};
 use rusqlite::{params, Connection, TransactionBehavior};
 
-pub const LATEST_SCHEMA_VERSION: i64 = 16;
+pub const LATEST_SCHEMA_VERSION: i64 = 20;
 
 #[derive(Debug, Clone, Copy)]
 pub struct MigrationSpec {
@@ -808,6 +808,24 @@ pub const MIGRATIONS: &[MigrationSpec] = &[
         version: 16,
         name: "016_zero_total_points_only",
         sql: MIGRATION_016_SQL,
+    },
+    MigrationSpec {
+        version: 17,
+        name: "017_daily_order_numbers",
+        sql: include_str!("017_daily_order_numbers.sql"),
+    },
+    MigrationSpec {
+        version: 18,
+        name: "018_cup_label_dispatch",
+        sql: include_str!("018_cup_label_dispatch.sql"),
+    },
+    MigrationSpec {
+        version: 20,
+        name: "020_loyalty_cloud_balance",
+        sql: "ALTER TABLE loyalty_customers ADD COLUMN cloud_offset INTEGER;
+              ALTER TABLE loyalty_customers ADD COLUMN balance_checked_epoch INTEGER;
+              ALTER TABLE loyalty_customers ADD COLUMN balance_sync_state TEXT NOT NULL DEFAULT 'STALE'
+                CHECK(balance_sync_state IN ('CURRENT','STALE','OFFLINE'));",
     },
 ];
 

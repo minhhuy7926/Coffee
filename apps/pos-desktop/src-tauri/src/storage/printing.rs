@@ -108,7 +108,7 @@ impl PrinterPort for WindowsSpoolerPrinter {
             .map_err(|err| format!("Không thể tạo tệp tạm để in: {err}"))?;
         let font_size = if paper_width_mm == 58 { "8.0" } else { "9.5" };
         let script = r#"
-param([string]$PrinterName, [string]$ReceiptPath, [float]$FontSize)
+param([string]$PrinterName, [string]$ReceiptPath, [float]$FontSize, [int]$PaperWidth)
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 Add-Type -AssemblyName System.Drawing
@@ -119,10 +119,28 @@ $doc.PrinterSettings.PrinterName = $PrinterName
 if (-not $doc.PrinterSettings.IsValid) {
   throw "BREWPOS_INVALID_PRINTER: $PrinterName"
 }
+if ($PaperWidth -eq 50) {
+  $doc.DocumentName = 'BrewPOS Cup Label'
+  # PrintDocument sizes are hundredths of an inch.
+  $doc.DefaultPageSettings.PaperSize = New-Object System.Drawing.Printing.PaperSize('BrewPOS 50x30', 197, 118)
+  $doc.DefaultPageSettings.Landscape = $false
+  $doc.PrintController = New-Object System.Drawing.Printing.StandardPrintController
+}
 $script:lineIndex = 0
 $font = New-Object System.Drawing.Font('Consolas', $FontSize)
 $doc.add_PrintPage({
   param($sender, $e)
+  if ($PaperWidth -eq 50) {
+    $area = $e.PageSettings.PrintableArea
+    $text = $lines -join [Environment]::NewLine
+    $size = $e.Graphics.MeasureString($text, $font)
+    $scale = [Math]::Min(1.0, [Math]::Min(($area.Width - 6) / $size.Width, ($area.Height - 6) / $size.Height))
+    $e.Graphics.TranslateTransform(3, 3)
+    $e.Graphics.ScaleTransform($scale, $scale)
+    $e.Graphics.DrawString($text, $font, [System.Drawing.Brushes]::Black, 0, 0)
+    $e.HasMorePages = $false
+    return
+  }
   $y = 8.0
   $x = 8.0
   $lineHeight = $font.GetHeight($e.Graphics) + 2.0
@@ -166,6 +184,8 @@ $doc.Dispose()
                 &temp_path.to_string_lossy(),
                 "-FontSize",
                 font_size,
+                "-PaperWidth",
+                &paper_width_mm.to_string(),
             ])
             .creation_flags(CREATE_NO_WINDOW)
             .output();
@@ -387,7 +407,10 @@ impl StorageManager {
         if job.job_type == "REPRINT" {
             lines.push("=== BẢN SAO ===".to_string());
         }
-        lines.push(format!("Mã đơn: {}", order.order_code));
+        lines.push(format!(
+            "Mã đơn: {} · {}",
+            order.order_day, order.display_code
+        ));
         lines.push(rule.clone());
         for item in &order.lines {
             lines.push(format!(
@@ -403,10 +426,17 @@ impl StorageManager {
                     modifier.quantity, modifier.name_snapshot
                 ));
             }
+            if !item.note.trim().is_empty() {
+                lines.push(format!("  Ghi chú: {}", item.note.trim()));
+            }
             lines.push(format!(
                 "  Thành tiền: {} đ",
                 format_vnd(item.line_total_vnd)
             ));
+        }
+        if !order.note.trim().is_empty() {
+            lines.push(rule.clone());
+            lines.push(format!("Ghi chú khách: {}", order.note.trim()));
         }
         lines.push(rule);
         lines.push(format!("Tạm tính: {} đ", format_vnd(order.subtotal_vnd)));

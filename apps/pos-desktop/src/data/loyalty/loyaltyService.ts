@@ -89,6 +89,7 @@ export interface LoyaltyServicePort {
   ) => Promise<LoyaltyOrderSelectionDto>;
   readonly setRedeem: (orderId: string, points: number) => Promise<LoyaltyOrderSelectionDto>;
   readonly getMemberCard: (customerId: string) => Promise<LoyaltyMemberCardDto>;
+  readonly refreshCustomer?: (customerId: string) => Promise<LoyaltyCustomerDto>;
   readonly getSyncStatus: () => Promise<LoyaltySyncStatusDto>;
 }
 
@@ -278,6 +279,17 @@ export async function getLoyaltyMemberCardFromSqlite(
   }
 }
 
+export async function refreshLoyaltyCustomerFromCloud(customerId: string): Promise<LoyaltyCustomerDto> {
+  requireTauriRuntime('cập nhật điểm khách');
+  try {
+    return await invoke<LoyaltyCustomerDto>('loyalty_refresh_customer', {
+      sessionToken: getActiveSessionToken(), customerId,
+    });
+  } catch (err) {
+    throw normalizeLoyaltyError(err, 'Không thể cập nhật điểm từ Cloud.');
+  }
+}
+
 export async function getLoyaltySyncStatusFromSqlite(): Promise<LoyaltySyncStatusDto> {
   requireTauriRuntime('đọc trạng thái đồng bộ điểm');
   try {
@@ -296,6 +308,7 @@ export const sqliteLoyaltyService: LoyaltyServicePort = {
   attachCustomer: attachLoyaltyCustomerToOrder,
   setRedeem: setOrderLoyaltyRedeemPoints,
   getMemberCard: getLoyaltyMemberCardFromSqlite,
+  refreshCustomer: refreshLoyaltyCustomerFromCloud,
   getSyncStatus: getLoyaltySyncStatusFromSqlite,
 };
 

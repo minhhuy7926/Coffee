@@ -1,17 +1,18 @@
 import { useEffect, useState } from 'react';
 import {
-  AlertTriangle, CalendarDays, ChevronRight, Clock3, Cloud, ReceiptText, RefreshCw, Wallet,
+  AlertTriangle, CalendarDays, ChevronRight, Clock3, Cloud, FileSpreadsheet, Package, ReceiptText, RefreshCw, Search, ShieldCheck, Wallet,
 } from 'lucide-react';
 import {
-  loadAdminCostsSummary, loadAdminShifts, loadRevenueReport,
-  type AdminConfig, type AdminCostsSummary, type AdminShiftsResponse, type AdminShiftSummary,
+  loadAdminCostsSummary, loadAdminShifts, loadInventoryStock, loadRevenueReport,
+  type AdminConfig, type AdminCostsSummary, type AdminInventoryStockResponse, type AdminShiftsResponse, type AdminShiftSummary,
   type OrderPage, type RevenueReport,
 } from './api';
 import { BestSellers } from './BestSellers';
 import { OverviewChart } from './OverviewChart';
 import { ShiftDetailSheet } from './ShiftsAndStaffPanel';
 import { BottomSheet } from './components/BottomSheet';
-import { SYNTHETIC_COSTS, SYNTHETIC_REVENUE, SYNTHETIC_SHIFTS } from './demoFixtures';
+import { SYNTHETIC_COSTS, SYNTHETIC_INVENTORY_STOCK, SYNTHETIC_REVENUE, SYNTHETIC_SHIFTS } from './demoFixtures';
+import { isLowStock } from './inventoryStock';
 import { overviewDemo } from './overviewDemo';
 import {
   daily, dateLabel, fetchPage, hourly, money, previousRange, rangeOf, today, zone,
@@ -19,14 +20,19 @@ import {
 } from './overviewData';
 import './overview.css';
 
-export type AdminNavTarget = 'overview' | 'orders' | 'shifts' | 'menu' | 'customers' | 'costs' | 'sync';
+export type AdminNavTarget = 'overview' | 'orders' | 'shifts' | 'menu' | 'customers' | 'costs' | 'inventory' | 'sync' | 'guide';
 type Navigate = (target: AdminNavTarget, range?: Range) => void;
 type Result<T> = T | null | undefined;
 const clock = new Intl.DateTimeFormat('vi-VN', { timeZone: zone, hour: '2-digit', minute: '2-digit' });
 const arrow = <ChevronRight size={16} strokeWidth={1.75} aria-hidden="true" />;
 
-export function OverviewPanel({ onNavigate, onOpenReview, demoMode = false }: {
-  config?: AdminConfig | null; onNavigate: Navigate; onOpenReview?: () => void; demoMode?: boolean;
+export function OverviewPanel({ onNavigate, onOpenReview, onQuickPurchase, onFindCustomer, demoMode = false }: {
+  config?: AdminConfig | null;
+  onNavigate: Navigate;
+  onOpenReview?: () => void;
+  onQuickPurchase?: () => void;
+  onFindCustomer?: () => void;
+  demoMode?: boolean;
 }) {
   const [period, setPeriod] = useState<Period>('day');
   const [anchor, setAnchor] = useState(() => demoMode ? SYNTHETIC_REVENUE.anchor : today());
@@ -58,18 +64,31 @@ export function OverviewPanel({ onNavigate, onOpenReview, demoMode = false }: {
         </button>
       </div>
       <OverviewContent key={[period, anchor, revision, demoMode].join('/')}
-        period={period} anchor={anchor} demoMode={demoMode} navigate={onNavigate} onOpenReview={onOpenReview} setLoading={setLoading} />
+        period={period} anchor={anchor} demoMode={demoMode} navigate={onNavigate}
+        onOpenReview={onOpenReview} onQuickPurchase={onQuickPurchase} onFindCustomer={onFindCustomer}
+        setLoading={setLoading} />
     </div>
   );
 }
 
-function OverviewContent({ period, anchor, demoMode, navigate, onOpenReview, setLoading }: {
-  period: Period; anchor: string; demoMode: boolean; navigate: Navigate; onOpenReview?: () => void; setLoading: (busy: boolean) => void;
+function OverviewContent({ period, anchor, demoMode, navigate, onOpenReview, onQuickPurchase, onFindCustomer, setLoading }: {
+  period: Period;
+  anchor: string;
+  demoMode: boolean;
+  navigate: Navigate;
+  onOpenReview?: () => void;
+  onQuickPurchase?: () => void;
+  onFindCustomer?: () => void;
+  setLoading: (busy: boolean) => void;
 }) {
   const [demo] = useState(() => demoMode ? overviewDemo(period) : undefined);
   const [report, setReport] = useState<Result<RevenueReport>>(demo?.report);
   const [shifts, setShifts] = useState<Result<AdminShiftsResponse>>(demo ? SYNTHETIC_SHIFTS : undefined);
   const [costs, setCosts] = useState<Result<AdminCostsSummary>>(demo ? SYNTHETIC_COSTS : undefined);
+  const [stockData, setStockData] = useState<Result<AdminInventoryStockResponse>>(
+    demoMode ? SYNTHETIC_INVENTORY_STOCK : undefined,
+  );
+  const [quickShift, setQuickShift] = useState<AdminShiftSummary | null>(null);
   const [current, setCurrent] = useState<Result<Series>>(demo?.current);
   const [previous, setPrevious] = useState<Result<Series>>(demo?.previous);
   const [page, setPage] = useState<Result<OrderPage>>();
@@ -87,6 +106,7 @@ function OverviewContent({ period, anchor, demoMode, navigate, onOpenReview, set
     }
     read(loadAdminShifts(), setShifts);
     read(loadAdminCostsSummary(anchor.slice(0, 7)), setCosts);
+    read(loadInventoryStock(), setStockData);
     void loadRevenueReport(period, anchor).then(data => {
       if (signal.aborted) return;
       const range = rangeOf(data);
@@ -127,12 +147,27 @@ function OverviewContent({ period, anchor, demoMode, navigate, onOpenReview, set
     freshness.unknown_device_count && freshness.unknown_device_count + ' máy chưa báo',
   ].filter(Boolean).join(' · ');
 
+  const lowStockCount = stockData
+    ? stockData.items.filter((item) => item.is_low_stock ?? isLowStock(item.current_stock, item.max_stock)).length
+    : null;
+  const openShiftItem = shifts?.open_shift;
+  const pendingShifts = shifts
+    ? shifts.shifts.filter(s => s.needs_admin_review && s.review_status !== 'APPROVED' && s.shift_id !== openShiftItem?.shift_id)
+    : [];
+  if (openShiftItem?.needs_admin_review && openShiftItem.review_status !== 'APPROVED') {
+    pendingShifts.unshift(openShiftItem);
+  }
+
   return (
     <>
-      {(freshness?.stale || reasons) && (
-        <button className="admin-alert-action" type="button" onClick={() => navigate('sync')}>
-          <AlertTriangle size={20} strokeWidth={1.75} aria-hidden="true" />
-          <span>Chưa đồng bộ đủ{reasons && ' · ' + reasons}</span>{arrow}
+      {reasons && (
+        <button
+          className="admin-alert-action"
+          type="button"
+          onClick={() => navigate('sync')}
+        >
+          <AlertTriangle size={18} strokeWidth={1.75} aria-hidden="true" />
+          <span>Chưa đồng bộ đủ · {reasons}</span>{arrow}
         </button>
       )}
       <div className="ov-grid">
@@ -176,6 +211,66 @@ function OverviewContent({ period, anchor, demoMode, navigate, onOpenReview, set
               </>
             )}
           </section>
+          <div className="ov-quick-actions" role="group" aria-label="Thao tác nhanh">
+            <button
+              type="button"
+              className="ov-quick-btn"
+              onClick={() => (onQuickPurchase ? onQuickPurchase() : navigate('costs'))}
+            >
+              <span className="ov-quick-btn__icon" aria-hidden="true">
+                <FileSpreadsheet size={18} strokeWidth={1.75} />
+              </span>
+              <span>Ghi mua</span>
+            </button>
+            <button
+              type="button"
+              className="ov-quick-btn"
+              onClick={() => {
+                if (pendingShifts.length === 1 && pendingShifts[0]) {
+                  setQuickShift(pendingShifts[0]);
+                } else if (onOpenReview) {
+                  onOpenReview();
+                } else {
+                  navigate('shifts');
+                }
+              }}
+            >
+              <span className="ov-quick-btn__icon" aria-hidden="true">
+                <ShieldCheck size={18} strokeWidth={1.75} />
+              </span>
+              <span>Duyệt ca</span>
+            </button>
+            <button
+              type="button"
+              className="ov-quick-btn"
+              onClick={() => (onFindCustomer ? onFindCustomer() : navigate('customers'))}
+            >
+              <span className="ov-quick-btn__icon" aria-hidden="true">
+                <Search size={18} strokeWidth={1.75} />
+              </span>
+              <span>Tìm khách</span>
+            </button>
+            <button
+              type="button"
+              className="ov-quick-btn"
+              onClick={() => navigate('orders')}
+            >
+              <span className="ov-quick-btn__icon" aria-hidden="true">
+                <ReceiptText size={18} strokeWidth={1.75} />
+              </span>
+              <span>Xem đơn</span>
+            </button>
+            <button
+              type="button"
+              className="ov-quick-btn"
+              onClick={() => navigate('inventory')}
+            >
+              <span className="ov-quick-btn__icon" aria-hidden="true">
+                <Package size={18} strokeWidth={1.75} />
+              </span>
+              <span>Nhập kho</span>
+            </button>
+          </div>
         </div>
         <div className="ov-column">
           <ShiftStatus shifts={shifts} navigate={navigate} demoMode={demoMode} onOpenReview={onOpenReview} onRefresh={async () => setShifts(await loadAdminShifts())} />
@@ -191,6 +286,19 @@ function OverviewContent({ period, anchor, demoMode, navigate, onOpenReview, set
               <b>{disconnected ? 'Chưa đồng bộ' : costs ? money(costs.provisional_profit.provisional_profit_vnd)
                 : costs === null ? 'Lỗi tải' : 'Đang tải…'}</b>{arrow}
             </button>
+            <button type="button" className="ov-row" onClick={() => navigate('inventory')}>
+              <Package size={20} strokeWidth={1.75} aria-hidden="true" />
+              <span><strong>Kho tồn thấp</strong>
+                {lowStockCount !== null && lowStockCount > 0 && <small>Dưới 20 phần trăm</small>}
+              </span>
+              <b className={lowStockCount !== null && lowStockCount > 0 ? 'ov-warning' : undefined}>
+                {lowStockCount === null
+                  ? 'Mở kho'
+                  : lowStockCount > 0
+                    ? `${lowStockCount} mặt hàng`
+                    : '0 cảnh báo'}
+              </b>{arrow}
+            </button>
             <button type="button" className="ov-row" onClick={() => navigate('sync')}>
               <Cloud size={20} strokeWidth={1.75} aria-hidden="true" />
               <span><strong>Đồng bộ POS</strong>
@@ -202,6 +310,20 @@ function OverviewContent({ period, anchor, demoMode, navigate, onOpenReview, set
           </section>
         </div>
       </div>
+      <ShiftDetailSheet
+        selected={quickShift}
+        onClose={() => setQuickShift(null)}
+        demoMode={demoMode}
+        onReload={async () => setShifts(await loadAdminShifts())}
+        onApproved={async () => {
+          setQuickShift(null);
+          try {
+            setShifts(await loadAdminShifts());
+          } catch {
+            /* Keep current overview visible if refresh fails temporarily. */
+          }
+        }}
+      />
     </>
   );
 }

@@ -28,7 +28,7 @@ pub struct StoreSettingsRecord {
     pub bank_account_name: String,
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceOpsSnapshot {
     pub inventory: Option<Value>,
@@ -39,6 +39,7 @@ pub struct WorkspaceOpsSnapshot {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SaveWorkspaceOpsInput {
+    pub expected: Option<WorkspaceOpsSnapshot>,
     pub inventory: Option<Value>,
     pub movements: Option<Value>,
     pub expenses: Option<Value>,
@@ -206,6 +207,18 @@ impl StorageManager {
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|err| map_rusqlite_error(err, "Begin save workspace ops transaction"))?;
+        if let Some(expected) = input.expected {
+            let current = WorkspaceOpsSnapshot {
+                inventory: parse_optional_json(read_meta_text(&tx, WORKSPACE_INVENTORY_KEY)?),
+                movements: parse_optional_json(read_meta_text(&tx, WORKSPACE_MOVEMENTS_KEY)?),
+                expenses: parse_optional_json(read_meta_text(&tx, WORKSPACE_EXPENSES_KEY)?),
+            };
+            if current != expected {
+                return Err(StorageError::ValidationFailed(
+                    "Dữ liệu vừa thay đổi. Hãy tải lại trước khi dọn.".into(),
+                ));
+            }
+        }
         if let Some(ref json) = inventory_json {
             upsert_meta_text(&tx, WORKSPACE_INVENTORY_KEY, json)?;
         }

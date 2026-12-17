@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -38,8 +38,9 @@ import {
   type DemoInventoryItem,
   type DemoStockMovement,
 } from '../../data/demoWorkspaceStore';
-import { loadCatalogFromSqlite, photodataMenu, type LoadedCatalog } from '../../data/menu';
+import { loadCatalogFromSqlite, normalizeVietnameseForSearch, photodataMenu, type LoadedCatalog } from '../../data/menu';
 import { AdminExpensesPanel } from './AdminExpensesPanel';
+import { WorkspaceSamplesPanel } from './WorkspaceSamplesPanel';
 import { AdminInventoryPanel } from './AdminInventoryPanel';
 import { AdminLoyaltyCustomersPanel } from './AdminLoyaltyCustomersPanel';
 import { AdminLoyaltyRulesPanel } from './AdminLoyaltyRulesPanel';
@@ -58,8 +59,9 @@ import {
 } from '../../data/shifts';
 import { approveShiftReview } from '../../data/shifts/shiftService';
 import { formatVnd } from '../../utils/formatMoney';
+import { isLowStock } from '../../data/inventoryStock';
 import {
-  CategoryShowcaseCard,
+  BestSellersCard,
   HourlySalesBarChart,
   PaymentDonutChart,
   RevenueAreaChart,
@@ -303,6 +305,7 @@ export function DesktopAdminShell({
     useState<DemoStockMovement[]>(loadDemoStockMovements);
   const [expenses, setExpenses] = useState<DemoExpenseRecord[]>(loadDemoExpenses);
   const [menuSearch, setMenuSearch] = useState('');
+  const [activeFilter, setActiveFilter] = useState('all');
   const [menuCategoryFilter, setMenuCategoryFilter] = useState('ALL');
 
   // Filters for recent orders / orders tab
@@ -392,7 +395,7 @@ export function DesktopAdminShell({
     return recentOrders.filter((o) => {
       if (orderMethodFilter !== 'ALL' && o.payment_method !== orderMethodFilter) return false;
       if (!q) return true;
-      return o.order_code.toLowerCase().includes(q) || o.order_id.toLowerCase().includes(q);
+      return [o.display_code, o.order_code, o.order_id].some((value) => value?.toLowerCase().includes(q));
     });
   }, [orderMethodFilter, orderSearch, recentOrders]);
 
@@ -447,7 +450,7 @@ export function DesktopAdminShell({
   ).length;
   const backupNeedsAttention =
     backupHealth !== null && !backupHealth.status.startsWith('BACKUP_OK');
-  const lowStockCount = inventoryItems.filter((item) => item.currentStock <= item.minStock).length;
+  const lowStockCount = inventoryItems.filter(isLowStock).length;
 
   const menuItemsSource = useMemo(
     () => catalog?.items ?? (isDemo ? photodataMenu.items : []),
@@ -458,13 +461,14 @@ export function DesktopAdminShell({
     [catalog?.categories, isDemo],
   );
   const filteredMenuItems = useMemo(() => {
-    const q = menuSearch.trim().toLowerCase();
+    const q = normalizeVietnameseForSearch(menuSearch);
     return menuItemsSource.filter((item) => {
+      if (activeFilter !== 'all' && (item.isActive !== false) !== (activeFilter === 'active')) return false;
       if (menuCategoryFilter !== 'ALL' && item.categoryId !== menuCategoryFilter) return false;
       if (!q) return true;
-      return item.name.toLowerCase().includes(q) || item.categoryName.toLowerCase().includes(q);
+      return normalizeVietnameseForSearch(item.name + ' ' + item.categoryName).includes(q);
     });
-  }, [menuCategoryFilter, menuItemsSource, menuSearch]);
+  }, [activeFilter, menuCategoryFilter, menuItemsSource, menuSearch]);
 
   const handleAppendPurchaseExpense = useCallback(
     (title: string, amountVnd: number, category: 'INGREDIENT' | 'CONSUMABLE') => {
@@ -792,18 +796,18 @@ export function DesktopAdminShell({
                   <HourlySalesBarChart orders={recentOrders} />
                 </section>
 
-                <section className="dadmin-card" aria-labelledby="category-mix-heading">
+                <section className="dadmin-card" aria-labelledby="best-sellers-heading">
                   <div className="dadmin-card__head">
                     <div>
-                      <h2 id="category-mix-heading">Nhóm thực đơn nổi bật</h2>
-                      <p>Số lượng món đang bán trên {catalog?.categories.length ?? 0} danh mục</p>
+                      <h2 id="best-sellers-heading">Món bán chạy hôm nay</h2>
+                      <p>5 món có số lượng bán cao nhất trong ngày, trước hoàn tiền.</p>
                     </div>
                     <Button variant="secondary" size="sm" onClick={() => setSection('menu')}>
                       Xem thực đơn
                     </Button>
                   </div>
-                  <CategoryShowcaseCard
-                    categories={catalog?.categories ?? []}
+                  <BestSellersCard
+                    products={sales?.today_best_sellers ?? []}
                     items={catalog?.items ?? []}
                   />
                 </section>
@@ -933,7 +937,7 @@ export function DesktopAdminShell({
                         {filteredOrders.slice(0, 8).map((order) => (
                           <tr key={order.order_id}>
                             <td>
-                              <strong>{order.order_code}</strong>
+                              <strong>{order.display_code ?? order.order_code}</strong>
                             </td>
                             <td className="tabular-nums">{formatDateTimeVn(order.paid_at)}</td>
                             <td>
@@ -1010,10 +1014,14 @@ export function DesktopAdminShell({
                           </tr>
                         </thead>
                         <tbody>
-                          {filteredOrders.map((order) => (
-                            <tr key={order.order_id}>
+                          {filteredOrders.map((order, index) => (
+                            <Fragment key={order.order_id}>
+                              {order.order_day && order.order_day !== filteredOrders[index - 1]?.order_day && (
+                                <tr><th colSpan={5}>{order.order_day}</th></tr>
+                              )}
+                            <tr>
                               <td>
-                                <strong>{order.order_code}</strong>
+                                <strong>{order.display_code ?? order.order_code}</strong>
                               </td>
                               <td className="tabular-nums">{formatDateTimeVn(order.paid_at)}</td>
                               <td>{order.payment_method === 'CASH' ? 'Tiền mặt' : 'QR xác nhận'}</td>
@@ -1028,6 +1036,7 @@ export function DesktopAdminShell({
                                 </Button>
                               </td>
                             </tr>
+                            </Fragment>
                           ))}
                         </tbody>
                       </table>
@@ -1049,7 +1058,7 @@ export function DesktopAdminShell({
                   ) : (
                     <div className="dadmin-stack">
                       <p>
-                        <strong>{selectedOrderDetail.order_code}</strong> · Tổng{' '}
+                        <strong>{selectedOrderDetail.display_code ?? selectedOrderDetail.order_code}</strong> · Tổng{' '}
                         <strong className="tabular-nums">
                           {formatVnd(selectedOrderDetail.total_vnd)}
                         </strong>
@@ -1124,14 +1133,16 @@ export function DesktopAdminShell({
                       aria-label="Bảng lịch sử ca làm việc"
                       tabIndex={0}
                     >
-                      <table className="dadmin-table">
+                      <table className="dadmin-table dadmin-shift-table">
                       <thead>
                         <tr>
                           <th scope="col">Mã ca</th>
-                          <th scope="col">Người mở / Đang trực</th>
+                          <th scope="col">Người trực ca</th>
                           <th scope="col" className="is-num">Đầu ca</th>
-                          <th scope="col" className="is-num">Thực đếm chốt</th>
-                          <th scope="col" className="is-num">Chênh lệch</th>
+                          <th scope="col" className="is-num">Cuối ca</th>
+                          <th scope="col" className="is-num">Tiền chênh lệch</th>
+                          <th scope="col">Ghi chú</th>
+                          <th scope="col">Người bàn giao</th>
                           <th scope="col">Trạng thái</th>
                         </tr>
                       </thead>
@@ -1144,13 +1155,19 @@ export function DesktopAdminShell({
                                 {formatShiftTypeLabel(s.shift_type ?? 'KHAC')}
                               </strong>
                             </td>
-                            <td>{s.opened_by_name_snapshot || 'Ca cũ'}</td>
+                            <td>{s.current_staff_name_snapshot || s.opened_by_name_snapshot || 'Ca cũ'}</td>
                             <td className="is-num tabular-nums">{formatVnd(s.opening_float_vnd)}</td>
                             <td className="is-num tabular-nums">
-                              {s.counted_cash_vnd == null ? 'Đang mở' : formatVnd(s.counted_cash_vnd)}
+                              {s.counted_cash_vnd == null ? '—' : formatVnd(s.counted_cash_vnd)}
                             </td>
                             <td className="is-num tabular-nums">
-                              {formatVnd(s.variance_vnd ?? s.opening_variance_vnd ?? 0)}
+                              {s.variance_vnd == null ? '—' : formatVnd(s.variance_vnd)}
+                            </td>
+                            <td>
+                              {s.close_note?.trim() || s.opening_note?.trim() || '—'}
+                            </td>
+                            <td>
+                              {s.closed_by_name_snapshot || '—'}
                             </td>
                             <td>
                               <div className="dadmin-shift-status">
@@ -1221,17 +1238,28 @@ export function DesktopAdminShell({
               </div>
               <section className="dadmin-card">
                 <div className="dadmin-card__head">
-                  <h2>Danh sách món đang bán ({filteredMenuItems.length})</h2>
+                  <h2>Danh sách món ({filteredMenuItems.length})</h2>
                   <div className="dadmin-inline-actions">
                     <div className="dadmin-search-box dadmin-search-box--sm">
                       <Search size={14} strokeWidth={1.75} aria-hidden="true" />
                       <input
                         type="search"
+                        aria-label="Tìm tên món"
                         placeholder="Tìm tên món…"
                         value={menuSearch}
                         onChange={(e) => setMenuSearch(e.target.value)}
                       />
                     </div>
+                    <select
+                      aria-label="Lọc trạng thái kinh doanh"
+                      className="dadmin-select"
+                      value={activeFilter}
+                      onChange={(e) => setActiveFilter(e.target.value)}
+                    >
+                      <option value="all">Tất cả trạng thái</option>
+                      <option value="active">Đang kinh doanh</option>
+                      <option value="inactive">Ngừng bán</option>
+                    </select>
                     <select
                       aria-label="Lọc nhóm món"
                       className="dadmin-select"
@@ -1251,7 +1279,7 @@ export function DesktopAdminShell({
                 <div
                   className="dadmin-table-wrap"
                   role="region"
-                  aria-label="Bảng danh sách món đang bán"
+                  aria-label="Bảng danh sách món"
                   tabIndex={0}
                 >
                   <table className="dadmin-table">
@@ -1280,7 +1308,9 @@ export function DesktopAdminShell({
                           <td>{item.categoryName}</td>
                           <td className="is-num tabular-nums">{formatVnd(item.priceVnd)}</td>
                           <td>
-                            <Badge variant="success">Đang bán</Badge>
+                            <Badge variant={item.isActive === false || item.isAvailable === false ? 'warning' : 'success'}>
+                              {item.isActive === false ? 'Ngừng bán' : item.isAvailable === false ? 'Hết hàng' : 'Đang bán'}
+                            </Badge>
                           </td>
                         </tr>
                       ))}
@@ -1331,6 +1361,7 @@ export function DesktopAdminShell({
               </div>
               <LaunchAtStartupCard variant="admin" idPrefix="admin" />
               <CloudSyncPanel />
+              {!isDemo && <WorkspaceSamplesPanel rows={{ inventory: inventoryItems, movements: stockMovements, expenses }} onRefresh={refreshAll} />}
               <div className="dadmin-settings-grid">
                 <section className="dadmin-card">
                   <h2>Cửa hàng & Ngân hàng</h2>

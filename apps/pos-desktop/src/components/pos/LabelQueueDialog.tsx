@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
 import { CheckCircle2, Eye, RefreshCw, Tag } from 'lucide-react';
 import {
+  getLabelOutput, setLabelOutput, reprintCupLabel, exportCupLabelPdf,
   listLabelPrintJobs,
   markLabelJobPreviewed,
   type LabelPrintJobDto,
 } from '../../data/printing/labelService';
+import { isTauriRuntime } from '../../data/menu';
+import { listWindowsPrinters, PDF_PRINTER_OPTION } from '../../data/printing/printService';
 import { Alert, Badge, Button, Dialog, EmptyState, type BadgeVariant } from '../ui';
 
 export interface LabelQueueDialogProps {
@@ -16,6 +19,13 @@ export interface LabelQueueDialogProps {
 
 function getLabelStatusMeta(status: string): { label: string; variant: BadgeVariant } {
   switch (status) {
+    case 'PENDING': return { label: 'Chờ in tem', variant: 'info' };
+    case 'ARCHIVED': return { label: 'Tem đã lưu', variant: 'neutral' };
+    case 'SENDING': return { label: 'Đang gửi', variant: 'info' };
+    case 'SPOOLED': return { label: 'Đã gửi máy in', variant: 'success' };
+    case 'UNKNOWN': return { label: 'Cần kiểm tra máy in', variant: 'warning' };
+    case 'PDF': return { label: 'Đã lưu PDF', variant: 'success' };
+    case 'FAILED': return { label: 'Lỗi lưu PDF', variant: 'error' };
     case 'LABEL_PREVIEWED':
       return { label: 'Đã xem trước', variant: 'success' };
     case 'LABEL_PENDING_PREVIEW':
@@ -23,7 +33,7 @@ function getLabelStatusMeta(status: string): { label: string; variant: BadgeVari
     case 'LABEL_ERROR':
       return { label: 'Lỗi tem', variant: 'error' };
     default:
-      // Fail-safe: never render "Đã in" for cup labels while hardware printer is absent.
+      // Older records may only have a preview status.
       return { label: 'Chờ in tem', variant: 'info' };
   }
 }
@@ -52,6 +62,26 @@ export function LabelQueueDialog({
   const [loading, setLoading] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const [output, setOutput] = useState<string | null>(null);
+  const [admin, setAdmin] = useState(false);
+  const [printers, setPrinters] = useState<string[]>([]);
+
+  useEffect(() => {
+    if (!open || !isTauriRuntime()) return;
+    let active = true;
+    void (async () => {
+      const [name, canConfigure] = await getLabelOutput();
+      if (!active) return;
+      setOutput(name);
+      setAdmin(canConfigure);
+      if (canConfigure) {
+        const devices = await listWindowsPrinters();
+        if (active) setPrinters(devices.map(p => p.name).filter(n => !/pdf|onenote|xps|fax/i.test(n)));
+      }
+    })().catch(e => { if (active) setError(String(e)); });
+    return () => { active = false; };
+  }, [open]);
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -97,14 +127,27 @@ export function LabelQueueDialog({
     }
   };
 
-  const pendingCount = jobs.filter((j) => j.status === 'LABEL_PENDING_PREVIEW').length;
+  const runAction = async (id: string, action: () => Promise<unknown>) => {
+    setBusyId(id);
+    setError(null);
+    try {
+      await action();
+      await refresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const pendingCount = jobs.filter((j) => j.dispatchStatus ? j.dispatchStatus === 'PENDING' : j.status === 'LABEL_PENDING_PREVIEW').length;
 
   return (
     <Dialog
       open={open}
       onClose={onClose}
       title="Hàng đợi tem dán ly (50×30 mm)"
-      description="Bản xem trước tem bất biến theo từng ly sau thanh toán. Không gửi qua máy in hóa đơn 80 mm."
+      description="Mỗi ly có một tem theo tùy chọn và ghi chú lúc thanh toán."
       busy={Boolean(busyId)}
       className="pos-label-dialog"
       secondaryAction={{
@@ -114,11 +157,19 @@ export function LabelQueueDialog({
       }}
     >
       <div className="pos-label-queue">
-        <Alert
-          variant="warning"
-          title="Quán chưa lắp máy in tem chuyên dụng"
-          message="Mọi tem chỉ ở trạng thái Chờ in tem hoặc Đã xem trước. Hệ thống không tự gửi tem ra máy in bill và tuyệt đối không báo Đã in."
-        />
+        {admin && output ? (
+          <label>
+            Máy in tem tự động
+            <select value={output} disabled={Boolean(busyId)} onChange={event => {
+              const name = event.target.value;
+              void runAction('settings', async () => { await setLabelOutput(name); setOutput(name); });
+            }}>
+              <option value={PDF_PRINTER_OPTION}>Lưu PDF trong Documents/BrewPOS/TemLy</option>
+              {Array.from(new Set([...printers, output])).filter(name => name !== PDF_PRINTER_OPTION)
+                .map(name => <option key={name} value={name}>{name}</option>)}
+            </select>
+          </label>
+        ) : output && <span>In tem tự động · {output === PDF_PRINTER_OPTION ? 'PDF (Documents/BrewPOS/TemLy)' : output}</span>}
 
         {error && <Alert variant="error" title="Không thể tải tem ly" message={error} />}
 
@@ -148,7 +199,7 @@ export function LabelQueueDialog({
           <div className="pos-label-queue__grid">
             <div className="pos-label-queue__list" role="list" aria-label="Danh sách tem ly">
               {jobs.map((job) => {
-                const statusMeta = getLabelStatusMeta(job.status);
+                const statusMeta = getLabelStatusMeta(job.dispatchStatus ?? job.status);
                 const isSelected = selected?.labelJobId === job.labelJobId;
                 return (
                   <button
@@ -184,8 +235,8 @@ export function LabelQueueDialog({
                   <span className="pos-label-preview-pane__dims tabular-nums">
                     Khổ tem {selected.labelWidthMm}×{selected.labelHeightMm} mm
                   </span>
-                  <Badge variant={getLabelStatusMeta(selected.status).variant}>
-                    {getLabelStatusMeta(selected.status).label}
+                  <Badge variant={getLabelStatusMeta(selected.dispatchStatus ?? selected.status).variant}>
+                    {getLabelStatusMeta(selected.dispatchStatus ?? selected.status).label}
                   </Badge>
                 </div>
 
@@ -247,11 +298,21 @@ export function LabelQueueDialog({
                   </footer>
                 </article>
 
+                {selected.dispatchStatus === 'UNKNOWN' && (
+                  <Alert variant="warning" title="Chưa rõ kết quả in" message="Kiểm tra tem đã ra giấy trước khi in lại." />
+                )}
                 {selected.lastError && (
                   <Alert variant="error" title="Lỗi hàng đợi tem" message={selected.lastError} />
                 )}
 
                 <div className="pos-label-preview-pane__actions">
+                  <Button disabled={Boolean(busyId)} onClick={() => void runAction(selected.labelJobId, () => exportCupLabelPdf(selected.labelJobId))}>
+                    Lưu PDF tem
+                  </Button>
+                  <Button disabled={Boolean(busyId) || !selected.dispatchStatus || ['PENDING', 'SENDING'].includes(selected.dispatchStatus)}
+                    onClick={() => void runAction(selected.labelJobId, () => reprintCupLabel(selected.labelJobId, selected.dispatchAttempt ?? 0))}>
+                    In lại tem
+                  </Button>
                   {selected.status === 'LABEL_PREVIEWED' ? (
                     <div className="pos-label-preview-pane__done">
                       <CheckCircle2 size={16} strokeWidth={2} aria-hidden="true" />

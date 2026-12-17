@@ -9,6 +9,7 @@ export interface ReceiptLinePreview {
   readonly lineTotalVnd: number;
   readonly sizeLabel?: string | null;
   readonly modifierNames?: readonly string[];
+  readonly note?: string | null;
 }
 
 export interface OrderReceiptLoyaltyMeta {
@@ -37,9 +38,11 @@ export interface OrderReceiptPreviewProps {
   readonly isZeroTotalLoyalty?: boolean;
   readonly loyalty?: OrderReceiptLoyaltyMeta | null;
   readonly bankReference?: string | null;
+  readonly orderNote?: string | null;
 }
 
 const receiptDateFormatter = new Intl.DateTimeFormat('vi-VN', {
+  timeZone: 'Asia/Ho_Chi_Minh',
   dateStyle: 'short',
   timeStyle: 'short',
 });
@@ -67,6 +70,7 @@ export function OrderReceiptPreview({
   isZeroTotalLoyalty = false,
   loyalty,
   bankReference,
+  orderNote,
 }: OrderReceiptPreviewProps) {
   const isZeroPointsOrder =
     isZeroTotalLoyalty || (paymentMethod === 'LOYALTY_POINTS' && totalVnd === 0);
@@ -174,12 +178,15 @@ export function OrderReceiptPreview({
                       + {line.modifierNames.join(', ')}
                     </div>
                   )}
+                  {line.note?.trim() && <div className="pos-receipt-preview__line-mods">Ghi chú: {line.note.trim()}</div>}
                 </li>
               ))}
             </ul>
             <hr className="pos-receipt-preview__divider" />
           </>
         )}
+
+        {orderNote?.trim() && <p className="pos-receipt-preview__line-mods">Ghi chú khách: {orderNote.trim()}</p>}
 
         <dl className="pos-receipt-preview__totals">
           <div className="pos-receipt-preview__row">

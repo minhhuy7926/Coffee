@@ -107,7 +107,7 @@ export function UnpaidOrdersDialog({
                 >
                   <div className="pos-unpaid-item__info">
                     <div className="pos-unpaid-item__top">
-                      <span className="pos-unpaid-item__code">{order.order_code}</span>
+                      <span className="pos-unpaid-item__code">{order.display_code ?? order.order_code}</span>
                       <Badge variant={order.status === 'OPEN' ? 'info' : 'neutral'}>
                         {order.status}
                       </Badge>

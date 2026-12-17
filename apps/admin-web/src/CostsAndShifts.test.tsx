@@ -168,8 +168,7 @@ describe('Streamlined Admin Web Overview, Shifts, and Costs', () => {
     // Navigate to Chi phí & Báo cáo -> assets separated, Col J salary
     fireEvent.click(screen.getByRole('button', { name: 'Chi phí & Báo cáo' }));
     expect(await screen.findByText('Lợi nhuận tạm tính')).toBeVisible();
-    fireEvent.click(screen.getByRole('button', { name: /Tài sản/i }));
-    expect(await screen.findByText(/Máy xay cà phê quầy bar \(mẫu\)/i)).toBeVisible();
+    expect(screen.queryByRole('button', { name: /Tài sản/i })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Lương/i }));
     expect(await screen.findByText('Bảng lương kỳ')).toBeVisible();
     expect(screen.getByText('Nhân viên mẫu A')).toBeVisible();
@@ -375,5 +374,114 @@ describe('Cloud approval confirmation', () => {
     await expect(approveAdminShift('one', 'ữ'.repeat(301), 'valid-key')).rejects.toMatchObject({ error: 'NOTE_TOO_LONG' });
     await expect(approveAdminShift('one', '', 'bad')).rejects.toMatchObject({ error: 'INVALID_IDEMPOTENCY_KEY' });
     expect(api.sent).toHaveLength(0);
+  });
+});
+
+describe('Compact shift fields & quick purchase to demochitieu Sheet', () => {
+  it('displays shift code, staff, opening cash, closing cash, variance, handover, note and status', async () => {
+    sessionStorage.setItem('brewpos.admin.access', ADMIN);
+    const closedShift = {
+      ...SYNTHETIC_SHIFTS.shifts[1]!,
+      shift_code: 'CA-0013',
+      opened_by_name_snapshot: 'Minh',
+      closed_by_name_snapshot: 'Minh',
+      opening_float_vnd: 500_000,
+      counted_cash_vnd: 1_200_000,
+      closing_variance_vnd: 0,
+      closing_note: 'Bàn giao tiền lẻ đầy đủ',
+      next_cashier: 'Lan',
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (url.endsWith('/shifts')) {
+          return new Response(
+            JSON.stringify({
+              open_shift: null,
+              review_pending_count: 0,
+              shifts: [closedShift],
+              sync: SYNTHETIC_SHIFTS.sync,
+              role_boundary_note: '',
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(JSON.stringify({}), { status: 404 });
+      }),
+    );
+
+    const { CostsAndProfitPanel: _unused } = await import('./CostsAndProfitPanel');
+    render(<ShiftsAndStaffPanel />);
+    const row = await screen.findByRole('button', { name: /CA-0013/ });
+    expect(row).toHaveTextContent('Trực: Minh');
+    expect(row).toHaveTextContent('Đầu ca 500.000 ₫');
+    expect(row).toHaveTextContent('Cuối ca 1.200.000 ₫');
+    expect(row).toHaveTextContent('Bàn giao: Minh → Lan');
+    expect(row).toHaveTextContent('Ghi chú: Bàn giao tiền lẻ đầy đủ');
+    expect(row).toHaveTextContent('Khớp');
+    expect(row).toHaveTextContent('Đã chốt');
+  });
+
+  it('submits quick purchase with stable idempotency_key on retry and only confirms success after Sheet 200', async () => {
+    sessionStorage.setItem('brewpos.admin.access', ADMIN);
+    let quickAttempt = 0;
+    const sentKeys: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url.includes('/costs/summary')) {
+          return new Response(JSON.stringify(SYNTHETIC_COSTS), { status: 200 });
+        }
+        if (url.endsWith('/costs/quick-purchase')) {
+          const body = JSON.parse(String(init?.body ?? '{}')) as {
+            item_name: string;
+            quantity: number;
+            unit: string;
+            amount_vnd: number;
+            idempotency_key: string;
+          };
+          sentKeys.push(body.idempotency_key);
+          quickAttempt += 1;
+          if (quickAttempt === 1) {
+            return new Response(
+              JSON.stringify({ error: { code: 'SHEET_WRITE_FAILED', message: 'Không ghi được vào Google Sheet.' } }),
+              { status: 502 },
+            );
+          }
+          expect(body.item_name).toBe('sữa');
+          expect(body.quantity).toBe(3);
+          expect(body.unit).toBe('hộp');
+          expect(body.amount_vnd).toBe(200_000);
+          return new Response(
+            JSON.stringify({
+              status: 'saved',
+              tab: 'INGREDIENTS',
+              range: "'Sổ mua hàng (Nguyên liệu)'!A9:F9",
+            }),
+            { status: 200 },
+          );
+        }
+        if (url.endsWith('/costs/sync')) {
+          return new Response(JSON.stringify({ status: 'SYNCED', row_count: 1, error_count: 0 }), { status: 200 });
+        }
+        return new Response(JSON.stringify({}), { status: 404 });
+      }),
+    );
+
+    const { CostsAndProfitPanel } = await import('./CostsAndProfitPanel');
+    render(<CostsAndProfitPanel />);
+    const input = await screen.findByLabelText('Nội dung mua');
+    fireEvent.change(input, { target: { value: 'Mua sữa 3 hộp giá 200k' } });
+    expect(screen.getByText(/Xem trước: sữa · 3 hộp · 200\.000/)).toBeVisible();
+
+    const submitBtn = screen.getByRole('button', { name: 'Ghi vào Sheet' });
+    fireEvent.click(submitBtn);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Không ghi được vào Google Sheet.');
+    expect(input).toHaveValue('Mua sữa 3 hộp giá 200k');
+
+    fireEvent.click(submitBtn);
+    expect(await screen.findByText(/Đã ghi sữa \(3 hộp · 200\.000/)).toBeVisible();
+    expect(sentKeys).toHaveLength(2);
+    expect(sentKeys[0]).toBe(sentKeys[1]);
   });
 });

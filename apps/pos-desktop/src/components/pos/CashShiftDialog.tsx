@@ -98,7 +98,7 @@ export function CashShiftDialog({
   const [openingNote, setOpeningNote] = useState('');
 
   // Close shift 3-column fields
-  const [countedInput, setCountedInput] = useState('0');
+  const [confirming, setConfirming] = useState(false);
   const [closeNote, setCloseNote] = useState('');
   const [handoverRecipient, setHandoverRecipient] = useState('');
   const [handoverMode, setHandoverMode] = useState<'actual' | 'expected'>('actual');
@@ -139,6 +139,8 @@ export function CashShiftDialog({
       setClosedReport(null);
       setPrintNotice(null);
       setActiveTab('close');
+      setCloseNote('');
+      setConfirming(false);
       setDenomCounts(createEmptyCounts());
       setHandoverRecipient('');
       setHandoverMode('actual');
@@ -151,10 +153,7 @@ export function CashShiftDialog({
     [denomCounts],
   );
 
-  const parsedCountedVnd = useMemo(() => {
-    if (countedInput.trim() === '') return null;
-    return parseAmount(countedInput, true);
-  }, [countedInput]);
+  const parsedCountedVnd = denomTotalVnd;
 
   const liveVarianceVnd = useMemo(() => {
     if (!summary || parsedCountedVnd === null) return null;
@@ -170,13 +169,8 @@ export function CashShiftDialog({
   const updateDenomCount = (denom: number, rawValue: string) => {
     const digits = rawValue.replace(/[^\d]/g, '');
     const nextQty = digits === '' ? 0 : Math.min(9999, Number(digits));
-    setDenomCounts((prev) => {
-      const next = { ...prev, [denom]: nextQty };
-      const nextTotal = VND_DENOMINATIONS.reduce((sum, d) => sum + d * (next[d] ?? 0), 0);
-      setCountedInput(String(nextTotal));
-      closeKeyRef.current = createClientSaveKey();
-      return next;
-    });
+    setDenomCounts((prev) => ({ ...prev, [denom]: nextQty }));
+    closeKeyRef.current = createClientSaveKey();
   };
 
   const stepDenomCount = (denom: number, delta: number) => {
@@ -187,7 +181,6 @@ export function CashShiftDialog({
 
   const resetDenominations = () => {
     setDenomCounts(createEmptyCounts());
-    setCountedInput('0');
     closeKeyRef.current = createClientSaveKey();
   };
 
@@ -260,7 +253,7 @@ export function CashShiftDialog({
 
   const handleCloseShift = () => {
     if (!summary) return;
-    const counted = parseAmount(countedInput, true);
+    const counted = parseAmount(String(denomTotalVnd), true);
     if (counted === null) {
       setError('Nhập tiền thực đếm là số nguyên VND không âm.');
       return;
@@ -271,6 +264,11 @@ export function CashShiftDialog({
     }
     if (counted !== summary.expected_cash_vnd && !closeNote.trim()) {
       setError('Ca có chênh lệch tiền mặt. Hãy ghi chú trước khi chốt ca.');
+      return;
+    }
+    if (!confirming) {
+      setError(null);
+      setConfirming(true);
       return;
     }
     const requestKey = closeKeyRef.current;
@@ -287,10 +285,12 @@ export function CashShiftDialog({
       const result = await service.closeShift({
         shift_id: shiftId,
         counted_cash_vnd: counted,
+        reviewed_expected_vnd: summary.expected_cash_vnd,
         note: composedNote,
         idempotency_key: requestKey,
       });
       closeKeyRef.current = createClientSaveKey();
+      setConfirming(false);
       setClosedShift(result);
       if (reportSnapshot) setClosedReport({ ...reportSnapshot, closedShift: result, note: result.close_note || composedNote });
       setSummary(null);
@@ -343,10 +343,6 @@ export function CashShiftDialog({
   const handlePrintShiftSlip = () => {
     void printShiftReport(buildReportBase(parsedCountedVnd ?? 0, closeNote.trim()));
   };
-
-  const netShiftRevenueVnd = summary
-    ? summary.cash_sales_vnd + summary.confirmed_qr_vnd - summary.cash_refunds_vnd
-    : 0;
 
   return (
     <Dialog
@@ -481,7 +477,20 @@ export function CashShiftDialog({
           </section>
         )}
 
-        {summary && (
+        {summary && confirming && (
+          <section className="pos-shift__section" aria-label="Xác nhận kết ca">
+            <h3>Xác nhận kết ca {summary.shift.shift_code}</h3>
+            <p>Tiền kỳ vọng: {formatVnd(summary.expected_cash_vnd)}</p>
+            <p>Tiền thực đếm: {formatVnd(denomTotalVnd)}</p>
+            <p>Chênh lệch cuối ca: {formatVnd(denomTotalVnd - summary.expected_cash_vnd)}</p>
+            <p>Người nhận bàn giao: {handoverRecipient}</p>
+            {closeNote && <p>Ghi chú bàn giao: {closeNote}</p>}
+            <Button variant="secondary" disabled={busy} onClick={() => setConfirming(false)}>Kiểm đếm lại</Button>
+            <Button variant="primary" loading={busy} onClick={handleCloseShift}>Xác nhận kết ca</Button>
+          </section>
+        )}
+
+        {summary && !confirming && (
           <>
             <div className="pos-shift-close__topbar">
               <div className="pos-shift-close__meta">
@@ -534,11 +543,11 @@ export function CashShiftDialog({
               </div>
             </div>
 
-            {!canManageCash && (
+            {!canManageCash && activeTab === 'movement' && (
               <Alert
                 variant="warning"
                 title="Cần quản trị viên"
-                message="Thu/chi và chốt ca hiện yêu cầu tài khoản quản trị viên trong bản phát triển."
+                message="Thu/chi két yêu cầu tài khoản quản trị viên."
               />
             )}
 
@@ -592,40 +601,29 @@ export function CashShiftDialog({
                 <section className="pos-shift-close__col" aria-label="Giao dịch trong ca">
                   <h3 className="pos-shift-close__col-title">Giao dịch trong ca</h3>
                   <dl className="pos-shift-close__list">
-                    <div className="is-group-head">
-                      <dt>Bán hàng ròng trong ca</dt>
-                      <dd className="tabular-nums">{formatVnd(netShiftRevenueVnd)}</dd>
-                    </div>
                     <div>
                       <dt>Bán tiền mặt</dt>
                       <dd className="tabular-nums">{formatVnd(summary.cash_sales_vnd)}</dd>
                     </div>
-                    <div>
+                    {summary.confirmed_qr_vnd > 0 && <div>
                       <dt>Chuyển khoản đã xác nhận (ngoài két)</dt>
                       <dd className="tabular-nums">{formatVnd(summary.confirmed_qr_vnd)}</dd>
-                    </div>
-                    <div>
+                    </div>}
+                    {summary.cash_refunds_vnd > 0 && <div>
                       <dt>Hoàn tiền mặt</dt>
                       <dd className="tabular-nums">{formatVnd(summary.cash_refunds_vnd)}</dd>
-                    </div>
-
-                    <div className="is-group-head">
-                      <dt>Thu / Chi quỹ két</dt>
-                      <dd className="tabular-nums">
-                        {formatVnd(summary.cash_in_vnd - summary.cash_out_vnd)}
-                      </dd>
-                    </div>
-                    <div>
+                    </div>}
+                    {summary.cash_in_vnd > 0 && <div>
                       <dt>Thu vào két</dt>
                       <dd className="tabular-nums">{formatVnd(summary.cash_in_vnd)}</dd>
-                    </div>
-                    <div>
+                    </div>}
+                    {summary.cash_out_vnd > 0 && <div>
                       <dt>Chi từ két</dt>
                       <dd className="tabular-nums">{formatVnd(summary.cash_out_vnd)}</dd>
-                    </div>
+                    </div>}
                   </dl>
 
-                  {summary.shift.opening_note && (
+                  {summary.shift.opening_note?.trim() && summary.shift.opening_note.trim() !== '0' && (
                     <div className="pos-shift-close__note-box">
                       <span>Ghi chú mở ca</span>
                       <p>{summary.shift.opening_note}</p>
@@ -667,10 +665,9 @@ export function CashShiftDialog({
                       readOnly
                       aria-readonly="true"
                       className="tabular-nums"
-                      helperText="Tự tính từ số tờ ở bảng đếm bên phải"
+                      helperText="Tự tính từ số tờ ở bảng đếm"
                       value={formatVnd(parsedCountedVnd ?? 0)}
                     />
-
                     <div
                       className={`pos-shift-close__variance-row ${
                         liveVarianceVnd === null
@@ -726,7 +723,7 @@ export function CashShiftDialog({
                     />
 
                     <Input
-                      label="Ghi chú chênh lệch"
+                      label="Ghi chú bàn giao / chênh lệch"
                       placeholder="Bắt buộc khi thực đếm khác tiền kỳ vọng…"
                       value={closeNote}
                       maxLength={240}
@@ -834,10 +831,10 @@ export function CashShiftDialog({
                   <Button
                     variant="primary"
                     size="md"
-                    disabled={busy}
+                    disabled={busy || loading}
                     onClick={handleCloseShift}
                   >
-                    Đóng ca & lưu kết quả
+                    Kiểm tra kết ca
                   </Button>
                 )}
               </div>

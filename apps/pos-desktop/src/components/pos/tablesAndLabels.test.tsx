@@ -262,7 +262,7 @@ describe('Unified POS checkout without table/service selector & 50x30 mm Cup Lab
     // 3. Open Tem ly (50x30) dialog -> shows Chờ in tem -> Đánh dấu đã xem trước -> Đã xem trước (NEVER Đã in!)
     fireEvent.click(screen.getByRole('button', { name: /Xem trước tem ly 50×30 mm/i }));
     const labelDialog = await screen.findByRole('dialog');
-    expect(within(labelDialog).getByText(/Quán chưa lắp máy in tem chuyên dụng/i)).toBeInTheDocument();
+    expect(within(labelDialog).getByRole('button', { name: 'Lưu PDF tem' })).toBeInTheDocument();
     expect(within(labelDialog).getByText('Khổ tem 50×30 mm')).toBeInTheDocument();
     expect(within(labelDialog).getAllByText('Chờ in tem').length).toBeGreaterThan(0);
     expect(within(labelDialog).queryByText('Đã in')).toBeNull();

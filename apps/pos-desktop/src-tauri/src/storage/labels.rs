@@ -47,6 +47,8 @@ pub struct LabelPrintJob {
     pub label_width_mm: i64,
     pub label_height_mm: i64,
     pub payload: LabelSnapshotPayload,
+    pub dispatch_status: String,
+    pub dispatch_attempt: i64,
     pub last_error: String,
     pub previewed_at: Option<String>,
     pub created_at: String,
@@ -70,6 +72,8 @@ fn decode_label_job_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<LabelPrintJ
         label_width_mm: row.get(8)?,
         label_height_mm: row.get(9)?,
         payload,
+        dispatch_status: row.get(15)?,
+        dispatch_attempt: row.get(16)?,
         last_error: row.get(11)?,
         previewed_at: row.get(12)?,
         created_at: row.get(13)?,
@@ -78,9 +82,9 @@ fn decode_label_job_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<LabelPrintJ
 }
 
 const LABEL_SELECT_SQL: &str = "
-    SELECT label_job_id, payment_id, order_id, order_line_id, unit_index, unit_total,
+    SELECT label_job_id, COALESCE(payment_id,zero_event_id), order_id, order_line_id, unit_index, unit_total,
            idempotency_key, status, label_width_mm, label_height_mm, payload_json,
-           last_error, previewed_at, created_at, updated_at
+           last_error, previewed_at, created_at, updated_at, dispatch_status, dispatch_attempt
     FROM label_print_jobs
 ";
 
@@ -105,18 +109,23 @@ impl StorageManager {
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|err| map_rusqlite_error(err, "Begin enqueue label print jobs"))?;
 
-        let payment_meta: Option<(String, String)> = tx
+        let payment_meta: Option<(String, String, bool)> = tx
             .query_row(
-                "SELECT order_id, created_at
+                "SELECT order_id, created_at, 0
                  FROM confirmed_payments
-                 WHERE payment_id = ?1 AND status = 'CONFIRMED'",
+                 WHERE payment_id = ?1 AND status = 'CONFIRMED'
+                 UNION ALL
+                 SELECT z.order_id, z.created_at, 1 FROM zero_total_sales z
+                 JOIN orders o ON o.order_id=z.order_id
+                 WHERE z.event_id=?1 AND o.status='PAID'
+                   AND z.rowid > (SELECT CAST(meta_value AS INTEGER) FROM app_metadata WHERE meta_key='label_zero_cutoff')",
                 params![payment_id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
+                |row| Ok((row.get(0)?, row.get(1)?,row.get(2)?)),
             )
             .optional()
             .map_err(|err| map_rusqlite_error(err, "Lookup confirmed payment for labels"))?;
 
-        let Some((order_id, paid_at)) = payment_meta else {
+        let Some((order_id, paid_at, zero_total)) = payment_meta else {
             return Err(StorageError::NotFound(format!(
                 "Confirmed payment '{payment_id}' not found"
             )));
@@ -162,7 +171,7 @@ impl StorageManager {
                 let idempotency_key =
                     format!("label:{payment_id}:{}:{unit_index}", line.order_line_id);
                 let snapshot = LabelSnapshotPayload {
-                    order_code: order.order_code.clone(),
+                    order_code: format!("{} · {}", order.order_day, order.display_code),
                     paid_at: paid_at.clone(),
                     service_mode: order.service_mode.clone(),
                     table_name_snapshot: order.table_name_snapshot.clone(),
@@ -185,12 +194,12 @@ impl StorageManager {
                 tx.execute(
                     "INSERT INTO label_print_jobs (
                         label_job_id, payment_id, order_id, order_line_id, unit_index, unit_total,
-                        idempotency_key, status, label_width_mm, label_height_mm, payload_json
-                     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+                        idempotency_key, status, label_width_mm, label_height_mm, payload_json, zero_event_id
+                     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
                      ON CONFLICT(idempotency_key) DO NOTHING",
                     params![
                         Uuid::new_v4().to_string(),
-                        payment_id,
+                        (!zero_total).then_some(payment_id),
                         order_id,
                         line.order_line_id,
                         unit_index,
@@ -200,6 +209,7 @@ impl StorageManager {
                         LABEL_WIDTH_MM,
                         LABEL_HEIGHT_MM,
                         payload_json,
+                        zero_total.then_some(payment_id),
                     ],
                 )
                 .map_err(|err| map_rusqlite_error(err, "Insert label print job"))?;
@@ -252,7 +262,10 @@ impl StorageManager {
                          FROM order_lines ol
                          WHERE ol.order_id = p.order_id
                        )
-                     ORDER BY p.rowid ASC",
+                     UNION ALL
+                     SELECT z.event_id FROM zero_total_sales z JOIN orders o ON o.order_id=z.order_id
+                     WHERE o.status='PAID' AND z.rowid > (SELECT CAST(meta_value AS INTEGER) FROM app_metadata WHERE meta_key='label_zero_cutoff')
+                       AND NOT EXISTS(SELECT 1 FROM label_print_jobs l WHERE l.zero_event_id=z.event_id)",
                 )
                 .map_err(|err| map_rusqlite_error(err, "Prepare label recovery scan"))?;
             let rows = stmt
@@ -284,7 +297,9 @@ impl StorageManager {
         payment_id: &str,
     ) -> Result<Vec<LabelPrintJob>, StorageError> {
         let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
-        let sql = format!("{LABEL_SELECT_SQL} WHERE payment_id = ?1 ORDER BY rowid ASC");
+        let sql = format!(
+            "{LABEL_SELECT_SQL} WHERE payment_id = ?1 OR zero_event_id = ?1 ORDER BY rowid ASC"
+        );
         let mut stmt = conn
             .prepare(&sql)
             .map_err(|err| map_rusqlite_error(err, "Prepare list_label_print_jobs_for_payment"))?;
@@ -294,6 +309,13 @@ impl StorageManager {
             .collect::<Result<Vec<_>, _>>()
             .map_err(|err| map_rusqlite_error(err, "Decode label jobs for payment"))?;
         Ok(rows)
+    }
+
+    pub fn label_print_job(&self, id: &str) -> Result<LabelPrintJob, StorageError> {
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let sql = format!("{LABEL_SELECT_SQL} WHERE label_job_id = ?1");
+        conn.query_row(&sql, [id], decode_label_job_row)
+            .map_err(|err| map_rusqlite_error(err, "Read cup label"))
     }
 
     pub fn list_label_print_jobs(&self, limit: usize) -> Result<Vec<LabelPrintJob>, StorageError> {

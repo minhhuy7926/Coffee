@@ -1,17 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   Download,
-  ExternalLink,
   FileSpreadsheet,
-  Plus,
-  RefreshCw,
-  RotateCcw,
   Trash2,
   Upload,
 } from 'lucide-react';
 import {
   exportExpensesToCsv,
-  resetDemoExpensesToDefault,
   saveDemoExpenses,
   type DemoExpenseCategory,
   type DemoExpenseRecord,
@@ -19,13 +14,14 @@ import {
 import {
   detectDemoSheetTabKind,
   loadDemoSheetSnapshot,
-  openDemoSheetInBrowser,
   parseDemoSheetCsvTabs,
   persistDemoSheetSnapshot,
   syncDemoSheetDirectly,
   type DemoSheetSnapshot,
 } from '../../data/sheets/demoSheetService';
 import { formatVnd } from '../../utils/formatMoney';
+import { tauriCloudAdminTablesService } from '../../data/tables/cloudAdminTablesService';
+import { parseQuickPurchase } from '../../data/sheets/quickPurchase';
 import { Alert, Badge, Button, Input } from '../ui';
 
 export interface AdminExpensesPanelProps {
@@ -64,27 +60,73 @@ export function AdminExpensesPanel({
   onChange,
 }: AdminExpensesPanelProps) {
   const [filterCat, setFilterCat] = useState<'ALL' | DemoExpenseCategory>('ALL');
-  const [adding, setAdding] = useState(false);
-  const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [category, setCategory] = useState<DemoExpenseCategory>('INGREDIENT');
-  const [title, setTitle] = useState('');
-  const [amount, setAmount] = useState('');
-  const [note, setNote] = useState('');
+  const quickInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Read-only demochitieu Google Sheet state
   const [sheetSnapshot, setSheetSnapshot] = useState<DemoSheetSnapshot | null>(null);
   const [sheetSyncing, setSheetSyncing] = useState(false);
   const [sheetError, setSheetError] = useState<string | null>(null);
   const [sheetNotice, setSheetNotice] = useState<string | null>(null);
-  const [costSource, setCostSource] = useState<'SHEET' | 'LOCAL'>('LOCAL');
+  const [costSource, setCostSource] = useState<'CSV' | 'LOCAL'>('LOCAL');
   const csvInputRef = useRef<HTMLInputElement | null>(null);
+  const [quickText, setQuickText] = useState('');
+  const [quickTab, setQuickTab] = useState<'INGREDIENTS' | 'SUPPLIES'>('INGREDIENTS');
+  const [quickNote, setQuickNote] = useState('');
+  const [quickBusy, setQuickBusy] = useState(false);
+  const [quickError, setQuickError] = useState('');
+  const [quickNotice, setQuickNotice] = useState('');
+  const quickIdempotencyRef = useRef<{ signature: string; key: string } | null>(null);
+  const quickParsed = parseQuickPurchase(quickText);
+
+  async function quickSave(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!quickParsed || quickBusy) return;
+    const signature = JSON.stringify({
+      tab: quickTab,
+      itemName: quickParsed.itemName,
+      quantity: quickParsed.quantity,
+      unit: quickParsed.unit,
+      amountVnd: quickParsed.amountVnd,
+      note: quickNote.trim(),
+    });
+    if (!quickIdempotencyRef.current || quickIdempotencyRef.current.signature !== signature) {
+      quickIdempotencyRef.current = { signature, key: crypto.randomUUID() };
+    }
+    setQuickBusy(true);
+    setQuickError('');
+    setQuickNotice('');
+    try {
+      await tauriCloudAdminTablesService.quickPurchase({ tab: quickTab, item_name: quickParsed.itemName,
+        quantity: quickParsed.quantity, unit: quickParsed.unit, amount_vnd: quickParsed.amountVnd, note: quickNote.trim(),
+        idempotency_key: quickIdempotencyRef.current.key });
+      quickIdempotencyRef.current = null;
+      const next = [{
+        id: `sheet-${Date.now()}`,
+        date: new Date().toISOString().slice(0, 10),
+        category: quickTab === 'INGREDIENTS' ? 'INGREDIENT' as const : 'CONSUMABLE' as const,
+        title: `${quickParsed.itemName} · ${quickParsed.quantity} ${quickParsed.unit}`,
+        amountVnd: quickParsed.amountVnd,
+        note: quickNote.trim(),
+      }, ...expenses];
+      saveDemoExpenses(next);
+      onChange(next);
+      setQuickNotice(`Đã ghi ${quickParsed.itemName} vào ${quickTab === 'INGREDIENTS' ? 'Sổ mua hàng' : 'Mua đồ dùng'}.`);
+      setQuickText('');
+      setQuickNote('');
+      try {
+        const refreshed = await syncDemoSheetDirectly();
+        setSheetSnapshot(refreshed);
+        setCostSource('CSV');
+      } catch { /* The Sheet write succeeded; local read can be retried separately. */ }
+    } catch (error) { setQuickError(error instanceof Error ? error.message : 'Không ghi được vào Sheet.'); }
+    finally { setQuickBusy(false); }
+  }
 
   useEffect(() => {
     let cancelled = false;
     void loadDemoSheetSnapshot().then((loaded) => {
-      if (cancelled || !loaded) return;
+      if (cancelled || loaded?.sourceMode !== 'CSV_IMPORT') return;
       setSheetSnapshot(loaded);
-      setCostSource('SHEET');
+      setCostSource('CSV');
     });
     return () => {
       cancelled = true;
@@ -94,32 +136,30 @@ export function AdminExpensesPanel({
   const localTotals = useMemo(() => {
     let ingredient = 0;
     let consumable = 0;
-    let asset = 0;
+
     let salary = 0;
     let other = 0;
     for (const e of expenses) {
       if (e.category === 'INGREDIENT') ingredient += e.amountVnd;
       else if (e.category === 'CONSUMABLE') consumable += e.amountVnd;
-      else if (e.category === 'ASSET_MULTI_PERIOD') asset += e.amountVnd;
+      else if (e.category === 'ASSET_MULTI_PERIOD') continue;
       else if (e.category === 'SALARY_COL_J') salary += e.amountVnd;
       else other += e.amountVnd;
     }
     const periodCost = ingredient + consumable + salary + other;
-    return { ingredient, consumable, asset, salary, other, periodCost };
+    return { ingredient, consumable, salary, other, periodCost };
   }, [expenses]);
 
   const activeTotals = useMemo(() => {
-    if (costSource === 'SHEET' && sheetSnapshot) {
+    if (costSource === 'CSV' && sheetSnapshot) {
       const ingredient = sheetSnapshot.ingredientPurchasesVnd;
       const consumable = sheetSnapshot.consumableSuppliesVnd;
       const salary = sheetSnapshot.salaryNetPayableVnd;
-      const asset = sheetSnapshot.assetMultiPeriodVnd;
       const other = localTotals.other;
       const periodCost = ingredient + consumable + salary + other;
       return {
         ingredient,
         consumable,
-        asset,
         salary,
         other,
         periodCost,
@@ -133,31 +173,11 @@ export function AdminExpensesPanel({
   }, [costSource, localTotals, netSalesVnd, sheetSnapshot]);
 
   const visibleExpenses = useMemo(
-    () => (filterCat === 'ALL' ? expenses : expenses.filter((e) => e.category === filterCat)),
+    () => expenses.filter((e) => e.category !== 'ASSET_MULTI_PERIOD' && (filterCat === 'ALL' || e.category === filterCat)),
     [expenses, filterCat],
   );
 
-  const handleSyncDemoSheet = async () => {
-    setSheetSyncing(true);
-    setSheetError(null);
-    setSheetNotice(null);
-    try {
-      const synced = await syncDemoSheetDirectly();
-      setSheetSnapshot(synced);
-      setCostSource('SHEET');
-      setSheetNotice(
-        `Đã đồng bộ ${synced.costItems.length} dòng chi mua và ${synced.salaryRows.length} dòng lương từ Google Sheet mẫu.`,
-      );
-    } catch (err) {
-      setSheetError(
-        err instanceof Error
-          ? err.message
-          : 'Chưa thể đồng bộ trực tiếp Google Sheet. Hãy kiểm tra quyền Người xem hoặc nhập tệp CSV.',
-      );
-    } finally {
-      setSheetSyncing(false);
-    }
-  };
+  const sheetCosts = sheetSnapshot?.costItems.filter((item) => item.category !== 'ASSET_MULTI_PERIOD') ?? [];
 
   const handleImportCsvFiles = async (event: ChangeEvent<HTMLInputElement>) => {
     const files = event.target.files;
@@ -189,7 +209,7 @@ export function AdminExpensesPanel({
       });
       const saved = await persistDemoSheetSnapshot(parsed);
       setSheetSnapshot(saved);
-      setCostSource('SHEET');
+      setCostSource('CSV');
       setSheetNotice(
         `Đã nhập ${files.length} tệp CSV bảng chi phí (${saved.costItems.length} dòng chi mua, ${saved.salaryRows.length} dòng lương) và lưu vào máy.`,
       );
@@ -203,37 +223,10 @@ export function AdminExpensesPanel({
     }
   };
 
-  const handleAdd = (ev: FormEvent) => {
-    ev.preventDefault();
-    const digits = amount.replace(/[^\d]/g, '');
-    const amountVnd = digits ? Number(digits) : 0;
-    if (!title.trim() || amountVnd <= 0) return;
-    const created: DemoExpenseRecord = {
-      id: `exp-${Date.now()}`,
-      date,
-      category,
-      title: title.trim(),
-      amountVnd,
-      note: note.trim(),
-    };
-    const next = [created, ...expenses];
-    saveDemoExpenses(next);
-    onChange(next);
-    setTitle('');
-    setAmount('');
-    setNote('');
-    setAdding(false);
-  };
-
   const handleDelete = (id: string) => {
     const next = expenses.filter((e) => e.id !== id);
     saveDemoExpenses(next);
     onChange(next);
-  };
-
-  const handleReset = () => {
-    const restored = resetDemoExpensesToDefault();
-    onChange(restored);
   };
 
   return (
@@ -241,7 +234,7 @@ export function AdminExpensesPanel({
       <div className="dadmin-hero">
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           <h1>Chi phí & Lợi nhuận</h1>
-          <Badge variant="warning">Tạm tính · Dữ liệu mẫu</Badge>
+          <Badge variant="warning">Tạm tính</Badge>
         </div>
         <div className="dadmin-inline-actions">
           <Button
@@ -255,39 +248,29 @@ export function AdminExpensesPanel({
           <Button
             variant="primary"
             size="md"
-            leadingIcon={<Plus size={16} strokeWidth={1.75} aria-hidden="true" />}
-            onClick={() => setAdding((v) => !v)}
+            leadingIcon={<FileSpreadsheet size={16} strokeWidth={1.75} aria-hidden="true" />}
+            onClick={() => quickInputRef.current?.focus()}
           >
-            {adding ? 'Đóng form' : 'Thêm khoản chi'}
+            Ghi khoản mua vào Sheet
           </Button>
         </div>
       </div>
 
-      {/* Read-only Google Sheet connection card */}
-      <section className="dadmin-card" aria-label="Liên kết Google Sheet chi phí mẫu">
+      <details className="dadmin-card" aria-label="Nhập CSV chi phí cũ">
+        <summary>Nhập CSV chi phí cũ (tùy chọn)</summary>
         <div className="dadmin-card__head">
           <h2 style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <FileSpreadsheet size={18} strokeWidth={1.75} aria-hidden="true" />
-            <span>Bảng chi phí Google Sheet (Dữ liệu mẫu)</span>
+            <span>Nhập bảng chi phí</span>
           </h2>
           <Badge variant={sheetSnapshot ? 'info' : 'neutral'}>
             {sheetSnapshot
-              ? `Đồng bộ lúc ${formatSyncTime(sheetSnapshot.syncedAt)}`
-              : 'Chỉ đọc · Chưa đồng bộ'}
+              ? `Nhập lúc ${formatSyncTime(sheetSnapshot.syncedAt)}`
+              : 'Chưa nhập tệp'}
           </Badge>
         </div>
 
         <div className="dadmin-inline-actions" style={{ flexWrap: 'wrap', marginTop: 12 }}>
-          <Button
-            variant="primary"
-            size="sm"
-            loading={sheetSyncing}
-            disabled={sheetSyncing}
-            leadingIcon={<RefreshCw size={15} strokeWidth={1.75} aria-hidden="true" />}
-            onClick={() => void handleSyncDemoSheet()}
-          >
-            {sheetSyncing ? 'Đang đồng bộ…' : 'Đồng bộ từ Sheet'}
-          </Button>
 
           <Button
             variant="secondary"
@@ -308,23 +291,14 @@ export function AdminExpensesPanel({
             onChange={(e) => void handleImportCsvFiles(e)}
           />
 
-          <Button
-            variant="ghost"
-            size="sm"
-            leadingIcon={<ExternalLink size={15} strokeWidth={1.75} aria-hidden="true" />}
-            onClick={() => void openDemoSheetInBrowser()}
-          >
-            Mở Sheet
-          </Button>
-
           {sheetSnapshot && (
             <div className="dadmin-inline-actions dadmin-inline-actions--end">
               <Button
-                variant={costSource === 'SHEET' ? 'primary' : 'secondary'}
+                variant={costSource === 'CSV' ? 'primary' : 'secondary'}
                 size="sm"
-                onClick={() => setCostSource('SHEET')}
+                onClick={() => setCostSource('CSV')}
               >
-                Theo Google Sheet
+                Theo tệp CSV
               </Button>
               <Button
                 variant={costSource === 'LOCAL' ? 'primary' : 'secondary'}
@@ -339,12 +313,12 @@ export function AdminExpensesPanel({
 
         {sheetNotice && (
           <div style={{ marginTop: 12 }}>
-            <Alert variant="success" title="Đã cập nhật từ Google Sheet" message={sheetNotice} />
+            <Alert variant="success" title="Đã nhập chi phí" message={sheetNotice} />
           </div>
         )}
         {sheetError && (
           <div style={{ marginTop: 12 }}>
-            <Alert variant="warning" title="Chưa thể đồng bộ tự động" message={sheetError} />
+            <Alert variant="warning" title="Chưa nhập được tệp" message={sheetError} />
           </div>
         )}
         {sheetSnapshot && sheetSnapshot.warnings.length > 0 && (
@@ -356,6 +330,28 @@ export function AdminExpensesPanel({
             />
           </div>
         )}
+      </details>
+
+      <section className="dadmin-card" aria-label="Ghi nhanh khoản mua vào Google Sheet">
+        <div className="dadmin-card__head"><h2>Ghi nhanh khoản mua</h2></div>
+        {quickNotice && <Alert variant="success" title="Đã lưu" message={quickNotice} />}
+        {quickError && <Alert variant="error" title="Chưa lưu" message={quickError} />}
+        {!tauriCloudAdminTablesService.available ? <p>Mở ứng dụng BrewPOS để ghi vào Sheet.</p>
+          : <form onSubmit={e => void quickSave(e)}>
+            <div className="dadmin-inline-actions">
+              <select className="dadmin-select" aria-label="Loại khoản mua" value={quickTab}
+                onChange={e => setQuickTab(e.target.value as 'INGREDIENTS' | 'SUPPLIES')} disabled={quickBusy}>
+                <option value="INGREDIENTS">Nguyên liệu</option><option value="SUPPLIES">Đồ dùng</option>
+              </select>
+              <Input inputRef={quickInputRef} label="Khoản mua" placeholder="Mua sữa 3 hộp giá 200k" value={quickText}
+                autoComplete="off" required disabled={quickBusy} onChange={e => setQuickText(e.target.value)} />
+              <Input label="Ghi chú (tùy chọn)" value={quickNote} maxLength={240}
+                disabled={quickBusy} onChange={e => setQuickNote(e.target.value)} />
+              <Button type="submit" disabled={!quickParsed || quickBusy} loading={quickBusy}>Ghi vào Sheet</Button>
+            </div>
+            {quickParsed && <p role="status">{quickParsed.itemName} · {quickParsed.quantity} {quickParsed.unit} · {formatVnd(quickParsed.amountVnd)}</p>}
+            {quickText && !quickParsed && <p role="status">Nhập theo mẫu: Mua sữa 3 hộp giá 200k.</p>}
+          </form>}
       </section>
 
       <div className="dadmin-kpi-grid">
@@ -373,11 +369,6 @@ export function AdminExpensesPanel({
           </small>
         </div>
         <div className="dadmin-kpi-card">
-          <strong className="tabular-nums">{formatVnd(activeTotals.asset)}</strong>
-          <span className="dadmin-kpi-card__title">Tài sản nhiều kỳ</span>
-          <small>Tách riêng</small>
-        </div>
-        <div className="dadmin-kpi-card">
           <div className="dadmin-kpi-card__top">
             <Badge variant={activeTotals.provisionalProfit >= 0 ? 'success' : 'warning'}>
               Tạm tính
@@ -385,21 +376,19 @@ export function AdminExpensesPanel({
           </div>
           <strong className="tabular-nums">{formatVnd(activeTotals.provisionalProfit)}</strong>
           <span className="dadmin-kpi-card__title">Lợi nhuận tạm tính</span>
-          <small>{costSource === 'SHEET' && sheetSnapshot ? 'Google Sheet mẫu' : 'Sổ trên máy (Dữ liệu mẫu)'}</small>
+          <small>{costSource === 'CSV' && sheetSnapshot ? 'Tệp CSV' : 'Sổ trên máy'}</small>
         </div>
       </div>
 
-      {sheetSnapshot && costSource === 'SHEET' && (
+      {sheetSnapshot && costSource === 'CSV' && (
         <section className="dadmin-card">
           <div className="dadmin-card__head">
             <h2>
-              Chi tiết đã đọc từ bảng chi phí ({sheetSnapshot.costItems.length} khoản mua ·{' '}
+              Chi tiết đã đọc từ bảng chi phí ({sheetCosts.length} khoản mua ·{' '}
               {sheetSnapshot.salaryRows.length} nhân sự)
             </h2>
             <Badge variant="neutral">
-              {sheetSnapshot.sourceMode === 'DIRECT_SHEET'
-                ? 'Đồng bộ trực tiếp (Chỉ đọc)'
-                : 'Nhập từ tệp CSV'}
+              Nhập từ tệp CSV
             </Badge>
           </div>
           <p className="dadmin-table-hint">Kéo ngang để xem đầy đủ các cột</p>
@@ -422,14 +411,14 @@ export function AdminExpensesPanel({
                 </tr>
               </thead>
               <tbody>
-                {sheetSnapshot.costItems.length === 0 ? (
+                {sheetCosts.length === 0 ? (
                   <tr>
                     <td colSpan={5} className="dadmin-empty-text">
                       Chưa có dòng chi mua nào được đọc từ các tab mua hàng.
                     </td>
                   </tr>
                 ) : (
-                  sheetSnapshot.costItems.slice(0, 40).map((item) => (
+                  sheetCosts.slice(0, 40).map((item) => (
                     <tr key={`${item.tab}-${item.rowNumber}`}>
                       <td>{item.tab === 'INGREDIENTS' ? 'Nguyên liệu' : 'Đồ dùng'}</td>
                       <td className="tabular-nums">{item.date || '—'}</td>
@@ -454,64 +443,6 @@ export function AdminExpensesPanel({
         </section>
       )}
 
-      {adding && (
-        <form className="dadmin-card dadmin-inline-form" onSubmit={handleAdd}>
-          <h2>Thêm khoản chi phí trên máy</h2>
-          <div className="dadmin-form-grid-3">
-            <Input
-              label="Ngày chi"
-              type="date"
-              value={date}
-              onChange={(e) => setDate(e.target.value)}
-              required
-            />
-            <label className="dadmin-field-label">
-              <span>Nhóm chi phí</span>
-              <select
-                className="dadmin-select"
-                value={category}
-                onChange={(e) => setCategory(e.target.value as DemoExpenseCategory)}
-              >
-                {(Object.keys(CATEGORY_LABELS) as DemoExpenseCategory[]).map((key) => (
-                  <option key={key} value={key}>
-                    {CATEGORY_LABELS[key]}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <Input
-              label="Số tiền (VND)"
-              inputMode="numeric"
-              value={amount}
-              onChange={(e) => setAmount(e.target.value)}
-              placeholder="Ví dụ: 350000"
-              required
-            />
-            <Input
-              label="Nội dung chi"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder="Ví dụ: Tiền điện nước tháng này…"
-              required
-            />
-            <Input
-              label="Ghi chú chứng từ"
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-              placeholder="Số hóa đơn / người chi…"
-            />
-          </div>
-          <div className="dadmin-inline-actions">
-            <Button type="submit" variant="primary" size="md">
-              Lưu khoản chi
-            </Button>
-            <Button type="button" variant="secondary" size="md" onClick={() => setAdding(false)}>
-              Hủy
-            </Button>
-          </div>
-        </form>
-      )}
-
       <section className="dadmin-card">
         <div className="dadmin-card__head">
           <h2>Sổ chi phí ghi trực tiếp trên máy ({visibleExpenses.length} khoản)</h2>
@@ -523,20 +454,12 @@ export function AdminExpensesPanel({
               onChange={(e) => setFilterCat(e.target.value as 'ALL' | DemoExpenseCategory)}
             >
               <option value="ALL">Tất cả nhóm chi phí</option>
-              {(Object.keys(CATEGORY_LABELS) as DemoExpenseCategory[]).map((key) => (
+              {(Object.keys(CATEGORY_LABELS) as DemoExpenseCategory[]).filter((key) => key !== 'ASSET_MULTI_PERIOD').map((key) => (
                 <option key={key} value={key}>
                   {CATEGORY_LABELS[key]}
                 </option>
               ))}
             </select>
-            <Button
-              variant="ghost"
-              size="sm"
-              leadingIcon={<RotateCcw size={14} strokeWidth={1.75} aria-hidden="true" />}
-              onClick={handleReset}
-            >
-              Khôi phục mẫu
-            </Button>
           </div>
         </div>
 
@@ -560,6 +483,7 @@ export function AdminExpensesPanel({
               </tr>
             </thead>
             <tbody>
+              {visibleExpenses.length === 0 && <tr><td colSpan={5}>Chưa có khoản chi.</td></tr>}
               {visibleExpenses.map((row) => (
                 <tr key={row.id}>
                   <td className="tabular-nums">{row.date}</td>

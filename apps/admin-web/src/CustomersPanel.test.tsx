@@ -9,6 +9,7 @@ const search = vi.fn();
 const loadCustomer = vi.fn();
 const reveal = vi.fn();
 const adjust = vi.fn();
+const updateCustomer = vi.fn();
 vi.mock('./api', () => ({
   loadLoyaltyRules: (...args: unknown[]) => loadRules(...args),
   saveLoyaltyRules: (...args: unknown[]) => saveRules(...args),
@@ -16,6 +17,7 @@ vi.mock('./api', () => ({
   loadLoyaltyCustomer: (...args: unknown[]) => loadCustomer(...args),
   revealLoyaltyPhone: (...args: unknown[]) => reveal(...args),
   adjustLoyaltyPoints: (...args: unknown[]) => adjust(...args),
+  updateLoyaltyCustomer: (...args: unknown[]) => updateCustomer(...args),
 }));
 
 const rule = { rule_version: 1, earn_unit_vnd: 10000, point_value_vnd: 500, min_redeem_points: 20,
@@ -35,6 +37,11 @@ beforeEach(() => {
   loadCustomer.mockResolvedValue(detail);
   reveal.mockResolvedValue('0912345123');
   adjust.mockResolvedValue(29);
+  updateCustomer.mockResolvedValue({
+    customer_id: 'cust-lan-0001',
+    display_name: 'Lan Anh',
+    phone_masked: '09•• ••• 888',
+  });
 });
 
 it('shows a clear "not enabled" state and saves the approved rule only on demand', async () => {
@@ -68,10 +75,27 @@ it('masks phone numbers, reveals only on request and requires a reason to adjust
   fireEvent.change(screen.getByLabelText('Số điểm'), { target: { value: '5' } });
   fireEvent.change(screen.getByLabelText('Lý do'), { target: { value: 'abc' } });
   fireEvent.click(screen.getByRole('button', { name: 'Cộng điểm' }));
-  expect(await screen.findByText('Nhập lý do điều chỉnh (ít nhất 5 ký tự).')).toBeVisible();
+  expect(await screen.findByText('Nhập lý do điều chỉnh (từ 5 đến 200 ký tự).')).toBeVisible();
   expect(adjust).not.toHaveBeenCalled();
+
   fireEvent.change(screen.getByLabelText('Lý do'), { target: { value: 'Bù điểm đơn mất mạng' } });
   fireEvent.click(screen.getByRole('button', { name: 'Cộng điểm' }));
+  expect(adjust).not.toHaveBeenCalled();
+
+  const confirmDialog = await screen.findByRole('alertdialog');
+  expect(within(confirmDialog).getByText('Xác nhận cộng 5 điểm?')).toBeVisible();
+  expect(within(confirmDialog).getByText('Bù điểm đơn mất mạng')).toBeVisible();
+  expect(within(confirmDialog).getByText('24 → 29 điểm')).toBeVisible();
+
+  fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Hủy' }));
+  expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+  expect(adjust).not.toHaveBeenCalled();
+  expect(screen.getByLabelText('Số điểm')).toHaveValue('5');
+
+  fireEvent.click(screen.getByRole('button', { name: 'Cộng điểm' }));
+  const confirmAgain = await screen.findByRole('alertdialog');
+  fireEvent.click(within(confirmAgain).getByRole('button', { name: 'Xác nhận cộng điểm' }));
+
   await waitFor(() => expect(adjust).toHaveBeenCalledWith(expect.objectContaining({
     customer_id: 'cust-lan-0001', points: 5, reason: 'Bù điểm đơn mất mạng' })));
   expect(await screen.findByText('Đã ghi điều chỉnh. Điểm hiện có: 29.')).toBeVisible();
@@ -86,6 +110,12 @@ it('keeps typed input and explains the failure when the server refuses', async (
   fireEvent.change(screen.getByLabelText('Số điểm'), { target: { value: '500' } });
   fireEvent.change(screen.getByLabelText('Lý do'), { target: { value: 'Trừ điểm nhập nhầm' } });
   fireEvent.click(screen.getByRole('button', { name: 'Trừ điểm' }));
+  expect(adjust).not.toHaveBeenCalled();
+
+  const confirmDialog = await screen.findByRole('alertdialog');
+  expect(within(confirmDialog).getByText('Xác nhận trừ 500 điểm?')).toBeVisible();
+  fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Xác nhận trừ điểm' }));
+
   expect(await screen.findByText('Không thể trừ nhiều hơn số điểm khách đang có.')).toBeVisible();
   expect(screen.getByLabelText('Số điểm')).toHaveValue('500');
   expect(adjust).toHaveBeenCalledWith(expect.objectContaining({ points: -500 }));
@@ -96,4 +126,31 @@ it('shows the network error instead of an empty list', async () => {
   render(<CustomersPanel />);
   expect(await screen.findByRole('alert')).toHaveTextContent('Không tìm được khách hàng');
   expect(screen.queryByText(/Chưa có khách tích điểm/)).not.toBeInTheDocument();
+});
+
+it('edits customer name and phone, handles duplicate phone conflict while keeping input', async () => {
+  updateCustomer.mockRejectedValueOnce(new Error('Số điện thoại này đã thuộc về một khách hàng khác.'));
+  render(<CustomersPanel />);
+  const row = (await screen.findByText('Lan')).closest('tr') as HTMLElement;
+  fireEvent.click(within(row).getByRole('button', { name: 'Xem lịch sử' }));
+  await screen.findByText('Lịch sử điểm');
+
+  fireEvent.click(screen.getByRole('button', { name: /Sửa thông tin/ }));
+  const nameInput = await screen.findByLabelText('Tên khách hàng');
+  const phoneInput = screen.getByLabelText('Số điện thoại');
+  await waitFor(() => expect(phoneInput).toHaveValue('0912345123'));
+
+  fireEvent.change(nameInput, { target: { value: 'Lan Anh' } });
+  fireEvent.change(phoneInput, { target: { value: '0987654888' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Lưu thay đổi' }));
+
+  expect(await screen.findByText('Số điện thoại này đã thuộc về một khách hàng khác.')).toBeVisible();
+  expect(phoneInput).toHaveValue('0987654888');
+
+  fireEvent.click(screen.getByRole('button', { name: 'Lưu thay đổi' }));
+  await waitFor(() =>
+    expect(updateCustomer).toHaveBeenLastCalledWith('cust-lan-0001', 'Lan Anh', '0987654888'),
+  );
+  expect(await screen.findByText('Đã cập nhật thông tin khách hàng.')).toBeVisible();
+  expect(screen.getByRole('dialog')).toHaveTextContent('Lan Anh');
 });

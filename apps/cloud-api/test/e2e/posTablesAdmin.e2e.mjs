@@ -84,7 +84,9 @@ const ledgerReport = async () => (await api('GET', `/api/v1/admin/reports/ledger
 function phase(name, dir) {
   const result = spawnSync('cargo', ['test', '--quiet', '--test', 'tables_admin_worker_e2e', '--', '--ignored', '--nocapture'],
     { cwd: tauriDir, encoding: 'utf8', timeout: 900_000,
-      env: { ...process.env, BREWPOS_FIXTURE_PHONE: fixturePhone, BREWPOS_E2E_PHASE: name, BREWPOS_E2E_DIR: dir, BREWPOS_E2E_URL: base(), BREWPOS_E2E_DEVICE_TOKEN: device, BREWPOS_E2E_ADMIN_USER: adminUser, BREWPOS_E2E_ADMIN_PASS: adminPass } });
+      env: { ...process.env, BREWPOS_FIXTURE_PHONE: fixturePhone, BREWPOS_E2E_POINTS_PHONE: pointsPhone,
+        BREWPOS_E2E_PHASE: name, BREWPOS_E2E_DIR: dir, BREWPOS_E2E_URL: base(), BREWPOS_E2E_DEVICE_TOKEN: device,
+        BREWPOS_E2E_ADMIN_USER: adminUser, BREWPOS_E2E_ADMIN_PASS: adminPass } });
   const line = (result.stdout ?? '').split(/\r?\n/).find((l) => l.startsWith('E2E_JSON:'));
   if (result.status !== 0 || !line) {
     throw new Error(`phase ${name} failed (${result.status})\n${(result.stdout ?? '').slice(-3000)}\n${(result.stderr ?? '').slice(-3000)}`);
@@ -98,6 +100,7 @@ const check = (area, name, ok, actual) => { checks.push({ area, name, result: ok
 const results = { today, commands, phases: {}, d1: {}, revenue: {}, checks };
 
 const fixturePhone = '09' + String(randomBytes(4).readUInt32BE() % 100000000).padStart(8, '0');
+const pointsPhone = '08' + String(randomBytes(4).readUInt32BE() % 100000000).padStart(8, '0');
 const adminUser = 'chuquan_e2e';
 const adminPass = `Aa1!${randomBytes(12).toString('base64url')}`;
 
@@ -136,11 +139,26 @@ try {
   check('customers', 'invalid local session refused', m.refused, m.refused);
   check('customers', 'Cloud sign-out blocks customer access', r.member_logout, r.member_logout);
   const counts = d1(`SELECT COUNT(*) AS n, SUM(points) AS balance,
-    (SELECT COUNT(*) FROM loyalty_audit WHERE action='POINTS_ADJUSTED') AS changes,
-    (SELECT COUNT(*) FROM loyalty_audit WHERE action='PHONE_REVEALED') AS reveals
+    (SELECT COUNT(*) FROM loyalty_audit WHERE action='POINTS_ADJUSTED' AND customer_id='member-e2e') AS changes,
+    (SELECT COUNT(*) FROM loyalty_audit WHERE action='PHONE_REVEALED' AND customer_id='member-e2e') AS reveals
     FROM loyalty_ledger WHERE customer_id='member-e2e'`)[0];
   check('d1', 'two ledger entries, two adjustment audits and one reveal', counts.n === 2 &&
     counts.balance === 20 && counts.changes === 2 && counts.reveals === 1, counts);
+  const p = r.admin_points;
+  check('admin-points', 'counter starts at 0, Admin adds 80, counter pulls authoritative 80',
+    p.adjustment.value?.balance === 80 && p.balance_before_pull === 0 && p.balance_after_pull === 80 && p.cloud_confirmed,
+    { adjustment: p.adjustment, before: p.balance_before_pull, after: p.balance_after_pull, cloud_confirmed: p.cloud_confirmed });
+  check('admin-points', 'POS spends 60 Admin-added points on a confirmed 0 VND order and retains 20',
+    p.redeem_points === 60 && p.order_total_vnd === 0 && p.payment_vnd === 0 && p.balance_after_spend === 20,
+    { redeemed: p.redeem_points, order_total_vnd: p.order_total_vnd, balance_after_spend: p.balance_after_spend });
+  const pointRows = d1(`SELECT kind,points FROM loyalty_ledger WHERE customer_id='${p.customer_id}' ORDER BY created_at_epoch,entry_id`);
+  const pointOrder = d1(`SELECT status,total_vnd FROM synced_orders WHERE order_id='${p.order_id}'`);
+  const pointMoney = d1(`SELECT COUNT(*) AS n FROM financial_ledger_entries l JOIN processed_events e ON e.event_id=l.event_id WHERE json_extract(e.payload_json,'$.order_id')='${p.order_id}'`)[0].n;
+  check('admin-points', 'D1 has one ADJUST +80 and one REDEEM -60, one PAID 0 VND order, no money row',
+    pointRows.length === 2 && pointRows.some((x) => x.kind === 'ADJUST' && x.points === 80)
+      && pointRows.some((x) => x.kind === 'REDEEM' && x.points === -60)
+      && pointOrder.length === 1 && pointOrder[0].status === 'PAID' && pointOrder[0].total_vnd === 0 && pointMoney === 0,
+    { ledger: pointRows, order: pointOrder, money_rows: pointMoney });
   check('guard', 'POS not linked to the Cloud yet → clear message', kind(r.not_configured) === 'CLOUD_NOT_CONFIGURED', r.not_configured);
   check('guard', 'no POS admin session → refused before calling the Cloud', kind(r.not_local_admin) === 'LOCAL_ADMIN_REQUIRED', r.not_local_admin);
   check('guard', 'listing tables before Cloud sign-in asks to sign in', kind(r.list_before_login) === 'LOGIN_REQUIRED', r.list_before_login);

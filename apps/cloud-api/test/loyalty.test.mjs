@@ -201,13 +201,17 @@ test('loyalty ledger: rules gate, exactly-once earn, refunds, redemption, permis
     assert.ok(!JSON.stringify(detail.body).includes('345'));
     assert.equal((await api('POST', '/api/v1/admin/loyalty/customers/cust-lan-0001/reveal', staff)).status, 403);
     assert.equal((await api('POST', '/api/v1/admin/loyalty/customers/cust-lan-0001/reveal', admin)).body.phone, '0912345123');
+    const changed = await api('POST', '/api/v1/admin/loyalty/customers/cust-lan-0001', admin,
+      { display_name: 'Lan sửa', phone: '0912345123' });
+    assert.equal(changed.status, 200, JSON.stringify(changed.body));
+    assert.equal(changed.body.customer.display_name, 'Lan sửa');
 
     // Ledger and audit are append-only at the database level.
     assert.throws(() => query("UPDATE loyalty_ledger SET points = 999 WHERE entry_id = 'earn-ord-1'"));
     assert.throws(() => query("DELETE FROM loyalty_ledger WHERE entry_id = 'earn-ord-1'"));
     const audit = query('SELECT action, COUNT(*) AS n FROM loyalty_audit GROUP BY action ORDER BY action');
     assert.deepEqual(audit.map((row) => [row.action, row.n]),
-      [['PHONE_REVEALED', 1], ['POINTS_ADJUSTED', 1], ['RULES_CHANGED', 1]]);
+      [['CUSTOMER_UPDATED', 1], ['PHONE_REVEALED', 1], ['POINTS_ADJUSTED', 1], ['RULES_CHANGED', 1]]);
     // Exactly one EARN per order, and the declined customer's order has no loyalty row.
     assert.equal(query("SELECT COUNT(*) AS n FROM loyalty_ledger WHERE kind='EARN'")[0].n, 3);
     assert.equal(query("SELECT COUNT(*) AS n FROM loyalty_ledger WHERE order_id='ord-no-loyalty'")[0].n, 0);

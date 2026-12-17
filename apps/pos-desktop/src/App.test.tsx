@@ -70,6 +70,14 @@ vi.mock('@tauri-apps/api/core', () => ({
         error: null,
       };
     }
+    if (cmd === 'login_cloud_admin') {
+      return {
+        session_token: 'test-session',
+        staff_id: 'admin123',
+        display_name: 'Quản trị viên',
+        role: 'ADMIN',
+      };
+    }
     if (cmd === 'login_staff') {
       const requestedId = args?.input?.staff_id ?? 'admin123';
       if (requestedId === 'staff01') {
@@ -180,7 +188,7 @@ describe('BrewPOS App Root with SQLite Catalog IPC (BP-10)', () => {
     render(<App />);
 
     fireEvent.click(await screen.findByRole('tab', { name: /Quản trị viên/ }));
-    fireEvent.change(await screen.findByLabelText(/Tên đăng nhập/), { target: { value: 'admin123' } });
+    fireEvent.change(await screen.findByLabelText(/Tài khoản Admin Cloud/), { target: { value: 'admin123' } });
     fireEvent.change(screen.getByLabelText(/^Mật khẩu/), { target: { value: 'Admin@123' } });
     fireEvent.click(screen.getByRole('button', { name: 'Đăng nhập' }));
 
@@ -244,5 +252,59 @@ describe('BrewPOS App Root with SQLite Catalog IPC (BP-10)', () => {
     expect(
       screen.getByText('Phiên làm việc đã hết hạn. Vui lòng đăng nhập lại để tiếp tục.'),
     ).toBeInTheDocument();
+  });
+
+  it('preserves unsaved in-progress order across 15-minute idle auto-lock (LOG_048)', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      render(<App />);
+
+      fireEvent.click(await screen.findByRole('tab', { name: /Quản trị viên/ }));
+      fireEvent.change(await screen.findByLabelText(/Tài khoản Admin Cloud/), {
+        target: { value: 'admin123' },
+      });
+      fireEvent.change(screen.getByLabelText(/^Mật khẩu/), { target: { value: 'Admin@123' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Đăng nhập' }));
+
+      expect(await screen.findByText(/Doanh thu thuần hôm nay/)).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: /Mở quầy bán hàng \(POS\)/ }));
+      expect(await screen.findByText('Lưu trên máy · 10 nhóm · 55 món')).toBeInTheDocument();
+
+      // Add an item without clicking "Lưu đơn"
+      fireEvent.click(screen.getByRole('button', { name: 'Chọn món Đen đá' }));
+      fireEvent.click(
+        within(screen.getByRole('dialog')).getByRole('button', { name: /Thêm vào đơn/ }),
+      );
+      const orderPanel = screen.getByRole('complementary', { name: 'Giỏ hàng' });
+      expect(within(orderPanel).getByText('Đen đá')).toBeInTheDocument();
+      expect(within(orderPanel).getByText('1 món · Đơn mới')).toBeInTheDocument();
+
+      // Advance 15 minutes with no user interaction -> idle auto-lock fires
+      await act(async () => {
+        vi.advanceTimersByTime(15 * 60 * 1000);
+      });
+
+      expect(await screen.findByRole('heading', { name: 'Đăng nhập tại quầy' })).toBeInTheDocument();
+      expect(
+        screen.getByText(/Phiên làm việc đã tự khóa sau 15 phút không thao tác.*được giữ tạm/),
+      ).toBeInTheDocument();
+
+      // Sign back in -> resumes POS with the unsaved draft order intact
+      fireEvent.click(await screen.findByRole('tab', { name: /Quản trị viên/ }));
+      fireEvent.change(await screen.findByLabelText(/Tài khoản Admin Cloud/), {
+        target: { value: 'admin123' },
+      });
+      fireEvent.change(screen.getByLabelText(/^Mật khẩu/), { target: { value: 'Admin@123' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Đăng nhập' }));
+
+      const restoredPanel = await screen.findByRole('complementary', { name: 'Giỏ hàng' });
+      expect(within(restoredPanel).getByText('Đen đá')).toBeInTheDocument();
+      expect(within(restoredPanel).getByText('1 món · Đơn mới')).toBeInTheDocument();
+      expect(
+        screen.getByText('Đã khôi phục đơn đang làm dở trước khi khóa màn hình.'),
+      ).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

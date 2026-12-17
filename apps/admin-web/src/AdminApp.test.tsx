@@ -17,6 +17,9 @@ function mockApi() {
     const token = String((options.headers as Record<string, string>).Authorization ?? '');
     if (token === `Bearer ${ADMIN}`) {
       if (url.endsWith('/menu/catalog')) return new Response(JSON.stringify({ revision: 0, categories: [], products: [], variants: [] }), { status: 200 });
+      if (url.endsWith('/inventory/stock')) {
+        return new Response(JSON.stringify({ low_stock_threshold_percent: 20, items: [], movements: [] }), { status: 200 });
+      }
       return new Response(JSON.stringify({ mode: 'development', cloud_sync_enabled: false }), { status: 200 });
     }
     return new Response(JSON.stringify({ error: token === `Bearer ${STAFF}` ? 'FORBIDDEN' : 'UNAUTHORIZED' }), { status: token === `Bearer ${STAFF}` ? 403 : 401 });
@@ -57,22 +60,54 @@ describe('BP21 Admin API session', () => {
     await waitFor(() => expect(sessionStorage.length).toBe(0));
   });
 
-  it('keeps only remote-admin sections (without tables/drafts) and resets menu filters on kind switch', async () => {
+  it('keeps remote-admin sections including Kho nguyên liệu and Hướng dẫn without duplicate Cloud buttons', async () => {
     sessionStorage.setItem('brewpos.admin.access', ADMIN);
     render(<AdminApp />);
     expect(await screen.findByRole('heading', { name: 'Tổng quan' })).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Quản lý bàn' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Ưu đãi' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Nguyên liệu' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Tài khoản Cloud' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Kho nguyên liệu' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Hướng dẫn' })).toBeVisible();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Kho nguyên liệu' }));
+    expect(await screen.findByRole('heading', { name: /Danh sách tồn kho/ })).toBeVisible();
+    expect(screen.queryByLabelText('Tên đăng nhập Admin')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Hướng dẫn' }));
+    expect(await screen.findByText(/Hướng dẫn nhanh BrewPOS/)).toBeVisible();
+    expect(screen.queryByLabelText('Tên đăng nhập Admin')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Thực đơn' }));
     expect(await screen.findByRole('heading', { name: 'Danh sách món' })).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: 'Nhóm' }));
     fireEvent.change(screen.getByRole('searchbox', { name: 'Tìm theo tên hoặc mã' }), { target: { value: 'không có' } });
-    fireEvent.change(screen.getByRole('combobox', { name: 'Hiển thị' }), { target: { value: 'hidden' } });
+    fireEvent.change(screen.getByRole('combobox', { name: 'Trạng thái' }), { target: { value: 'hidden' } });
     fireEvent.click(screen.getByRole('button', { name: /^Món$/ }));
     expect(screen.getByRole('searchbox', { name: 'Tìm theo tên hoặc mã' })).toHaveValue('');
-    expect(screen.getByRole('combobox', { name: 'Hiển thị' })).toHaveValue('all');
+    expect(screen.getByRole('combobox', { name: 'Trạng thái' })).toHaveValue('all');
+    expect(screen.getByRole('option', { name: 'Ngừng bán' })).toHaveValue('hidden');
+  });
+
+  it('redirects cleanly to login with expiry notice when an API returns 401 mid-session', async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.endsWith('/admin/config')) {
+        return new Response(JSON.stringify({ mode: 'development', cloud_sync_enabled: false }), { status: 200 });
+      }
+      if (url.endsWith('/inventory/stock')) {
+        return new Response(JSON.stringify({ error: { code: 'UNAUTHORIZED' } }), { status: 401 });
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    sessionStorage.setItem('brewpos.admin.access', ADMIN);
+    render(<AdminApp />);
+    expect(await screen.findByRole('heading', { name: 'Tổng quan' })).toBeVisible();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Kho nguyên liệu' }));
+    expect(await screen.findByLabelText('Tên đăng nhập Admin')).toBeVisible();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Phiên quản trị đã hết hạn');
+    expect(sessionStorage.length).toBe(0);
   });
 
   it('supports 5-tab iOS bottom navigation and Thêm & Tài khoản bottom sheet', async () => {
@@ -81,21 +116,24 @@ describe('BP21 Admin API session', () => {
     expect(await screen.findByRole('heading', { name: 'Tổng quan' })).toBeVisible();
 
     const tabs = screen.getAllByRole('tab');
-    expect(tabs.map((tab) => tab.textContent)).toEqual(['Tổng quan', 'Đơn hàng', 'Ca làm', 'Thực đơn', 'Thêm']);
+    expect(tabs.map((tab) => tab.textContent)).toEqual(['Tổng quan', 'Ca làm', 'Chi phí', 'Kho', 'Thêm']);
 
-    const menuTab = screen.getByRole('tab', { name: 'Thực đơn' });
-    fireEvent.click(menuTab);
-    expect(await screen.findByRole('heading', { name: 'Danh sách món' })).toBeVisible();
-    expect(menuTab).toHaveAttribute('aria-selected', 'true');
+    const inventoryTab = screen.getByRole('tab', { name: 'Kho' });
+    fireEvent.click(inventoryTab);
+    expect(await screen.findByRole('heading', { name: /Danh sách tồn kho/ })).toBeVisible();
+    expect(inventoryTab).toHaveAttribute('aria-selected', 'true');
 
     const moreTab = screen.getByRole('tab', { name: 'Thêm' });
     fireEvent.click(moreTab);
     const sheet = await screen.findByRole('dialog', { name: 'Thêm & Tài khoản' });
     expect(sheet).toBeVisible();
+    expect(sheet).toHaveTextContent('Đơn hàng');
     expect(sheet).toHaveTextContent('Khách hàng');
-    expect(sheet).toHaveTextContent('Chi phí & Báo cáo');
+    expect(sheet).toHaveTextContent('Thực đơn');
     expect(sheet).toHaveTextContent('Đồng bộ');
+    expect(sheet).toHaveTextContent('Hướng dẫn');
     expect(sheet).not.toHaveTextContent('Quản lý bàn');
+    expect(sheet).not.toHaveTextContent('Chi phí');
 
     fireEvent.click(screen.getAllByRole('button', { name: 'Đăng xuất' }).at(-1)!);
     expect(await screen.findByLabelText('Tên đăng nhập Admin')).toBeVisible();

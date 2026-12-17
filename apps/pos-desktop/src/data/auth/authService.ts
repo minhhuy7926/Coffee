@@ -160,6 +160,20 @@ export async function loginStaff(staffId: string, pin: string): Promise<StaffSes
   return response.session;
 }
 
+export async function loginCloudAdmin(username: string, password: string): Promise<StaffSessionDto> {
+  let session: StaffSessionDto;
+  try {
+    session = await invoke<StaffSessionDto>('login_cloud_admin', { username, password });
+  } catch (error) {
+    if (error && typeof error === 'object' && 'message' in error) {
+      throw new Error(String(error.message));
+    }
+    throw error;
+  }
+  setActiveSession(session);
+  return session;
+}
+
 export async function logoutStaff(): Promise<void> {
   const token = activeToken;
   setActiveSession(null);

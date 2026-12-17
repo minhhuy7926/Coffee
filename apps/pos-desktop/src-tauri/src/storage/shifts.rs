@@ -71,6 +71,7 @@ pub struct ShiftSummary {
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct LastClosedShiftReference {
+    pub close_note: String,
     pub shift_id: String,
     pub shift_code: String,
     pub shift_type: String,
@@ -88,7 +89,15 @@ pub struct ShiftOpeningContext {
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+pub struct OpeningHandoverInput {
+    pub previous_shift_id: String,
+    pub withdrawn_vnd: i64,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 pub struct OpenCashShiftInput {
+    #[serde(default)]
+    pub handover: Option<OpeningHandoverInput>,
     pub opening_float_vnd: i64,
     pub idempotency_key: String,
     #[serde(default)]
@@ -122,6 +131,8 @@ pub struct RecordCashMovementInput {
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 pub struct CloseCashShiftInput {
+    #[serde(default)]
+    pub reviewed_expected_vnd: Option<i64>,
     pub shift_id: String,
     pub counted_cash_vnd: i64,
     pub note: String,
@@ -355,7 +366,7 @@ fn load_last_closed_shift_ref(
     conn: &Connection,
 ) -> Result<Option<LastClosedShiftReference>, StorageError> {
     conn.query_row(
-        "SELECT shift_id, shift_code, shift_type, closed_at, closed_by_name_snapshot, counted_cash_vnd
+        "SELECT shift_id, shift_code, shift_type, closed_at, closed_by_name_snapshot, counted_cash_vnd, close_note
          FROM cash_shifts
          WHERE status = 'SHIFT_CLOSED' AND counted_cash_vnd IS NOT NULL AND closed_at IS NOT NULL
          ORDER BY closed_at DESC, rowid DESC
@@ -369,6 +380,7 @@ fn load_last_closed_shift_ref(
                 closed_at: r.get(3)?,
                 closed_by_name_snapshot: r.get(4)?,
                 counted_cash_vnd: r.get(5)?,
+                close_note: r.get(6)?,
             })
         },
     )
@@ -456,6 +468,7 @@ impl StorageManager {
     ) -> Result<CashShift, StorageError> {
         self.open_cash_shift_inner(
             OpenCashShiftInput {
+                handover: None,
                 opening_float_vnd,
                 idempotency_key: idempotency_key.to_string(),
                 shift_type: None,
@@ -485,11 +498,13 @@ impl StorageManager {
         input: OpenCashShiftInput,
         identity: Option<&SessionIdentity>,
     ) -> Result<CashShift, StorageError> {
+        let withdrawn = input.handover.as_ref().map_or(0, |h| h.withdrawn_vnd);
         let key = input.idempotency_key.trim();
         let opening_note = input.opening_note.as_deref().unwrap_or("").trim();
         if key.is_empty()
             || key.len() > 128
             || !(0..=MAX_ORDER_MONEY_VND).contains(&input.opening_float_vnd)
+            || !(0..=MAX_ORDER_MONEY_VND).contains(&withdrawn)
             || opening_note.chars().count() > 240
         {
             return Err(StorageError::ValidationFailed(
@@ -519,7 +534,20 @@ impl StorageManager {
             .map_err(|err| map_rusqlite_error(err, "Find shift open key"))?;
         if let Some(id) = prior_id {
             let prior = load_shift(&tx, &id)?.ok_or_else(|| StorageError::NotFound(id.clone()))?;
-            if prior.opening_float_vnd != input.opening_float_vnd
+            let previous_count: Option<i64> = tx
+                .query_row(
+                    "SELECT counted_cash_vnd FROM cash_shifts WHERE shift_id = ?1",
+                    params![prior.reference_shift_id],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(|err| map_rusqlite_error(err, "Read original handover count"))?;
+            if input
+                .handover
+                .as_ref()
+                .is_some_and(|h| Some(&h.previous_shift_id) != prior.reference_shift_id.as_ref())
+                || previous_count.map(|count| count - withdrawn) != prior.reference_handover_vnd
+                || prior.opening_float_vnd != input.opening_float_vnd
                 || prior.shift_type != shift_type
                 || prior.opening_note != opening_note
             {
@@ -544,19 +572,25 @@ impl StorageManager {
         }
 
         let last_closed = load_last_closed_shift_ref(&tx)?;
+        if let Some(handover) = &input.handover {
+            if !last_closed.as_ref().is_some_and(|prev| {
+                prev.shift_id == handover.previous_shift_id && withdrawn <= prev.counted_cash_vnd
+            }) {
+                return Err(StorageError::ValidationFailed(
+                    "Kiểm tra lại ca bàn giao và số tiền đã rút.".into(),
+                ));
+            }
+        }
         let (reference_shift_id, reference_handover_vnd, opening_variance_vnd) = match last_closed {
             Some(ref prev) => {
+                let remaining = prev.counted_cash_vnd - withdrawn;
                 let variance = input
                     .opening_float_vnd
-                    .checked_sub(prev.counted_cash_vnd)
+                    .checked_sub(remaining)
                     .ok_or_else(|| {
                         StorageError::ValidationFailed("Opening variance overflow".into())
                     })?;
-                (
-                    Some(prev.shift_id.clone()),
-                    Some(prev.counted_cash_vnd),
-                    variance,
-                )
+                (Some(prev.shift_id.clone()), Some(remaining), variance)
             }
             None => (None, None, 0),
         };
@@ -1124,6 +1158,14 @@ impl StorageManager {
             }
         }
         let summary = calculate_shift_summary(&tx, shift)?;
+        if input
+            .reviewed_expected_vnd
+            .is_some_and(|expected| expected != summary.expected_cash_vnd)
+        {
+            return Err(StorageError::ValidationFailed(
+                "Tiền kỳ vọng đã thay đổi. Làm mới và kiểm đếm lại trước khi kết ca.".into(),
+            ));
+        }
         let variance = input
             .counted_cash_vnd
             .checked_sub(summary.expected_cash_vnd)

@@ -175,6 +175,16 @@ const UNIFIED_SERVICE_SELECTION: OrderServiceSelection = {
   tableNameSnapshot: '',
 };
 
+export interface PosDraftSnapshot {
+  readonly cart: CartState;
+  readonly activeOrder: ActivePersistedOrderMeta | null;
+  readonly hasUnsavedChanges: boolean;
+  readonly clientSaveKey: string;
+  readonly loyaltyDecision: 'undecided' | 'declined' | 'attached';
+  readonly loyaltyCustomer: LoyaltyCustomerDto | null;
+  readonly loyaltySelection: LoyaltyOrderSelectionDto | null;
+}
+
 export interface POSShellPageProps {
   readonly initialCategoryId?: string;
   readonly initialSearchQuery?: string;
@@ -206,6 +216,10 @@ export interface POSShellPageProps {
   readonly onOpenBackup?: () => void;
   readonly operatorRole?: 'STAFF' | 'ADMIN';
   readonly sepayStatusOverride?: SepayConfigStatusDto;
+  readonly initialDraftSnapshot?: PosDraftSnapshot | null;
+  readonly draftRestoredNotice?: string | null;
+  readonly onDraftSnapshotChange?: (snapshot: PosDraftSnapshot | null) => void;
+  readonly onShiftClosedLogout?: () => void;
 }
 
 type DemoLoyaltyMode =
@@ -330,6 +344,7 @@ function mapCartLinesToReceiptPreview(lines: readonly CartLine[]): ReceiptLinePr
     ),
     sizeLabel: line.size?.label ?? null,
     modifierNames: line.modifiers.map((m) => ((m.quantity ?? 1) > 1 ? `${m.name} ×${m.quantity}` : m.name)),
+    note: line.note,
   }));
 }
 
@@ -362,8 +377,16 @@ export function POSShellPage({
   onOpenBackup,
   operatorRole,
   sepayStatusOverride,
+  initialDraftSnapshot,
+  draftRestoredNotice,
+  onDraftSnapshotChange,
+  onShiftClosedLogout,
 }: POSShellPageProps) {
   const demoLoyaltyMode = useMemo(() => (isTauriRuntime() ? null : readDemoLoyaltyMode()), []);
+  const hasRestoredDraft = Boolean(
+    initialDraftSnapshot &&
+      (initialDraftSnapshot.cart.lines.length > 0 || initialDraftSnapshot.activeOrder !== null),
+  );
 
   const demoOrderService = useMemo<OrderServicePort | null>(() => {
     if (!demoLoyaltyMode || orderService !== DEFAULT_ORDER_SERVICE) return null;
@@ -702,7 +725,9 @@ export function POSShellPage({
   );
 
   const [cart, setCart] = useState<CartState>(() =>
-    resolveInitialCart(demoCartSeed, demoLoyaltyMode),
+    hasRestoredDraft && initialDraftSnapshot
+      ? initialDraftSnapshot.cart
+      : resolveInitialCart(demoCartSeed, demoLoyaltyMode),
   );
   const [customizeTarget, setCustomizeTarget] = useState<{
     readonly item: MenuItem;
@@ -762,31 +787,40 @@ export function POSShellPage({
 
   // Loyalty state for the active order
   const [loyaltyDecision, setLoyaltyDecision] = useState<'undecided' | 'declined' | 'attached'>(
-    () => (demoLoyaltyMode === 'zero' || demoLoyaltyMode === 'offline' ? 'attached' : 'undecided'),
+    () =>
+      hasRestoredDraft && initialDraftSnapshot
+        ? initialDraftSnapshot.loyaltyDecision
+        : demoLoyaltyMode === 'zero' || demoLoyaltyMode === 'offline'
+          ? 'attached'
+          : 'undecided',
   );
   const [loyaltyCustomer, setLoyaltyCustomer] = useState<LoyaltyCustomerDto | null>(() =>
-    demoLoyaltyMode === 'zero' || demoLoyaltyMode === 'offline'
-      ? {
-          customer_id: 'demo-cust-a',
-          display_name: 'Khách mẫu A',
-          phone_masked: '09•• ••• 123',
-          balance: 120,
-          cloud_confirmed: demoLoyaltyMode !== 'offline',
-        }
-      : null,
+    hasRestoredDraft && initialDraftSnapshot
+      ? initialDraftSnapshot.loyaltyCustomer
+      : demoLoyaltyMode === 'zero' || demoLoyaltyMode === 'offline'
+        ? {
+            customer_id: 'demo-cust-a',
+            display_name: 'Khách mẫu A',
+            phone_masked: '09•• ••• 123',
+            balance: 120,
+            cloud_confirmed: demoLoyaltyMode !== 'offline',
+          }
+        : null,
   );
   const [loyaltySelection, setLoyaltySelection] = useState<LoyaltyOrderSelectionDto | null>(() =>
-    demoLoyaltyMode === 'zero'
-      ? {
-          order_id: 'ord-demo-0030',
-          customer_id: 'demo-cust-a',
-          redeem_points: 60,
-          redeem_value_vnd: 30000,
-          discount_label: 'Đổi điểm',
-          order_revision: 2,
-          total_vnd: 0,
-        }
-      : null,
+    hasRestoredDraft && initialDraftSnapshot
+      ? initialDraftSnapshot.loyaltySelection
+      : demoLoyaltyMode === 'zero'
+        ? {
+            order_id: 'ord-demo-0030',
+            customer_id: 'demo-cust-a',
+            redeem_points: 60,
+            redeem_value_vnd: 30000,
+            discount_label: 'Đổi điểm',
+            order_revision: 2,
+            total_vnd: 0,
+          }
+        : null,
   );
   const [loyaltyBusy, setLoyaltyBusy] = useState(false);
   const [loyaltyError, setLoyaltyError] = useState<string | null>(null);
@@ -866,25 +900,61 @@ export function POSShellPage({
 
   const [initialCheckoutTender] = useState<string>(() => readUrlOption('demoTender') ?? '');
   const paymentIdempotencyKeyRef = useRef<string | null>(null);
-  const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
+  const [feedbackMessage, setFeedbackMessage] = useState<string | null>(() =>
+    hasRestoredDraft && draftRestoredNotice ? draftRestoredNotice : null,
+  );
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
 
   const [activeOrder, setActiveOrder] = useState<ActivePersistedOrderMeta | null>(() =>
-    demoLoyaltyMode === 'zero'
-      ? {
-          orderId: 'ord-demo-0030',
-          orderCode: 'ORD-0030',
-          status: 'OPEN',
-          revision: 2,
-          updatedAt: new Date().toISOString(),
-          serviceMode: 'TAKEAWAY',
-          tableId: null,
-          tableNameSnapshot: '',
-        }
-      : null,
+    hasRestoredDraft && initialDraftSnapshot
+      ? initialDraftSnapshot.activeOrder
+      : demoLoyaltyMode === 'zero'
+        ? {
+            orderId: 'ord-demo-0030',
+            orderCode: 'ORD-0030',
+            status: 'OPEN',
+            revision: 2,
+            updatedAt: new Date().toISOString(),
+            serviceMode: 'TAKEAWAY',
+            tableId: null,
+            tableNameSnapshot: '',
+          }
+        : null,
   );
-  const [hasUnsavedChanges, setHasUnsavedChanges] = useState<boolean>(false);
-  const [clientSaveKey, setClientSaveKey] = useState<string>(() => createClientSaveKey());
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState<boolean>(() =>
+    hasRestoredDraft && initialDraftSnapshot ? initialDraftSnapshot.hasUnsavedChanges : false,
+  );
+  const [clientSaveKey, setClientSaveKey] = useState<string>(() =>
+    hasRestoredDraft && initialDraftSnapshot
+      ? initialDraftSnapshot.clientSaveKey
+      : createClientSaveKey(),
+  );
+
+  useEffect(() => {
+    if (!onDraftSnapshotChange) return;
+    if (cart.lines.length > 0 || activeOrder !== null) {
+      onDraftSnapshotChange({
+        cart,
+        activeOrder,
+        hasUnsavedChanges,
+        clientSaveKey,
+        loyaltyDecision,
+        loyaltyCustomer,
+        loyaltySelection,
+      });
+    } else {
+      onDraftSnapshotChange(null);
+    }
+  }, [
+    activeOrder,
+    cart,
+    clientSaveKey,
+    hasUnsavedChanges,
+    loyaltyCustomer,
+    loyaltyDecision,
+    loyaltySelection,
+    onDraftSnapshotChange,
+  ]);
   const pendingCreatePayloadRef = useRef<SaveOrderInputDto | null>(null);
   const cartVersionRef = useRef(0);
   const cartSessionRef = useRef(0);
@@ -962,7 +1032,7 @@ export function POSShellPage({
   const unavailableCatalogIds = useMemo(() => {
     const ids = new Set<string>();
     for (const item of itemsSource) {
-      if (item.isAvailable === false) {
+      if (item.isActive === false || item.isAvailable === false) {
         ids.add(item.id);
       }
     }
@@ -1197,10 +1267,10 @@ export function POSShellPage({
         setClientSaveKey(createClientSaveKey());
         setSaveNotice({
           type: 'success',
-          message: `Đã mở đơn ${detail.order_code} (${detail.total_quantity} món · giữ nguyên giá lúc lưu)`,
+          message: `Đã mở đơn ${detail.display_code ?? detail.order_code} (${detail.total_quantity} món · giữ nguyên giá lúc lưu)`,
         });
         setErrorBanner(null);
-        setFeedbackMessage(`Đang chỉnh sửa đơn ${detail.order_code}`);
+        setFeedbackMessage(`Đang chỉnh sửa đơn ${detail.display_code ?? detail.order_code}`);
         setUnpaidDialogOpen(false);
         setPendingSwitchAction(null);
       } catch (err) {
@@ -1326,8 +1396,8 @@ export function POSShellPage({
           type: 'success',
           message:
             changedDuringSave || payloadWasOlder
-              ? `Đã lưu đơn ${saved.order_code}; giỏ hiện tại còn thay đổi chưa lưu.`
-              : `Đã lưu đơn ${saved.order_code} (lần ${saved.revision})`,
+              ? `Đã lưu đơn ${saved.display_code ?? saved.order_code}; giỏ hiện tại còn thay đổi chưa lưu.`
+              : `Đã lưu đơn ${saved.display_code ?? saved.order_code} (lần ${saved.revision})`,
         });
       }
       await refreshUnpaidOrders();
@@ -1357,6 +1427,9 @@ export function POSShellPage({
       setLoyaltyBusy(true);
       setLoyaltyError(null);
       try {
+        const currentCustomer = effectiveLoyaltyService.refreshCustomer
+          ? await effectiveLoyaltyService.refreshCustomer(customer.customer_id).catch(() => customer)
+          : customer;
         const orderMeta = await ensureOrderPersisted();
         const selection = await effectiveLoyaltyService.attachCustomer(
           orderMeta.orderId,
@@ -1366,7 +1439,7 @@ export function POSShellPage({
         setActiveOrder((prev) =>
           prev ? { ...prev, revision: selection.order_revision } : prev,
         );
-        setLoyaltyCustomer(customer);
+        setLoyaltyCustomer(currentCustomer);
         setLoyaltySelection(selection);
         setLoyaltyDecision('attached');
       } catch (err) {
@@ -1408,6 +1481,13 @@ export function POSShellPage({
       setLoyaltyBusy(true);
       setLoyaltyError(null);
       try {
+        if (loyaltyCustomer && effectiveLoyaltyService.refreshCustomer) {
+          const currentCustomer = await effectiveLoyaltyService.refreshCustomer(loyaltyCustomer.customer_id);
+          setLoyaltyCustomer(currentCustomer);
+          if (!currentCustomer.cloud_confirmed) {
+            throw new Error('Điểm chưa được Cloud xác nhận. Kiểm tra kết nối rồi thử lại.');
+          }
+        }
         const orderMeta = await ensureOrderPersisted();
         const selection = await effectiveLoyaltyService.setRedeem(orderMeta.orderId, points);
         pendingBackendRedeemClearRef.current = false;
@@ -1426,7 +1506,7 @@ export function POSShellPage({
         setLoyaltyBusy(false);
       }
     },
-    [effectiveLoyaltyService, ensureOrderPersisted],
+    [effectiveLoyaltyService, ensureOrderPersisted, loyaltyCustomer],
   );
 
   const handleClearLoyaltyRedeem = useCallback(async () => {
@@ -1529,7 +1609,7 @@ export function POSShellPage({
           tenderedVnd === 0,
       );
 
-      const paidOrderCode = orderForPayment.orderCode;
+      const paidOrderCode = orderForPayment.displayCode ?? orderForPayment.orderCode;
       cartSessionRef.current += 1;
       cartVersionRef.current += 1;
       pendingCreatePayloadRef.current = null;
@@ -1569,7 +1649,7 @@ export function POSShellPage({
         labelQueueError: payment.label_queue_error ?? null,
         serviceMode: 'TAKEAWAY',
         tableNameSnapshot: '',
-        createdAt: new Date().toISOString(),
+        createdAt: orderForPayment.createdAt,
         lines: receiptLines,
         loyalty:
           snapshotLoyaltyCustomer && snapshotLoyaltySelection && snapshotLoyaltySelection.redeem_points > 0
@@ -1602,6 +1682,8 @@ export function POSShellPage({
     return {
       orderId: orderMeta.orderId,
       orderCode: orderMeta.orderCode,
+      displayCode: orderMeta.displayCode,
+      createdAt: orderMeta.createdAt,
       revision: orderMeta.revision,
       totalVnd: effectiveTotal,
     };
@@ -1618,7 +1700,7 @@ export function POSShellPage({
 
       if (result.status === 'CONFIRMED' && result.payment) {
         const payment = result.payment;
-        const paidOrderCode = preparedOrder.orderCode;
+        const paidOrderCode = preparedOrder.displayCode ?? preparedOrder.orderCode;
         const receiptLines = mapCartLinesToReceiptPreview(cart.lines);
         const snapshotSubtotalVnd = cartTotals.subtotalVnd;
         const snapshotLoyaltySelection = loyaltySelection;
@@ -1670,7 +1752,7 @@ export function POSShellPage({
             verificationSource: 'SEPAY',
             serviceMode: 'TAKEAWAY',
             tableNameSnapshot: '',
-            createdAt: new Date().toISOString(),
+            createdAt: preparedOrder.createdAt,
             lines: receiptLines,
             loyalty:
               snapshotLoyaltyCustomer &&
@@ -1741,7 +1823,7 @@ export function POSShellPage({
         bankReference.trim(),
       );
 
-      const paidOrderCode = orderForPayment.orderCode;
+      const paidOrderCode = orderForPayment.displayCode ?? orderForPayment.orderCode;
       cartSessionRef.current += 1;
       cartVersionRef.current += 1;
       pendingCreatePayloadRef.current = null;
@@ -1783,7 +1865,7 @@ export function POSShellPage({
         verificationSource: 'MANUAL',
         serviceMode: 'TAKEAWAY',
         tableNameSnapshot: '',
-        createdAt: new Date().toISOString(),
+        createdAt: orderForPayment.createdAt,
         lines: receiptLines,
         loyalty:
           snapshotLoyaltyCustomer &&
@@ -1831,7 +1913,7 @@ export function POSShellPage({
           onSearchValueChange={setSearchInput}
           onSearchCommit={setCommittedQuery}
           onClearSearch={handleClearSearch}
-          onOpenCashShift={() => setCashShiftDialogOpen(true)}
+          onOpenCashShift={operatorRole === 'STAFF' ? undefined : () => setCashShiftDialogOpen(true)}
           onOpenAdminHome={onOpenAdminHome}
           onOpenPrintQueue={onLock ? () => setPrintQueueDialogOpen(true) : undefined}
           onOpenLabelQueue={
@@ -1846,10 +1928,11 @@ export function POSShellPage({
           onOpenStoreSettings={
             onLock && operatorRole !== 'STAFF' ? () => setStoreSettingsDialogOpen(true) : undefined
           }
+          onCloseShift={operatorRole === 'STAFF' ? () => setCashShiftDialogOpen(true) : undefined}
           onOpenTour={() => setTourOpen(true)}
           operatorName={operatorName}
-          // Owner 16/12/2026: staff have no "Khóa phiên"; they leave by closing the shift (Ca tiền mặt → Đóng ca).
           onLock={operatorRole === 'STAFF' ? undefined : onLock}
+          staffLogout={operatorRole === 'STAFF'}
           onManageStaff={onManageStaff}
           onOpenBackup={onOpenBackup}
         />
@@ -1979,7 +2062,7 @@ export function POSShellPage({
           />
           <CheckoutDialog
             open={checkoutDialogOpen}
-            cartOrderCode={activeOrder?.orderCode ?? cart.orderCode}
+            cartOrderCode={activeOrder?.displayCode ?? activeOrder?.orderCode ?? cart.orderCode}
             totals={cartTotals}
             initialTenderInput={initialCheckoutTender}
             storeSettings={storeSettings}
@@ -2047,7 +2130,7 @@ export function POSShellPage({
             onClose={() => setCashShiftDialogOpen(false)}
             service={shiftService}
             canManageCash={operatorRole !== 'STAFF'}
-            onLogoutAfterClose={onLock}
+            onLogoutAfterClose={onShiftClosedLogout ?? onLock}
           />
           <PrintQueueDialog
             open={printQueueDialogOpen}

@@ -517,7 +517,11 @@ impl StorageManager {
 
     pub fn get_catalog_snapshot(&self) -> Result<CatalogSnapshot, StorageError> {
         let categories = self.list_categories(false)?;
-        let products = self.list_products(false)?;
+        let products = self
+            .list_products(true)?
+            .into_iter()
+            .filter(|product| categories.iter().any(|cat| cat.id == product.category_id))
+            .collect();
         // Include inactive variants so POS UI knows Cloud variants are active for a product
         // and explicitly locks is_active=false sizes instead of falling back to demo sizes.
         let variants = self.list_product_variants(true)?;

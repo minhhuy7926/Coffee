@@ -1,40 +1,92 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, Package, RefreshCw } from 'lucide-react';
-import { loadAdminIngredients, type AdminIngredientsReport } from './api';
-import { SYNTHETIC_INGREDIENTS } from './demoFixtures';
-import { InventoryDraftsPanel } from './InventoryDraftsPanel';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import {
+  AlertTriangle,
+  ArrowDownLeft,
+  ArrowUpRight,
+  Package,
+  Plus,
+  RefreshCw,
+  Search,
+} from 'lucide-react';
+import {
+  createInventoryStockItem,
+  loadInventoryStock,
+  recordInventoryStockMovement,
+  type AdminInventoryStockItem,
+  type AdminInventoryStockMovement,
+} from './api';
+import { BottomSheet } from './components/BottomSheet';
+import { SYNTHETIC_INVENTORY_STOCK } from './demoFixtures';
+import { isLowStock, stockPercent } from './inventoryStock';
 
 const money = (value: number) => `${new Intl.NumberFormat('vi-VN').format(value)}\u00a0₫`;
 
-const formatTime = (epoch: number | null) =>
-  epoch === null
-    ? 'Chưa đồng bộ'
+const formatTime = (epoch: number | null | undefined) =>
+  !epoch
+    ? '—'
     : new Intl.DateTimeFormat('vi-VN', {
         timeZone: 'Asia/Ho_Chi_Minh',
         dateStyle: 'short',
         timeStyle: 'short',
       }).format(epoch * 1000);
 
+const MOVEMENT_LABEL: Record<AdminInventoryStockMovement['kind'], string> = {
+  IMPORT: 'Nhập kho',
+  USAGE: 'Xuất dùng',
+  WASTE: 'Hao hụt',
+};
+
 export function IngredientsPanel({ demoMode = false }: { demoMode?: boolean }) {
-  const [data, setData] = useState<AdminIngredientsReport | null>(demoMode ? SYNTHETIC_INGREDIENTS : null);
-  const [view, setView] = useState<'catalog' | 'purchases'>('catalog');
-  const [search, setSearch] = useState('');
+  const [items, setItems] = useState<readonly AdminInventoryStockItem[]>(
+    demoMode ? SYNTHETIC_INVENTORY_STOCK.items : [],
+  );
+  const [movements, setMovements] = useState<readonly AdminInventoryStockMovement[]>(
+    demoMode ? SYNTHETIC_INVENTORY_STOCK.movements : [],
+  );
   const [loading, setLoading] = useState(!demoMode);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+
+  const [search, setSearch] = useState('');
+  const [onlyLow, setOnlyLow] = useState(false);
+
+  const [addingOpen, setAddingOpen] = useState(false);
+  const [newName, setNewName] = useState('');
+  const [newCategory, setNewCategory] = useState<'INGREDIENTS' | 'SUPPLIES'>('INGREDIENTS');
+  const [newUnit, setNewUnit] = useState('kg');
+  const [newCurrent, setNewCurrent] = useState('10');
+  const [newMax, setNewMax] = useState('20');
+  const [newCost, setNewCost] = useState('120000');
+  const [newSupplier, setNewSupplier] = useState('');
+  const [addBusy, setAddBusy] = useState(false);
+  const [addError, setAddError] = useState('');
+
+  const [activeAction, setActiveAction] = useState<{
+    item: AdminInventoryStockItem;
+    kind: 'IMPORT' | 'USAGE' | 'WASTE';
+  } | null>(null);
+  const [actionQty, setActionQty] = useState('5');
+  const [actionCost, setActionCost] = useState('');
+  const [actionNote, setActionNote] = useState('');
+  const [actionBusy, setActionBusy] = useState(false);
+  const [actionError, setActionError] = useState('');
+  const movementIdempotencyRef = useRef<{ signature: string; key: string } | null>(null);
 
   const refresh = useCallback(async () => {
     if (demoMode) {
-      setData(SYNTHETIC_INGREDIENTS);
+      setItems(SYNTHETIC_INVENTORY_STOCK.items);
+      setMovements(SYNTHETIC_INVENTORY_STOCK.movements);
       setLoading(false);
       return;
     }
     setLoading(true);
     setError('');
     try {
-      setData(await loadAdminIngredients());
+      const result = await loadInventoryStock();
+      setItems(result.items);
+      setMovements(result.movements);
     } catch (failure) {
-      setData(null);
-      setError(failure instanceof Error ? failure.message : 'Không thể tải dữ liệu nguyên liệu.');
+      setError(failure instanceof Error ? failure.message : 'Không thể tải dữ liệu kho nguyên liệu.');
     } finally {
       setLoading(false);
     }
@@ -44,188 +96,551 @@ export function IngredientsPanel({ demoMode = false }: { demoMode?: boolean }) {
     void refresh();
   }, [refresh]);
 
-  const query = search.trim().toLowerCase();
-  const filteredCatalog = useMemo(
-    () =>
-      (data?.catalog_summary ?? []).filter(
-        (item) => !query || item.item_name.toLowerCase().includes(query) || item.unit.toLowerCase().includes(query),
-      ),
-    [data, query],
+  const lowStockCount = useMemo(
+    () => items.filter((item) => isLowStock(item.current_stock, item.max_stock)).length,
+    [items],
   );
-  const filteredPurchases = useMemo(
+
+  const filteredItems = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return items.filter((item) => {
+      const low = isLowStock(item.current_stock, item.max_stock);
+      if (onlyLow && !low) return false;
+      if (!q) return true;
+      return (
+        item.name.toLowerCase().includes(q) ||
+        item.unit.toLowerCase().includes(q) ||
+        item.supplier.toLowerCase().includes(q)
+      );
+    });
+  }, [items, onlyLow, search]);
+
+  const estimatedTotalVnd = useMemo(
     () =>
-      (data?.purchases ?? []).filter(
-        (row) => !query || row.item_name.toLowerCase().includes(query) || row.business_date.includes(query),
+      items.reduce(
+        (sum, item) => sum + Math.round(item.current_stock * item.last_unit_cost_vnd),
+        0,
       ),
-    [data, query],
+    [items],
   );
+
+  function openMovement(item: AdminInventoryStockItem, kind: 'IMPORT' | 'USAGE' | 'WASTE') {
+    setActiveAction({ item, kind });
+    setActionQty(kind === 'IMPORT' ? '5' : '1');
+    setActionCost(String(item.last_unit_cost_vnd));
+    setActionNote(
+      kind === 'IMPORT' ? 'Nhập kho bổ sung' : kind === 'WASTE' ? 'Hao hụt / hết hạn' : 'Xuất pha chế',
+    );
+    setActionError('');
+    setNotice('');
+    movementIdempotencyRef.current = null;
+  }
+
+  async function handleCreateItem(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (addBusy) return;
+    if (demoMode) {
+      setAddError('Chế độ dữ liệu mẫu không lưu vào Cloud.');
+      return;
+    }
+    const name = newName.trim();
+    const unit = newUnit.trim();
+    const currentStock = Number(newCurrent.replace(',', '.'));
+    const maxStock = Number(newMax.replace(',', '.'));
+    const unitCost = Math.max(0, Math.round(Number(newCost.replace(/[^\d]/g, '')) || 0));
+    if (!name || !unit || !Number.isFinite(currentStock) || currentStock < 0 || !Number.isFinite(maxStock) || maxStock <= 0) {
+      setAddError('Nhập tên, đơn vị, tồn hiện tại (>= 0) và mức tối đa (> 0).');
+      return;
+    }
+    setAddBusy(true);
+    setAddError('');
+    setNotice('');
+    try {
+      const created = await createInventoryStockItem({
+        name,
+        category: newCategory,
+        unit,
+        current_stock: currentStock,
+        max_stock: maxStock,
+        last_unit_cost_vnd: unitCost,
+        supplier: newSupplier.trim(),
+      });
+      setItems((prev) => [...prev, created].sort((a, b) => a.name.localeCompare(b.name, 'vi')));
+      setAddingOpen(false);
+      setNewName('');
+      setNewSupplier('');
+      setNotice(`Đã thêm "${created.name}" vào kho Cloud.`);
+    } catch (failure) {
+      setAddError(failure instanceof Error ? failure.message : 'Không thêm được nguyên liệu.');
+    } finally {
+      setAddBusy(false);
+    }
+  }
+
+  async function handleSubmitMovement(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!activeAction || actionBusy) return;
+    if (demoMode) {
+      setActionError('Chế độ dữ liệu mẫu không ghi lên Cloud/Sheet.');
+      return;
+    }
+    const qty = Number(actionQty.replace(',', '.'));
+    if (!Number.isFinite(qty) || qty <= 0) {
+      setActionError('Nhập số lượng lớn hơn 0.');
+      return;
+    }
+    const unitCost =
+      activeAction.kind === 'IMPORT'
+        ? Math.max(0, Math.round(Number(actionCost.replace(/[^\d]/g, '')) || 0))
+        : activeAction.item.last_unit_cost_vnd;
+    const noteText = actionNote.trim();
+    const signature = JSON.stringify({
+      itemId: activeAction.item.item_id,
+      kind: activeAction.kind,
+      qty,
+      unitCost,
+      note: noteText,
+    });
+    if (!movementIdempotencyRef.current || movementIdempotencyRef.current.signature !== signature) {
+      movementIdempotencyRef.current = { signature, key: crypto.randomUUID() };
+    }
+
+    setActionBusy(true);
+    setActionError('');
+    setNotice('');
+    try {
+      const result = await recordInventoryStockMovement(activeAction.item.item_id, {
+        kind: activeAction.kind,
+        quantity: qty,
+        unit_cost_vnd: activeAction.kind === 'IMPORT' ? unitCost : undefined,
+        note: noteText,
+        idempotency_key: movementIdempotencyRef.current.key,
+      });
+      movementIdempotencyRef.current = null;
+      setItems((prev) =>
+        prev.map((item) => (item.item_id === result.item.item_id ? result.item : item)),
+      );
+      if (result.status !== 'duplicate') {
+        setMovements((prev) => [result.movement, ...prev].slice(0, 50));
+      }
+      const totalVnd = Math.round(qty * unitCost);
+      setNotice(
+        activeAction.kind === 'IMPORT' && totalVnd > 0
+          ? result.status === 'duplicate'
+            ? `Phiếu nhập "${activeAction.item.name}" đã được ghi trước đó (${result.sheet_range ?? 'demochitieu'}), không ghi trùng.`
+            : `Đã nhập ${qty} ${activeAction.item.unit} "${activeAction.item.name}" (${money(totalVnd)}) và ghi lên Google Sheet.`
+          : `Đã ghi ${MOVEMENT_LABEL[activeAction.kind].toLowerCase()} ${qty} ${activeAction.item.unit} "${activeAction.item.name}".`,
+      );
+      setActiveAction(null);
+    } catch (failure) {
+      setActionError(
+        failure instanceof Error ? failure.message : 'Chưa ghi được biến động kho. Tồn kho chưa thay đổi.',
+      );
+    } finally {
+      setActionBusy(false);
+    }
+  }
 
   return (
     <div className="admin-stack">
-      <div className="admin-notice" role="status">
-        <AlertTriangle size={18} strokeWidth={1.75} aria-hidden="true" />
-        <div><strong>Bản nháp · Chưa tính giá vốn tiêu thụ (COGS)</strong><p>Khoản mua từ bảng chi phí mẫu là chi phí mua vào; chưa phải lượng nguyên liệu đã dùng để bán.</p></div>
-      </div>
       <div className="admin-toolbar-row">
-        <div className="admin-menu-tabs" role="group" aria-label="Chế độ xem nguyên liệu">
-          <button type="button" aria-pressed={view === 'catalog'} onClick={() => setView('catalog')}>
-            Tổng hợp mặt hàng
+        <div className="admin-menu-tabs" role="group" aria-label="Lọc tồn kho">
+          <button type="button" aria-pressed={!onlyLow} onClick={() => setOnlyLow(false)}>
+            Tất cả ({items.length})
           </button>
-          <button type="button" aria-pressed={view === 'purchases'} onClick={() => setView('purchases')}>
-            Sổ phiếu mua hàng
+          <button type="button" aria-pressed={onlyLow} onClick={() => setOnlyLow(true)}>
+            Sắp hết (&lt; 20%) ({lowStockCount})
           </button>
         </div>
         <label className="admin-inline-search">
-          <span>Tìm nguyên liệu</span>
+          <Search size={16} strokeWidth={1.75} aria-hidden="true" />
           <input
             type="search"
+            aria-label="Tìm nguyên liệu trong kho"
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Tên nguyên liệu hoặc đơn vị…"
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder="Tìm nguyên liệu…"
             autoComplete="off"
           />
         </label>
-        <button className="admin-secondary-button" type="button" onClick={() => void refresh()} disabled={loading}>
-          <RefreshCw size={16} strokeWidth={1.75} aria-hidden="true" /> Làm mới
-        </button>
+        <div className="admin-inline-actions">
+          <button
+            type="button"
+            className="admin-secondary-button admin-icon-button"
+            aria-label="Làm mới kho nguyên liệu"
+            onClick={() => void refresh()}
+            disabled={loading}
+          >
+            <RefreshCw size={17} strokeWidth={1.75} className={loading ? 'admin-spin' : undefined} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className="admin-primary-button"
+            onClick={() => {
+              setAddingOpen(true);
+              setAddError('');
+              setNotice('');
+            }}
+          >
+            <Plus size={16} strokeWidth={1.75} aria-hidden="true" />
+            <span>Thêm nguyên liệu</span>
+          </button>
+        </div>
       </div>
 
-      {loading && <p className="admin-table-state" role="status" aria-busy="true">Đang tải dữ liệu mua nguyên liệu…</p>}
+      {notice && (
+        <p className="admin-inline-success" role="status" aria-live="polite">
+          {notice}
+        </p>
+      )}
       {error && (
         <div className="admin-inline-error" role="alert">
           <AlertTriangle size={18} strokeWidth={1.75} aria-hidden="true" />
-          {error}
+          <span>{error}</span>
         </div>
       )}
+      {loading && (
+        <p className="admin-table-state" role="status" aria-busy="true">
+          Đang tải kho nguyên liệu…
+        </p>
+      )}
 
-      {data && !loading && (
+      {!loading && (
         <>
-          <div className="admin-revenue-cards">
+          <div className="admin-compact-stats admin-compact-stats--three">
             <section className="admin-revenue-card">
-              <h2>Tổng tiền mua nguyên liệu</h2>
-              <strong>{money(data.total_purchased_vnd)}</strong>
-              <p>Nguồn: {data.source.spreadsheet_label} · Chỉ tính tab Sổ mua hàng (Nguyên liệu).</p>
+              <h2>Mặt hàng</h2>
+              <strong className="tabular-nums">{items.length}</strong>
             </section>
             <section className="admin-revenue-card">
-              <h2>Số mặt hàng ghi nhận</h2>
-              <strong>{data.distinct_items}</strong>
-              <p>Nhóm theo tên nguyên liệu và đơn vị chuẩn ghi trên phiếu nhập.</p>
+              <h2>Sắp hết (&lt; 20%)</h2>
+              <strong className={`tabular-nums ${lowStockCount > 0 ? 'admin-text-danger' : ''}`}>
+                {lowStockCount}
+              </strong>
             </section>
             <section className="admin-revenue-card">
-              <h2>Tồn kho & Định lượng (BOM)</h2>
-              <strong>Chưa vận hành</strong>
-              <p>Công thức nháp chưa trừ kho. Cần thêm tồn đầu kỳ, giá nhập và đối chiếu trước khi tính COGS.</p>
-            </section>
-            <section className="admin-revenue-card">
-              <h2>Lần đồng bộ gần nhất</h2>
-              <strong>{formatTime(data.source.last_synced_at_epoch)}</strong>
-              <p>
-                Trạng thái nguồn:{' '}
-                {data.source.connection_status === 'NOT_CONNECTED'
-                  ? 'Chưa kết nối Google Sheets'
-                  : data.source.connection_status}
-              </p>
+              <h2>Giá trị tồn</h2>
+              <strong className="tabular-nums">{money(estimatedTotalVnd)}</strong>
             </section>
           </div>
 
-          <section className="admin-section">
+          <section className="admin-section" aria-labelledby="inventory-stock-heading">
             <div className="admin-section-heading">
-              <h2>
-                <Package size={18} strokeWidth={1.75} aria-hidden="true" />{' '}
-                {view === 'catalog' ? 'Danh mục nguyên liệu đã mua' : 'Chi tiết dòng mua nguyên liệu'}
+              <h2 id="inventory-stock-heading">
+                <Package size={18} strokeWidth={1.75} aria-hidden="true" /> Danh sách tồn kho
               </h2>
-              <span className="tabular-nums">
-                {view === 'catalog' ? `${filteredCatalog.length} mặt hàng` : `${filteredPurchases.length} dòng`}
-              </span>
+              <span className="tabular-nums">{filteredItems.length} mặt hàng</span>
             </div>
 
-            {view === 'catalog' ? (
-              filteredCatalog.length === 0 ? (
-                <p className="admin-table-state">
-                  Chưa có dòng nguyên liệu nào được đồng bộ từ bảng chi phí mẫu. Vào mục "Chi phí &amp; lợi nhuận" để kiểm tra kết nối Google Sheets.
-                </p>
-              ) : (
-                <div className="admin-table-scroll">
-                  <table className="admin-menu-table">
-                    <thead>
-                      <tr>
-                        <th scope="col">Nguyên liệu</th>
-                        <th scope="col">Đơn vị chuẩn</th>
-                        <th scope="col" className="admin-col-num">Lần nhập</th>
-                        <th scope="col" className="admin-col-num">Tổng SL</th>
-                        <th scope="col" className="admin-col-num">Đơn giá gần nhất</th>
-                        <th scope="col" className="admin-col-num">Tổng tiền mua</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {filteredCatalog.map((item) => (
-                        <tr key={`${item.item_name}-${item.unit}`}>
-                          <td>
-                            <strong>{item.item_name}</strong>
-                            <code>Nhập gần nhất: {item.last_purchase_date}</code>
-                          </td>
-                          <td data-label="Đơn vị">{item.unit}</td>
-                          <td data-label="Lần nhập" className="admin-col-num">
-                            {item.purchase_count}
-                          </td>
-                          <td data-label="Tổng SL" className="admin-col-num">
-                            {item.total_quantity}
-                          </td>
-                          <td data-label="Đơn giá gần nhất" className="admin-col-num">
-                            {item.last_unit_price_vnd === null ? '—' : money(item.last_unit_price_vnd)}
-                          </td>
-                          <td data-label="Tổng tiền mua" className="admin-col-num">
-                            {money(item.total_purchased_vnd)}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )
-            ) : filteredPurchases.length === 0 ? (
-              <p className="admin-table-state">Không có phiếu nhập nguyên liệu nào phù hợp.</p>
+            {filteredItems.length === 0 ? (
+              <div className="admin-empty-state">
+                <Package size={28} strokeWidth={1.75} aria-hidden="true" />
+                <strong>{items.length === 0 ? 'Chưa có nguyên liệu trong kho' : 'Không có mặt hàng phù hợp'}</strong>
+              </div>
             ) : (
-              <div className="admin-table-scroll">
-                <table className="admin-menu-table">
-                  <thead>
-                    <tr>
-                      <th scope="col">Mặt hàng (Dòng Sheet)</th>
-                      <th scope="col">Ngày mua</th>
-                      <th scope="col" className="admin-col-num">Số lượng</th>
-                      <th scope="col">Đơn vị</th>
-                      <th scope="col" className="admin-col-num">Đơn giá</th>
-                      <th scope="col" className="admin-col-num">Thành tiền</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {filteredPurchases.map((row) => (
-                      <tr key={`${row.source_row_number}-${row.item_name}`}>
-                        <td>
-                          <strong>{row.item_name}</strong>
-                          <code>Dòng #{row.source_row_number}</code>
-                        </td>
-                        <td data-label="Ngày mua">{row.business_date}</td>
-                        <td data-label="Số lượng" className="admin-col-num">
-                          {row.quantity ?? '—'}
-                        </td>
-                        <td data-label="Đơn vị">{row.unit || '—'}</td>
-                        <td data-label="Đơn giá" className="admin-col-num">
-                          {row.unit_price_vnd === null ? '—' : money(row.unit_price_vnd)}
-                        </td>
-                        <td data-label="Thành tiền" className="admin-col-num">
-                          {money(row.amount_vnd)}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+              <div className="admin-ios-list">
+                {filteredItems.map((item) => {
+                  const low = isLowStock(item.current_stock, item.max_stock);
+                  const pct = stockPercent(item.current_stock, item.max_stock);
+                  return (
+                    <div key={item.item_id} className="admin-ios-row admin-ios-row--static admin-stock-row">
+                      <div className="admin-ios-row__main">
+                        <div className="admin-ios-row__title-line">
+                          <strong>{item.name}</strong>
+                          <span className={low ? 'admin-state-danger' : 'admin-state-active'}>
+                            {low ? 'Sắp hết' : 'Đủ dùng'}
+                          </span>
+                        </div>
+                        <div className="admin-ios-row__sub admin-ios-row__sub--block">
+                          <span className="tabular-nums">
+                            Còn {item.current_stock} / {item.max_stock} {item.unit} ({pct}%)
+                          </span>
+                          <span className="tabular-nums">
+                            {item.category === 'SUPPLIES' ? 'Đồ dùng' : 'Nguyên liệu'} · Giá gần nhất {money(item.last_unit_cost_vnd)}
+                            {item.supplier ? ` · ${item.supplier}` : ''}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="admin-stock-row__actions">
+                        <button
+                          type="button"
+                          className="admin-primary-button admin-stock-action-btn"
+                          onClick={() => openMovement(item, 'IMPORT')}
+                        >
+                          <ArrowDownLeft size={15} strokeWidth={1.75} aria-hidden="true" />
+                          <span>Nhập kho</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="admin-secondary-button admin-stock-action-btn"
+                          onClick={() => openMovement(item, 'USAGE')}
+                        >
+                          <ArrowUpRight size={15} strokeWidth={1.75} aria-hidden="true" />
+                          <span>Xuất dùng</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
+          <section className="admin-section" aria-labelledby="inventory-movements-heading">
+            <div className="admin-section-heading">
+              <h2 id="inventory-movements-heading">Biến động kho gần đây</h2>
+              <span className="tabular-nums">{movements.length} phiếu</span>
+            </div>
+            {movements.length === 0 ? (
+              <p className="admin-table-state">Chưa có phiếu nhập hoặc xuất kho.</p>
+            ) : (
+              <div className="admin-ios-list">
+                {movements.slice(0, 15).map((mov) => (
+                  <div key={mov.movement_id} className="admin-ios-row admin-ios-row--static">
+                    <div className="admin-ios-row__main">
+                      <div className="admin-ios-row__title-line">
+                        <strong>
+                          {mov.item_name || 'Nguyên liệu'} · {MOVEMENT_LABEL[mov.kind]}
+                        </strong>
+                        {mov.sheet_updated_range && <span className="admin-state-active">Đã ghi Sheet</span>}
+                      </div>
+                      <div className="admin-ios-row__sub admin-ios-row__sub--block">
+                        <span className="tabular-nums">
+                          {mov.kind === 'IMPORT' ? '+' : '−'}
+                          {mov.quantity} {mov.unit || ''} · {formatTime(mov.created_at_epoch)}
+                        </span>
+                        {mov.note && <span>{mov.note}</span>}
+                      </div>
+                    </div>
+                    <div className="admin-ios-row__aside">
+                      <strong className="tabular-nums">
+                        {mov.total_vnd > 0 ? money(mov.total_vnd) : 'Không phát sinh tiền'}
+                      </strong>
+                    </div>
+                  </div>
+                ))}
               </div>
             )}
           </section>
         </>
       )}
-      <InventoryDraftsPanel demoMode={demoMode} />
+
+      <BottomSheet
+        open={addingOpen}
+        dismissible={!addBusy}
+        title="Thêm nguyên liệu"
+        onClose={() => {
+          if (!addBusy) setAddingOpen(false);
+        }}
+      >
+        <form className="admin-cloud-setup-form" onSubmit={(event) => void handleCreateItem(event)} aria-busy={addBusy}>
+          <div className="admin-form-grid">
+            <div>
+              <label htmlFor="inv-new-name">Tên nguyên liệu</label>
+              <input
+                id="inv-new-name"
+                value={newName}
+                onChange={(event) => setNewName(event.target.value)}
+                placeholder="vd: Sữa tươi thanh trùng"
+                maxLength={120}
+                disabled={addBusy}
+                required
+              />
+            </div>
+            <div>
+              <label htmlFor="inv-new-category">Nhóm (khi ghi Sheet)</label>
+              <select
+                id="inv-new-category"
+                value={newCategory}
+                onChange={(event) => setNewCategory(event.target.value as 'INGREDIENTS' | 'SUPPLIES')}
+                disabled={addBusy}
+              >
+                <option value="INGREDIENTS">Nguyên liệu</option>
+                <option value="SUPPLIES">Đồ dùng</option>
+              </select>
+            </div>
+            <div>
+              <label htmlFor="inv-new-unit">Đơn vị</label>
+              <input
+                id="inv-new-unit"
+                value={newUnit}
+                onChange={(event) => setNewUnit(event.target.value)}
+                placeholder="kg, hộp, cái…"
+                maxLength={30}
+                disabled={addBusy}
+                required
+              />
+            </div>
+            <div>
+              <label htmlFor="inv-new-current">Tồn hiện tại</label>
+              <input
+                id="inv-new-current"
+                inputMode="decimal"
+                className="tabular-nums"
+                value={newCurrent}
+                onChange={(event) => setNewCurrent(event.target.value)}
+                disabled={addBusy}
+                required
+              />
+            </div>
+            <div>
+              <label htmlFor="inv-new-max">Mức tối đa</label>
+              <input
+                id="inv-new-max"
+                inputMode="decimal"
+                className="tabular-nums"
+                value={newMax}
+                onChange={(event) => setNewMax(event.target.value)}
+                disabled={addBusy}
+                required
+              />
+            </div>
+            <div>
+              <label htmlFor="inv-new-cost">Đơn giá gần nhất (₫)</label>
+              <input
+                id="inv-new-cost"
+                inputMode="numeric"
+                className="tabular-nums"
+                value={newCost}
+                onChange={(event) => setNewCost(event.target.value)}
+                disabled={addBusy}
+              />
+            </div>
+            <div>
+              <label htmlFor="inv-new-supplier">Nhà cung cấp (tùy chọn)</label>
+              <input
+                id="inv-new-supplier"
+                value={newSupplier}
+                onChange={(event) => setNewSupplier(event.target.value)}
+                maxLength={120}
+                disabled={addBusy}
+              />
+            </div>
+          </div>
+          {addError && <p role="alert" className="admin-form-error">{addError}</p>}
+          <div className="admin-setup-actions">
+            <button type="button" className="admin-secondary-button" disabled={addBusy} onClick={() => setAddingOpen(false)}>
+              Hủy
+            </button>
+            <button type="submit" className="admin-primary-button" disabled={addBusy} aria-busy={addBusy}>
+              {addBusy ? 'Đang lưu…' : 'Lưu nguyên liệu'}
+            </button>
+          </div>
+        </form>
+      </BottomSheet>
+
+      <BottomSheet
+        open={Boolean(activeAction)}
+        dismissible={!actionBusy}
+        title={
+          activeAction
+            ? `${activeAction.kind === 'IMPORT' ? 'Nhập kho' : 'Xuất kho'}: ${activeAction.item.name}`
+            : ''
+        }
+        subtitle={
+          activeAction
+            ? `Hiện còn ${activeAction.item.current_stock} / ${activeAction.item.max_stock} ${activeAction.item.unit}`
+            : undefined
+        }
+        onClose={() => {
+          if (!actionBusy) setActiveAction(null);
+        }}
+      >
+        {activeAction && (
+          <form className="admin-cloud-setup-form" onSubmit={(event) => void handleSubmitMovement(event)} aria-busy={actionBusy}>
+            {activeAction.kind !== 'IMPORT' && (
+              <div className="admin-menu-tabs" role="group" aria-label="Loại xuất kho">
+                <button
+                  type="button"
+                  aria-pressed={activeAction.kind === 'USAGE'}
+                  onClick={() => setActiveAction({ item: activeAction.item, kind: 'USAGE' })}
+                  disabled={actionBusy}
+                >
+                  Xuất dùng
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={activeAction.kind === 'WASTE'}
+                  onClick={() => setActiveAction({ item: activeAction.item, kind: 'WASTE' })}
+                  disabled={actionBusy}
+                >
+                  Hao hụt
+                </button>
+              </div>
+            )}
+            <div className="admin-form-grid">
+              <div>
+                <label htmlFor="inv-mov-qty">Số lượng ({activeAction.item.unit})</label>
+                <input
+                  id="inv-mov-qty"
+                  inputMode="decimal"
+                  className="tabular-nums"
+                  value={actionQty}
+                  onChange={(event) => setActionQty(event.target.value)}
+                  disabled={actionBusy}
+                  required
+                />
+              </div>
+              {activeAction.kind === 'IMPORT' && (
+                <div>
+                  <label htmlFor="inv-mov-cost">Đơn giá (₫/{activeAction.item.unit})</label>
+                  <input
+                    id="inv-mov-cost"
+                    inputMode="numeric"
+                    className="tabular-nums"
+                    value={actionCost}
+                    onChange={(event) => setActionCost(event.target.value)}
+                    disabled={actionBusy}
+                  />
+                </div>
+              )}
+              <div>
+                <label htmlFor="inv-mov-note">Ghi chú</label>
+                <input
+                  id="inv-mov-note"
+                  value={actionNote}
+                  onChange={(event) => setActionNote(event.target.value)}
+                  maxLength={240}
+                  disabled={actionBusy}
+                />
+              </div>
+            </div>
+            {activeAction.kind === 'IMPORT' && (
+              <p className="admin-field-hint tabular-nums">
+                Thành tiền:{' '}
+                {money(
+                  Math.max(
+                    0,
+                    Math.round(
+                      (Number(actionQty.replace(',', '.')) || 0) *
+                        (Number(actionCost.replace(/[^\d]/g, '')) || 0),
+                    ),
+                  ),
+                )}
+                . Nhập kho có giá tiền sẽ ghi vào Sheet demochitieu trước khi cập nhật tồn kho.
+              </p>
+            )}
+            {actionError && <p role="alert" className="admin-form-error">{actionError}</p>}
+            <div className="admin-setup-actions">
+              <button
+                type="button"
+                className="admin-secondary-button"
+                disabled={actionBusy}
+                onClick={() => setActiveAction(null)}
+              >
+                Hủy
+              </button>
+              <button type="submit" className="admin-primary-button" disabled={actionBusy} aria-busy={actionBusy}>
+                {actionBusy
+                  ? 'Đang ghi…'
+                  : activeAction.kind === 'IMPORT'
+                    ? 'Xác nhận nhập kho'
+                    : 'Xác nhận xuất'}
+              </button>
+            </div>
+          </form>
+        )}
+      </BottomSheet>
     </div>
   );
 }

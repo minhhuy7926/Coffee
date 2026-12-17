@@ -13,6 +13,7 @@ import {
 import {
   createCatalogProductInSqlite,
   isSafeCustomImageDataUrl,
+  normalizeVietnameseForSearch,
   readAndCompressProductImage,
   resolveProductImageUrl,
   updateCatalogProductInSqlite,
@@ -135,6 +136,7 @@ export function MenuManagerDialog({
 }: MenuManagerDialogProps) {
   const [tab, setTab] = useState<'list' | 'create'>('list');
   const [filterText, setFilterText] = useState('');
+  const [activeFilter, setActiveFilter] = useState('all');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [confirmHideId, setConfirmHideId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
@@ -156,13 +158,12 @@ export function MenuManagerDialog({
   const [notice, setNotice] = useState<string | null>(null);
 
   const filteredItems = useMemo(() => {
-    const q = filterText.trim().toLowerCase();
-    if (!q) return items;
-    return items.filter(
-      (item) =>
-        item.name.toLowerCase().includes(q) || item.categoryName.toLowerCase().includes(q),
-    );
-  }, [filterText, items]);
+    const q = normalizeVietnameseForSearch(filterText);
+    return items.filter((item) => {
+      if (activeFilter !== 'all' && (item.isActive !== false) !== (activeFilter === 'active')) return false;
+      return normalizeVietnameseForSearch(item.name + ' ' + item.categoryName).includes(q);
+    });
+  }, [activeFilter, filterText, items]);
 
   if (!open) return null;
 
@@ -219,7 +220,7 @@ export function MenuManagerDialog({
       base_price_vnd: parsedPrice,
       currency: 'VND',
       image_path: editImagePath || item.rawImagePath || 'images/coffee/den_da.jpg',
-      is_active: true,
+      is_active: item.isActive !== false,
       is_available: item.isAvailable !== false,
     })
       .then(() => {
@@ -232,7 +233,7 @@ export function MenuManagerDialog({
   };
 
   const handleToggleAvailability = (item: MenuItem) => {
-    const nextAvailable = item.isAvailable === false;
+    const nextAvailable = item.isActive === false || item.isAvailable === false;
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -270,14 +271,14 @@ export function MenuManagerDialog({
       currency: 'VND',
       image_path: item.rawImagePath || 'images/coffee/den_da.jpg',
       is_active: false,
-      is_available: false,
+      is_available: item.isAvailable !== false,
     })
       .then(() => {
         setConfirmHideId(null);
-        setNotice(`Đã ẩn "${item.name}" khỏi thực đơn.`);
+        setNotice(`Đã ngừng bán "${item.name}".`);
         onCatalogChanged();
       })
-      .catch((err) => setError(err instanceof Error ? err.message : 'Không thể ẩn món.'))
+      .catch((err) => setError(err instanceof Error ? err.message : 'Không thể ngừng bán món.'))
       .finally(() => setBusy(false));
   };
 
@@ -341,7 +342,7 @@ export function MenuManagerDialog({
       open={open}
       onClose={onClose}
       title="Quản lý thực đơn"
-      description="Thêm món mới, sửa giá, bật/tắt hết hàng hoặc ẩn món trên máy."
+      description="Thêm món mới, sửa giá, cập nhật tình trạng hết hàng hoặc ngừng bán món trên máy."
       busy={busy}
       className="pos-menu-manager-dialog"
     >
@@ -453,6 +454,16 @@ export function MenuManagerDialog({
               onChange={(e) => setFilterText(e.target.value)}
               placeholder="Gõ tên món hoặc danh mục…"
             />
+            <select
+              aria-label="Lọc trạng thái kinh doanh"
+              className="pos-dialog-select"
+              value={activeFilter}
+              onChange={(e) => setActiveFilter(e.target.value)}
+            >
+              <option value="all">Tất cả trạng thái</option>
+              <option value="active">Đang kinh doanh</option>
+              <option value="inactive">Ngừng bán</option>
+            </select>
             <div className="pos-dialog-scroll">
               {filteredItems.length === 0 ? (
                 <EmptyState
@@ -543,7 +554,8 @@ export function MenuManagerDialog({
                             <div>
                               <div className="pos-dialog-card__title">
                                 <span>{item.name}</span>
-                                {isSoldOut && <Badge variant="warning">Hết hàng</Badge>}
+                                {item.isActive === false && <Badge variant="warning">Ngừng bán</Badge>}
+                                {item.isActive !== false && isSoldOut && <Badge variant="warning">Hết hàng</Badge>}
                               </div>
                               <div className="pos-dialog-card__meta">
                                 {item.categoryName} ·{' '}
@@ -560,7 +572,7 @@ export function MenuManagerDialog({
                                   disabled={busy}
                                   onClick={() => handleHideItem(item)}
                                 >
-                                  Xác nhận ẩn
+                                  Xác nhận ngừng bán
                                 </Button>
                                 <Button
                                   variant="ghost"
@@ -578,7 +590,7 @@ export function MenuManagerDialog({
                                   size="sm"
                                   disabled={busy}
                                   leadingIcon={
-                                    isSoldOut ? (
+                                    item.isActive === false || isSoldOut ? (
                                       <CheckCircle2 size={16} strokeWidth={1.75} aria-hidden="true" />
                                     ) : (
                                       <Ban size={16} strokeWidth={1.75} aria-hidden="true" />
@@ -586,7 +598,7 @@ export function MenuManagerDialog({
                                   }
                                   onClick={() => handleToggleAvailability(item)}
                                 >
-                                  {isSoldOut ? 'Mở bán' : 'Hết hàng'}
+                                  {item.isActive === false ? 'Mở bán lại' : isSoldOut ? 'Mở bán' : 'Hết hàng'}
                                 </Button>
                                 <Button
                                   variant="secondary"
@@ -600,12 +612,12 @@ export function MenuManagerDialog({
                                 <Button
                                   variant="ghost"
                                   size="sm"
-                                  disabled={busy}
+                                  disabled={busy || item.isActive === false}
                                   leadingIcon={<EyeOff size={16} strokeWidth={1.75} aria-hidden="true" />}
-                                  title="Ẩn món khỏi màn hình bán"
+                                  title="Ngừng bán món trên POS"
                                   onClick={() => setConfirmHideId(item.id)}
                                 >
-                                  Ẩn
+                                  Ngừng bán
                                 </Button>
                               </>
                             )}

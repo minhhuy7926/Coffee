@@ -96,6 +96,7 @@ export interface ShiftSummaryDto {
 }
 
 export interface LastClosedShiftReferenceDto {
+  readonly close_note?: string;
   readonly shift_id: string;
   readonly shift_code: string;
   readonly shift_type: ShiftTypeCode;
@@ -112,6 +113,7 @@ export interface ShiftOpeningContextDto {
 }
 
 export interface OpenCashShiftInputDto {
+  readonly handover?: { readonly previous_shift_id: string; readonly withdrawn_vnd: number };
   readonly opening_float_vnd: number;
   readonly idempotency_key: string;
   readonly shift_type?: ShiftTypeCode;
@@ -137,6 +139,7 @@ export interface RecordCashMovementInputDto {
 }
 
 export interface CloseCashShiftInputDto {
+  readonly reviewed_expected_vnd?: number;
   readonly shift_id: string;
   readonly counted_cash_vnd: number;
   readonly note: string;

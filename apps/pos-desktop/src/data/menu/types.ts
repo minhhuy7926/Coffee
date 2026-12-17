@@ -55,6 +55,7 @@ export interface MenuItem {
   readonly imageHeight: number;
   readonly imageSource: string;
   readonly aiGenerated: boolean;
+  readonly isActive?: boolean;
   readonly isAvailable?: boolean;
   readonly variants?: readonly MenuVariant[];
 }

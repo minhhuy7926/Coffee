@@ -114,6 +114,21 @@ describe('MenuManagerDialog', () => {
     });
   });
 
+  it('filters inactive products, finds unaccented names and reopens sales', async () => {
+    const changed = vi.fn();
+    render(<MenuManagerDialog open categories={SAMPLE_CATEGORIES}
+      items={[...SAMPLE_ITEMS, { ...SAMPLE_ITEMS[0], id: 'iced', name: 'Đá xay', isActive: false }]}
+      onClose={() => {}} onCatalogChanged={changed} />);
+    fireEvent.change(screen.getByLabelText('Lọc trạng thái kinh doanh'), { target: { value: 'inactive' } });
+    expect(screen.queryByText('Đen đá')).toBeNull();
+    fireEvent.change(screen.getByLabelText('Tìm nhanh món trong thực đơn'), { target: { value: 'da xay' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Mở bán lại' }));
+    await waitFor(() => expect(changed).toHaveBeenCalledTimes(1));
+    expect(updateMock).toHaveBeenCalledWith(expect.objectContaining({
+      id: 'iced', is_active: true, is_available: true,
+    }));
+  });
+
   it('cho phép đổi ảnh khi chỉnh sửa món hiện có', async () => {
     render(
       <MenuManagerDialog

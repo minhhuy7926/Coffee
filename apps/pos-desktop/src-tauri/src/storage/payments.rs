@@ -81,7 +81,12 @@ impl StorageManager {
         input: ConfirmCashPaymentInput,
     ) -> Result<ConfirmCashPaymentResult, StorageError> {
         if input.tendered_vnd == 0 {
-            return self.confirm_zero_total_loyalty_order(input);
+            let mut result = self.confirm_zero_total_loyalty_order(input)?;
+            match self.enqueue_label_jobs_for_payment(&result.payment_id) {
+                Ok(labels) => result.label_count = Some(labels.len()),
+                Err(err) => result.label_queue_error = Some(err.to_string()),
+            }
+            return Ok(result);
         }
         self.confirm_cash_payment_inner(input, "CASH", "CASH_SALE", None, None)
     }

@@ -1,3 +1,4 @@
+import { Capacitor } from '@capacitor/core';
 import { adminFetch } from './adminTransport';
 export interface AdminConfig {
   readonly mode: string;
@@ -52,6 +53,7 @@ export interface RevenueReport {
 
 export interface CloudOrder {
   readonly order_id: string; readonly order_code: string; readonly event_id: string;
+  readonly display_code?: string | null; readonly order_day?: string | null;
   readonly device_id: string; readonly business_date: string; readonly status: string;
   readonly payment_method: string; readonly total_vnd: number; readonly created_at_epoch: number;
   readonly refunded_vnd: number;
@@ -245,6 +247,57 @@ export interface AdminIngredientsReport {
   }[];
 }
 
+export interface AdminInventoryStockItem {
+  readonly item_id: string;
+  readonly name: string;
+  readonly category: 'INGREDIENTS' | 'SUPPLIES';
+  readonly unit: string;
+  readonly current_stock: number;
+  readonly max_stock: number;
+  readonly last_unit_cost_vnd: number;
+  readonly supplier: string;
+  readonly updated_at_epoch: number;
+  readonly is_low_stock?: boolean;
+  readonly stock_percent?: number;
+}
+
+export interface AdminInventoryStockMovement {
+  readonly movement_id: string;
+  readonly item_id: string;
+  readonly item_name?: string;
+  readonly unit?: string;
+  readonly kind: 'IMPORT' | 'USAGE' | 'WASTE';
+  readonly quantity: number;
+  readonly unit_cost_vnd: number;
+  readonly total_vnd: number;
+  readonly note: string;
+  readonly sheet_updated_range: string | null;
+  readonly created_by?: string;
+  readonly created_at_epoch: number;
+}
+
+export interface AdminInventoryStockResponse {
+  readonly low_stock_threshold_percent: number;
+  readonly items: readonly AdminInventoryStockItem[];
+  readonly movements: readonly AdminInventoryStockMovement[];
+}
+
+export interface QuickPurchaseRequest {
+  readonly tab: 'INGREDIENTS' | 'SUPPLIES';
+  readonly item_name: string;
+  readonly quantity: number;
+  readonly unit: string;
+  readonly amount_vnd: number;
+  readonly note: string;
+  readonly idempotency_key: string;
+}
+
+export interface QuickPurchaseResponse {
+  readonly status: 'saved' | 'duplicate';
+  readonly tab: 'INGREDIENTS' | 'SUPPLIES';
+  readonly range: string | null;
+}
+
 export interface ShiftHandoverSummary {
   readonly handover_id?: string;
   readonly from_staff_id?: string | null;
@@ -280,6 +333,11 @@ export interface AdminShiftSummary {
   readonly expected_cash_vnd: number;
   readonly counted_cash_vnd: number | null;
   readonly closing_variance_vnd: number | null;
+  readonly handover_difference_vnd?: number | null;
+  readonly handover_withdrawn_vnd?: number | null;
+  readonly next_opening_vnd?: number | null;
+  readonly next_cashier?: string | null;
+  readonly next_opened_at?: string | null;
   readonly closing_note: string;
   readonly confirmed_qr_vnd: number;
   readonly needs_admin_review: boolean;
@@ -320,19 +378,70 @@ export interface AdminTimekeepingResponse {
 }
 
 const SESSION_KEY = 'brewpos.admin.access';
+const sessionExpiredListeners = new Set<(message: string) => void>();
+
+export function subscribeSessionExpired(listener: (message: string) => void): () => void {
+  sessionExpiredListeners.add(listener);
+  return () => {
+    sessionExpiredListeners.delete(listener);
+  };
+}
+
+function notifySessionExpired(message: string): void {
+  for (const listener of sessionExpiredListeners) {
+    try {
+      listener(message);
+    } catch {
+      /* Ignore listener errors when resetting the UI session. */
+    }
+  }
+}
+
+function isNativeRuntime(): boolean {
+  try {
+    return Capacitor.isNativePlatform();
+  } catch {
+    return false;
+  }
+}
 
 export function readSessionToken(): string | null {
-  try { return sessionStorage.getItem(SESSION_KEY); }
-  catch { return null; }
+  try {
+    const token = sessionStorage.getItem(SESSION_KEY);
+    if (token) return token;
+    if (isNativeRuntime() && typeof localStorage !== 'undefined') {
+      const mirrored = localStorage.getItem(SESSION_KEY);
+      if (mirrored) {
+        sessionStorage.setItem(SESSION_KEY, mirrored);
+        return mirrored;
+      }
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 export function clearSessionToken(): void {
-  try { sessionStorage.removeItem(SESSION_KEY); }
-  catch { /* Storage can be unavailable in private browser modes. */ }
+  try {
+    sessionStorage.removeItem(SESSION_KEY);
+    if (isNativeRuntime() && typeof localStorage !== 'undefined') {
+      localStorage.removeItem(SESSION_KEY);
+    }
+  } catch {
+    /* Storage can be unavailable in private browser modes. */
+  }
 }
 
 export function saveSessionToken(token: string): void {
   sessionStorage.setItem(SESSION_KEY, token);
+  if (isNativeRuntime() && typeof localStorage !== 'undefined') {
+    try {
+      localStorage.setItem(SESSION_KEY, token);
+    } catch {
+      /* Ignore storage quota issues on native WebView. */
+    }
+  }
 }
 
 export async function verifyAdminToken(token: string): Promise<AdminConfig> {
@@ -441,14 +550,20 @@ async function errorCode(response: Response): Promise<string | null> {
 
 function adminHeaders(): HeadersInit {
   const token = readSessionToken();
-  if (!token) throw new Error('Phiên quản trị đã hết. Vui lòng đăng nhập lại.');
+  if (!token) {
+    const message = 'Phiên quản trị đã hết hạn. Vui lòng đăng nhập lại.';
+    notifySessionExpired(message);
+    throw new Error(message);
+  }
   return { Authorization: `Bearer ${token}` };
 }
 
 async function adminResponse(response: Response): Promise<Response> {
   if (response.status === 401) {
     clearSessionToken();
-    throw new Error('Phiên quản trị đã hết. Vui lòng đăng nhập lại.');
+    const message = 'Phiên quản trị đã hết hạn. Vui lòng đăng nhập lại.';
+    notifySessionExpired(message);
+    throw new Error(message);
   }
   if (response.status === 403) throw new Error('Tài khoản này không có quyền thực hiện thao tác.');
   return response;
@@ -913,6 +1028,195 @@ export async function revealLoyaltyPhone(customerId: string): Promise<string> {
   const response = await loyaltyPost(`/api/v1/admin/loyalty/customers/${encodeURIComponent(customerId)}/reveal`, {});
   if (!response.ok) throw new Error('Không xem được số điện thoại. Thử lại sau.');
   return (await response.json() as { phone: string }).phone;
+}
+
+export async function updateLoyaltyCustomer(
+  customerId: string,
+  displayName: string,
+  phone: string,
+): Promise<{ readonly customer_id: string; readonly display_name: string | null; readonly phone_masked: string }> {
+  const response = await loyaltyPost(`/api/v1/admin/loyalty/customers/${encodeURIComponent(customerId)}`, {
+    display_name: displayName,
+    phone,
+  });
+  const payload = (await response.json().catch(() => ({}))) as {
+    customer?: { readonly customer_id: string; readonly display_name: string | null; readonly phone_masked: string };
+    error?: { code?: string; message?: string };
+  };
+  if (!response.ok) {
+    const code = payload.error?.code;
+    throw new Error(
+      code === 'PHONE_IN_USE' || code === 'PHONE_ALREADY_REGISTERED'
+        ? 'Số điện thoại này đã thuộc về một khách hàng khác.'
+        : code === 'INVALID_PHONE' || code === 'INVALID_INPUT'
+          ? 'Tên (tối đa 60 ký tự) hoặc số điện thoại di động Việt Nam chưa hợp lệ.'
+          : code === 'NOT_FOUND' || code === 'CUSTOMER_NOT_FOUND'
+            ? 'Không tìm thấy khách hàng.'
+            : 'Không cập nhật được thông tin khách.',
+    );
+  }
+  if (!payload.customer?.customer_id) {
+    throw new Error('Phản hồi cập nhật khách không hợp lệ.');
+  }
+  return payload.customer;
+}
+
+export class QuickPurchaseError extends Error {
+  readonly uncertain: boolean;
+  readonly code: string | null;
+
+  constructor(message: string, options: { uncertain?: boolean; code?: string | null } = {}) {
+    super(message);
+    this.name = 'QuickPurchaseError';
+    this.uncertain = Boolean(options.uncertain);
+    this.code = options.code ?? null;
+  }
+}
+
+export async function submitQuickPurchase(input: QuickPurchaseRequest): Promise<QuickPurchaseResponse> {
+  let raw: Response;
+  try {
+    raw = await adminFetch('/api/v1/admin/costs/quick-purchase', {
+      method: 'POST',
+      headers: { ...adminHeaders(), 'content-type': 'application/json' },
+      cache: 'no-store',
+      credentials: 'omit',
+      body: JSON.stringify(input),
+    });
+  } catch (failure) {
+    if (failure instanceof Error && failure.message.startsWith('Phiên quản trị đã hết')) {
+      throw failure;
+    }
+    throw new QuickPurchaseError(
+      'Mất kết nối khi gửi khoản mua. Hãy kiểm tra Sheet trước khi thử lại để tránh ghi trùng.',
+      { uncertain: true, code: 'NETWORK_ERROR' },
+    );
+  }
+  const response = await adminResponse(raw);
+  const payload = (await response.json().catch(() => ({}))) as Partial<QuickPurchaseResponse> & {
+    error?: { code?: string; message?: string };
+  };
+  if (!response.ok) {
+    const code = typeof payload.error?.code === 'string' ? payload.error.code : null;
+    const message =
+      typeof payload.error?.message === 'string' && payload.error.message.trim()
+        ? payload.error.message.trim()
+        : null;
+    const uncertain =
+      code === 'SHEET_WRITE_FAILED' || response.status === 502 || response.status === 504;
+    throw new QuickPurchaseError(
+      message ||
+        (uncertain
+          ? 'Chưa rõ Google Sheet đã nhận hay chưa. Hãy kiểm tra Sheet trước khi thử lại.'
+          : 'Không ghi được khoản mua vào Google Sheet.'),
+      { uncertain, code },
+    );
+  }
+  if ((payload.status !== 'saved' && payload.status !== 'duplicate') || !payload.tab) {
+    throw new QuickPurchaseError('Phản hồi ghi Google Sheet không hợp lệ.', {
+      uncertain: true,
+      code: 'INVALID_RESPONSE',
+    });
+  }
+  return {
+    status: payload.status,
+    tab: payload.tab,
+    range: payload.range ?? null,
+  };
+}
+
+export async function loadInventoryStock(): Promise<AdminInventoryStockResponse> {
+  const response = await adminResponse(
+    await adminFetch('/api/v1/admin/inventory/stock', {
+      headers: adminHeaders(),
+      cache: 'no-store',
+      credentials: 'omit',
+    }),
+  );
+  if (!response.ok) throw new Error('Không thể tải dữ liệu kho nguyên liệu từ Cloud.');
+  const payload = (await response.json()) as Partial<AdminInventoryStockResponse>;
+  if (!Array.isArray(payload.items) || !Array.isArray(payload.movements)) {
+    throw new Error('Dữ liệu kho nguyên liệu từ Cloud không hợp lệ.');
+  }
+  return {
+    low_stock_threshold_percent: payload.low_stock_threshold_percent ?? 20,
+    items: payload.items,
+    movements: payload.movements,
+  };
+}
+
+export async function createInventoryStockItem(input: {
+  name: string;
+  category: 'INGREDIENTS' | 'SUPPLIES';
+  unit: string;
+  current_stock: number;
+  max_stock: number;
+  last_unit_cost_vnd: number;
+  supplier: string;
+}): Promise<AdminInventoryStockItem> {
+  const response = await adminResponse(
+    await adminFetch('/api/v1/admin/inventory/stock', {
+      method: 'POST',
+      headers: { ...adminHeaders(), 'content-type': 'application/json' },
+      cache: 'no-store',
+      credentials: 'omit',
+      body: JSON.stringify(input),
+    }),
+  );
+  const payload = (await response.json().catch(() => ({}))) as {
+    item?: AdminInventoryStockItem;
+    error?: { code?: string; message?: string };
+  };
+  if (!response.ok) {
+    throw new Error(payload.error?.message || 'Không thêm được nguyên liệu.');
+  }
+  if (!payload.item?.item_id) throw new Error('Phản hồi tạo nguyên liệu không hợp lệ.');
+  return payload.item;
+}
+
+export async function recordInventoryStockMovement(
+  itemId: string,
+  input: {
+    kind: 'IMPORT' | 'USAGE' | 'WASTE';
+    quantity: number;
+    unit_cost_vnd?: number;
+    note: string;
+    idempotency_key: string;
+  },
+): Promise<{
+  readonly status: 'saved' | 'duplicate';
+  readonly item: AdminInventoryStockItem;
+  readonly movement: AdminInventoryStockMovement;
+  readonly sheet_range: string | null;
+}> {
+  const response = await adminResponse(
+    await adminFetch(`/api/v1/admin/inventory/stock/${encodeURIComponent(itemId)}/movements`, {
+      method: 'POST',
+      headers: { ...adminHeaders(), 'content-type': 'application/json' },
+      cache: 'no-store',
+      credentials: 'omit',
+      body: JSON.stringify(input),
+    }),
+  );
+  const payload = (await response.json().catch(() => ({}))) as {
+    status?: 'saved' | 'duplicate';
+    item?: AdminInventoryStockItem;
+    movement?: AdminInventoryStockMovement;
+    sheet_range?: string | null;
+    error?: { code?: string; message?: string };
+  };
+  if (!response.ok) {
+    throw new Error(payload.error?.message || 'Không thể ghi biến động kho.');
+  }
+  if (!payload.item || !payload.movement || !payload.status) {
+    throw new Error('Phản hồi biến động kho không hợp lệ.');
+  }
+  return {
+    status: payload.status,
+    item: payload.item,
+    movement: payload.movement,
+    sheet_range: payload.sheet_range ?? null,
+  };
 }
 
 export async function adjustLoyaltyPoints(input: { customer_id: string; points: number; reason: string; idempotency_key: string }): Promise<number> {

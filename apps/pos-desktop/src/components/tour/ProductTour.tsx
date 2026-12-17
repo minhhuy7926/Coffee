@@ -59,9 +59,9 @@ export const POS_TOUR_STEPS: readonly ProductTourStep[] = [
   {
     id: 'pos-cash-shift',
     selector: '[data-tour="pos-cash-shift"]',
-    title: 'Mở ca & Đóng ca kiểm đếm tiền mặt',
+    title: 'Kết ca và bàn giao tiền mặt',
     description:
-      'Cuối ca, nhân viên trực ca bấm vào đây để đếm tiền theo từng mệnh giá tờ tiền, ghi chú nếu có chênh lệch và đóng ca bàn giao minh bạch.',
+      'Cuối ca, mở menu người trực và chọn Kết ca. Đếm tiền, ghi chú chênh lệch và xác nhận người nhận bàn giao.',
   },
   {
     id: 'pos-help-btn',
@@ -99,14 +99,14 @@ export const ADMIN_TOUR_STEPS: readonly ProductTourStep[] = [
     selector: '[data-tour="admin-nav-inventory"]',
     title: 'Quản lý Kho nguyên liệu',
     description:
-      'Theo dõi tồn kho cà phê, sữa, trà, ly nắp; ghi phiếu Nhập kho, Xuất dùng, Hao hụt và xem danh sách mặt hàng sắp hết.',
+      'Theo dõi tồn kho, ghi phiếu Nhập kho và Xuất dùng. Cảnh báo chỉ hiện khi tồn kho dưới 20% mức tối đa.',
   },
   {
     id: 'admin-nav-costs',
     selector: '[data-tour="admin-nav-costs"]',
     title: 'Chi phí, Google Sheet & Lợi nhuận',
     description:
-      'Kết nối chỉ đọc với bảng chi phí mẫu (hoặc nhập tệp CSV) để xem lợi nhuận tạm tính so với doanh thu bán hàng trên máy.',
+      'Đăng nhập Admin Cloud một lần khi mở app. Vào Chi phí, nhập nhanh như “Mua sữa 3 hộp giá 200k” rồi bấm Ghi vào Sheet. Chỉ báo thành công khi Sheet đã nhận.',
   },
   {
     id: 'admin-nav-settings',

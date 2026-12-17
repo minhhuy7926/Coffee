@@ -39,10 +39,13 @@ const lineFor = (price, quantity = 1) => ({ product_id: 'coffee_01', product_nam
   modifier_total_snapshot_vnd: 0, unit_price_snapshot_vnd: price, quantity, line_total_vnd: price * quantity, modifiers: [] });
 
 // redeem = snapshot.loyalty_redeem_vnd (part of the discount paid with points); null omits the field.
-function saleEvent(orderId, { amount, subtotal = amount, type = 'CASH_SALE', snapshot = true, redeem = amount === 0 ? subtotal : null }) {
+function saleEvent(orderId, { amount, subtotal = amount, type = 'CASH_SALE', snapshot = true, redeem = amount === 0 ? subtotal : null,
+  displayCode = null }) {
   const payload = { event_id: `sale-${orderId}`, order_id: orderId, event_type: type, amount_vnd: amount, currency: 'VND' };
   if (snapshot) {
-    payload.order_snapshot = { order_id: orderId, order_code: orderId.toUpperCase(), status: 'PAID', currency: 'VND',
+    payload.order_snapshot = { order_id: orderId, order_code: orderId.toUpperCase(),
+      ...(displayCode ? { display_code: displayCode, order_day: BUSINESS_DATE } : {}),
+      status: 'PAID', currency: 'VND',
       subtotal_vnd: subtotal, discount_vnd: subtotal - amount, total_vnd: amount, note: '', service_mode: 'TAKEAWAY',
       lines: [lineFor(subtotal)] };
     if (redeem !== null) payload.order_snapshot.loyalty_redeem_vnd = redeem;
@@ -175,7 +178,7 @@ test('0 ₫ cash sale syncs as an order but never as revenue; QR and refunds sti
     const sync = (events) => api('POST', '/api/v1/sync/events', device, { events });
     const revenue = async () => (await api('GET', `/api/v1/admin/revenue?period=day&anchor=${BUSINESS_DATE}`, admin)).body.metrics;
 
-    assert.equal((await sync([saleEvent('ord-paid', { amount: 60000 })])).status, 200);
+    assert.equal((await sync([saleEvent('ord-paid', { amount: 60000, displayCode: 'OR001' })])).status, 200);
     const revenueBefore = await revenue();
     assert.equal(revenueBefore.gross_sales_vnd, 60000);
 
@@ -213,6 +216,16 @@ test('0 ₫ cash sale syncs as an order but never as revenue; QR and refunds sti
     assert.equal(orders.status, 200);
     const listed = JSON.stringify(orders.body);
     assert.ok(listed.includes('ord-zero') && listed.includes('ord-paid'));
+    const paidRow = orders.body.items.find((row) => row.order_id === 'ord-paid');
+    assert.equal(paidRow.display_code, 'OR001');
+    assert.equal(paidRow.order_day, BUSINESS_DATE);
+    const zeroRow = orders.body.items.find((row) => row.order_id === 'ord-zero');
+    assert.equal(zeroRow.display_code, 'ORD-ZERO', 'legacy snapshots keep their internal code');
+    const byDisplayCode = await api('GET', '/api/v1/admin/orders?search=OR001', admin);
+    assert.equal(byDisplayCode.status, 200);
+    assert.deepEqual(byDisplayCode.body.items.map((row) => row.order_id), ['ord-paid']);
+    const paidDetail = await api('GET', '/api/v1/admin/orders/ord-paid', admin);
+    assert.equal(paidDetail.body.order.display_code, 'OR001');
     const detail = await api('GET', '/api/v1/admin/orders/ord-zero', admin);
     assert.equal(detail.status, 200);
     assert.ok(JSON.stringify(detail.body).includes('"total_vnd":0'));

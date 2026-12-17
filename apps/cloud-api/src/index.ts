@@ -15,6 +15,7 @@ import {
 } from "./bankConnect";
 import {
   getAdminCostsSummary,
+  appendQuickPurchase,
   getAdminIngredientsReport,
   syncDemoSheetSnapshot,
   type SheetsImporterEnv,
@@ -23,6 +24,11 @@ import { getAdminShifts, reviewAdminShift, upsertDeviceShiftSummary } from "./sh
 import { getAdminTimekeeping } from "./timekeeping";
 import { getAdminTables, getDeviceTables, upsertAdminTable } from "./tables";
 import { getInventoryDrafts, saveIngredientDraft, saveRecipeDraft } from "./inventoryDrafts";
+import {
+  createAdminInventoryStockItem,
+  getAdminInventoryStock,
+  recordAdminInventoryMovement,
+} from "./inventoryStock";
 import { getPromotionDrafts, savePromotionDraft } from "./promotionDrafts";
 import { getPayrollDrafts, savePayrollDraft } from "./payrollDrafts";
 import {
@@ -122,6 +128,7 @@ export default {
     const adminLedgerCsv = url.pathname === "/api/v1/admin/reports/ledger.csv";
     const adminCostsSummary = url.pathname === "/api/v1/admin/costs/summary";
     const adminCostsSync = url.pathname === "/api/v1/admin/costs/sync";
+    const adminQuickPurchase = url.pathname === "/api/v1/admin/costs/quick-purchase";
     const adminIngredients = url.pathname === "/api/v1/admin/ingredients";
     const adminShifts = url.pathname === "/api/v1/admin/shifts";
     const adminShiftReviewMatch = /^\/api\/v1\/admin\/shifts\/([A-Za-z0-9_.:-]{1,128})\/review$/.exec(url.pathname);
@@ -133,6 +140,8 @@ export default {
     const adminIngredientsDraft = url.pathname === "/api/v1/admin/inventory/ingredients";
     const adminIngredientDraftMatch = /^\/api\/v1\/admin\/inventory\/ingredients\/([A-Za-z0-9_-]{1,64})$/.exec(url.pathname);
     const adminRecipeDraftMatch = /^\/api\/v1\/admin\/inventory\/recipes\/([A-Za-z0-9_-]{1,64})$/.exec(url.pathname);
+    const adminStock = url.pathname === "/api/v1/admin/inventory/stock";
+    const adminStockMovementMatch = /^\/api\/v1\/admin\/inventory\/stock\/([A-Za-z0-9_-]{1,64})\/movements$/.exec(url.pathname);
     const adminPromotions = url.pathname === "/api/v1/admin/promotions";
     const adminPromotionMatch = /^\/api\/v1\/admin\/promotions\/([A-Za-z0-9_-]{1,64})$/.exec(url.pathname);
     const adminPayrollDrafts = url.pathname === "/api/v1/admin/payroll/drafts";
@@ -157,6 +166,8 @@ export default {
       !adminIngredientsDraft &&
       !adminIngredientDraftMatch &&
       !adminRecipeDraftMatch &&
+      !adminStock &&
+      !adminStockMovementMatch &&
       !adminPromotions &&
       !adminPromotionMatch &&
       !adminPayrollDrafts &&
@@ -176,6 +187,7 @@ export default {
       !adminLedgerCsv &&
       !adminCostsSummary &&
       !adminCostsSync &&
+      !adminQuickPurchase &&
       !adminIngredients &&
       !adminShifts &&
       !adminShiftReviewMatch &&
@@ -203,6 +215,14 @@ export default {
       if (request.method !== "PUT") {
         return json({ error: { code: "METHOD_NOT_ALLOWED", message: "Use PUT" } }, 405, { allow: "PUT" });
       }
+    } else if (adminStock) {
+      if (request.method !== "GET" && request.method !== "POST") {
+        return json({ error: { code: "METHOD_NOT_ALLOWED", message: "Use GET or POST" } }, 405, { allow: "GET, POST" });
+      }
+    } else if (adminStockMovementMatch) {
+      if (request.method !== "POST") {
+        return json({ error: { code: "METHOD_NOT_ALLOWED", message: "Use POST" } }, 405, { allow: "POST" });
+      }
     } else if (adminTables) {
       if (request.method !== "GET" && request.method !== "POST") {
         return json({ error: { code: "METHOD_NOT_ALLOWED", message: "Use GET or POST" } }, 405, { allow: "GET, POST" });
@@ -229,6 +249,7 @@ export default {
         deviceShiftSync ||
         adminBankConnectStart ||
         adminCostsSync ||
+        adminQuickPurchase ||
         adminPassword ||
         adminPasswordChange ||
         logout
@@ -275,7 +296,7 @@ export default {
         if (principal.role !== "ADMIN") return json({ error: { code: "FORBIDDEN", message: "Access denied" } }, 403);
         return logoutAdmin(env.BREWPOS_DB, principal);
       }
-      if (adminConfig || adminPassword || adminPasswordChange || adminBankConnectStatus || adminBankConnectStart || revokeMatch || adminMenuCatalog || adminMenuRevision || adminTables || adminTableMatch || adminInventory || adminIngredientsDraft || adminIngredientDraftMatch || adminRecipeDraftMatch || adminPromotions || adminPromotionMatch || adminPayrollDrafts || adminBackupDetailMatch || adminPayrollDraftMatch || adminBackups || adminBackupDownloadMatch || adminRevenue || adminOrders || adminOrderMatch || adminLedgerReport || adminLedgerCsv || adminCostsSummary || adminCostsSync || adminIngredients || adminShifts || adminShiftReviewMatch || adminTimekeeping) {
+      if (adminConfig || adminPassword || adminPasswordChange || adminBankConnectStatus || adminBankConnectStart || revokeMatch || adminMenuCatalog || adminMenuRevision || adminTables || adminTableMatch || adminInventory || adminIngredientsDraft || adminIngredientDraftMatch || adminRecipeDraftMatch || adminStock || adminStockMovementMatch || adminPromotions || adminPromotionMatch || adminPayrollDrafts || adminBackupDetailMatch || adminPayrollDraftMatch || adminBackups || adminBackupDownloadMatch || adminRevenue || adminOrders || adminOrderMatch || adminLedgerReport || adminLedgerCsv || adminCostsSummary || adminCostsSync || adminQuickPurchase || adminIngredients || adminShifts || adminShiftReviewMatch || adminTimekeeping) {
         if (principal.role !== "ADMIN") {
           return json({ error: { code: "FORBIDDEN", message: "Access denied" } }, 403);
         }
@@ -296,6 +317,20 @@ export default {
         if (adminIngredientsDraft) return saveIngredientDraft(request, env.BREWPOS_DB);
         if (adminIngredientDraftMatch) return saveIngredientDraft(request, env.BREWPOS_DB, adminIngredientDraftMatch[1]);
         if (adminRecipeDraftMatch) return saveRecipeDraft(request, env.BREWPOS_DB, adminRecipeDraftMatch[1]);
+        if (adminStock) {
+          return request.method === "POST"
+            ? createAdminInventoryStockItem(request, env.BREWPOS_DB)
+            : getAdminInventoryStock(env.BREWPOS_DB);
+        }
+        if (adminStockMovementMatch) {
+          return recordAdminInventoryMovement(
+            request,
+            env.BREWPOS_DB,
+            env,
+            principal.principal_id,
+            adminStockMovementMatch[1],
+          );
+        }
         if (adminPromotions) return request.method === "POST"
           ? savePromotionDraft(request, env.BREWPOS_DB) : getPromotionDrafts(env.BREWPOS_DB);
         if (adminPromotionMatch) return savePromotionDraft(request, env.BREWPOS_DB, adminPromotionMatch[1]);
@@ -313,6 +348,7 @@ export default {
           return getAdminCostsSummary(request, env.BREWPOS_DB, env, await getSyncSummary(env.BREWPOS_DB, env.BREWPOS_BACKUPS));
         }
         if (adminCostsSync) return syncDemoSheetSnapshot(env.BREWPOS_DB, env);
+        if (adminQuickPurchase) return appendQuickPurchase(request, env, env.BREWPOS_DB, principal.principal_id);
         if (adminIngredients) return getAdminIngredientsReport(env.BREWPOS_DB, env);
         if (adminShifts) return getAdminShifts(env.BREWPOS_DB);
         if (adminShiftReviewMatch) return reviewAdminShift(request, env.BREWPOS_DB, principal, adminShiftReviewMatch[1]);

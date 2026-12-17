@@ -21,6 +21,7 @@ import {
   createStaffAccount,
   isStrongPassword,
   loginStaff,
+  loginCloudAdmin,
   logoutStaff,
   needsAdminBootstrap,
   STRONG_PASSWORD_HINT,
@@ -206,7 +207,7 @@ export function StaffAccess({
       }
       if (!password) {
         nextFieldErrors.password = 'Nhập mật khẩu.';
-      } else if (!isStrongPassword(password)) {
+      } else if (roleTab === 'STAFF' && !isStrongPassword(password)) {
         nextFieldErrors.password = STRONG_PASSWORD_HINT;
       }
     }
@@ -269,7 +270,9 @@ export function StaffAccess({
           return;
         }
 
-        const session = await loginStaff(trimmedStaffId, password);
+        const session = roleTab === 'ADMIN'
+          ? await loginCloudAdmin(trimmedStaffId, password)
+          : await loginStaff(trimmedStaffId, password);
         setPassword('');
         setShowPassword(false);
         if (session.role !== roleTab) {
@@ -452,7 +455,7 @@ export function StaffAccess({
                   ) : (
                     <Input
                       inputRef={staffIdRef}
-                      label="Tên đăng nhập"
+                      label={roleTab === 'ADMIN' ? 'Tài khoản Admin Cloud' : 'Tên đăng nhập'}
                       leadingIcon={<UserRound size={16} strokeWidth={1.75} />}
                       value={staffId}
                       error={fieldErrors.staffId}
@@ -489,7 +492,7 @@ export function StaffAccess({
                         </button>
                       }
                       inputRef={passwordRef}
-                      label={mode === 'bootstrap' ? 'Mật khẩu Quản trị viên' : 'Mật khẩu'}
+                      label={mode === 'bootstrap' ? 'Mật khẩu Quản trị viên' : roleTab === 'ADMIN' ? 'Mật khẩu Admin Cloud' : 'Mật khẩu'}
                       leadingIcon={<LockKeyhole size={16} strokeWidth={1.75} />}
                       placeholder={mode === 'bootstrap' ? 'Nhập mật khẩu…' : undefined}
                       helperText={
@@ -608,7 +611,7 @@ export function StaffAccess({
                     loading={busy}
                     loadingText="Đang xác thực…"
                   >
-                    {mode === 'bootstrap' ? 'Tạo tài khoản và đăng nhập' : 'Đăng nhập'}
+                    {mode === 'bootstrap' ? 'Tạo tài khoản chủ quán' : 'Đăng nhập'}
                   </Button>
                 </form>
               </div>
@@ -620,7 +623,7 @@ export function StaffAccess({
             <span>
               {roleTab === 'STAFF'
                 ? 'Nhờ Quản trị viên đăng nhập và đặt lại mật khẩu trong mục Nhân viên.'
-                : 'Quản trị viên khác có thể đặt lại mật khẩu trong mục Nhân viên, hoặc liên hệ người thiết lập hệ thống.'}
+                : 'Đặt lại mật khẩu Admin Cloud trên trang quản trị Cloud.'}
             </span>
           </details>}
         </section>

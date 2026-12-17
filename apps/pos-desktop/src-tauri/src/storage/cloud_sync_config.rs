@@ -118,6 +118,7 @@ struct ShiftSummaryCloudPayload<'a> {
     closed_by_staff_id: Option<&'a str>,
     closed_by_name_snapshot: Option<&'a str>,
     opening_float_vnd: i64,
+    reference_shift_id: Option<&'a str>,
     reference_handover_vnd: Option<i64>,
     opening_variance_vnd: i64,
     opening_note: &'a str,
@@ -199,6 +200,7 @@ fn build_shift_payload(summary: &ShiftSummary) -> ShiftSummaryCloudPayload<'_> {
         closed_by_staff_id: summary.shift.closed_by_staff_id.as_deref(),
         closed_by_name_snapshot: non_empty_str(&summary.shift.closed_by_name_snapshot),
         opening_float_vnd: summary.shift.opening_float_vnd,
+        reference_shift_id: summary.shift.reference_shift_id.as_deref(),
         reference_handover_vnd: summary.shift.reference_handover_vnd,
         opening_variance_vnd: summary.shift.opening_variance_vnd,
         opening_note: &summary.shift.opening_note,
@@ -967,5 +969,18 @@ impl StorageManager {
                     .into(),
             )),
         }
+    }
+
+    pub async fn refresh_loyalty_balance_now(&self, session_token: &str) -> Result<(), StorageError> {
+        self.require_role(session_token, "STAFF")?;
+        let (base_url, token) = {
+            let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+            (read_meta(&conn, CLOUD_SYNC_URL_KEY)?.unwrap_or_default(),
+             read_meta(&conn, CLOUD_SYNC_TOKEN_KEY)?.unwrap_or_default())
+        };
+        if base_url.trim().is_empty() || token.trim().len() != 43 {
+            return Err(StorageError::ValidationFailed("Máy chưa kết nối Cloud để cập nhật điểm.".into()));
+        }
+        self.sync_loyalty_after_finance(base_url.trim(), token.trim()).await
     }
 }

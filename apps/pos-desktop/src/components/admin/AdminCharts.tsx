@@ -1,6 +1,6 @@
 import { BarChart3, PieChart, TrendingUp } from 'lucide-react';
-import type { MenuCategory, MenuItem } from '../../data/menu';
-import type { PaidOrderRecordDto } from '../../data/orders';
+import type { MenuItem } from '../../data/menu';
+import type { PaidOrderRecordDto, SalesHistorySummaryDto } from '../../data/orders';
 import { formatVnd } from '../../utils/formatMoney';
 
 export interface DailyTrendPoint {
@@ -277,42 +277,41 @@ export function HourlySalesBarChart({
   );
 }
 
-export function CategoryShowcaseCard({
-  categories,
+export function BestSellersCard({
+  products,
   items,
 }: {
-  readonly categories: readonly MenuCategory[];
+  readonly products: NonNullable<SalesHistorySummaryDto['today_best_sellers']>;
   readonly items: readonly MenuItem[];
 }) {
-  if (categories.length === 0 || items.length === 0) {
+  if (products.length === 0) {
     return (
       <div className="dadmin-chart-empty">
-        <p>Đang tải danh mục và hình ảnh đồ uống…</p>
+        <p>Chưa có món bán ra hôm nay.</p>
       </div>
     );
   }
 
-  const maxCount = Math.max(1, ...categories.map((c) => c.count));
-  const topCategories = [...categories].sort((a, b) => b.count - a.count).slice(0, 5);
+  const maxCount = Math.max(1, ...products.map((product) => product.quantity));
 
   return (
     <div className="dadmin-cat-perf">
-      {topCategories.map((cat) => {
-        const sampleItem = items.find((item) => item.categoryId === cat.id);
-        const pct = Math.round((cat.count / maxCount) * 100);
+      {products.map((product) => {
+        const sampleItem = items.find((item) => item.id === product.product_id);
+        const pct = Math.round((product.quantity / maxCount) * 100);
         return (
-          <div key={cat.id} className="dadmin-cat-perf__row">
+          <div key={product.product_id} className="dadmin-cat-perf__row">
             {sampleItem ? (
               <img
                 src={sampleItem.imageSrc}
-                alt={cat.name}
+                alt=""
                 className="dadmin-cat-perf__thumb"
               />
             ) : null}
             <div className="dadmin-cat-perf__info">
               <div className="dadmin-cat-perf__top">
-                <strong>{cat.name}</strong>
-                <span className="tabular-nums">{cat.count} món</span>
+                <strong>{product.name}</strong>
+                <span className="tabular-nums">{product.quantity} món</span>
               </div>
               <div className="dadmin-cat-perf__track" aria-hidden="true">
                 <div className="dadmin-cat-perf__fill" style={{ width: `${pct}%` }} />

@@ -207,6 +207,9 @@ pub fn map_cloud_error(status: u16, body: &Value, on_tables: bool) -> CloudAdmin
         (400, "REASON_REQUIRED") => err("INVALID_INPUT", "Nhập lý do từ 5 đến 200 ký tự."),
         (400, "INVALID_INPUT") => err("INVALID_INPUT", "Kiểm tra lại thông tin đã nhập."),
         (404, "NOT_FOUND") => err("NOT_FOUND", "Không tìm thấy khách. Hãy tải lại danh sách."),
+        (409, "PHONE_IN_USE") => err("INVALID_INPUT", "Số điện thoại này đã thuộc khách khác."),
+        (502, "SHEET_WRITE_FAILED") => err("SERVER", "Chưa ghi được vào Sheet. Kiểm tra quyền sửa Sheet và kiểm tra dòng mới trước khi thử lại."),
+        (503, "GOOGLE_SHEETS_NOT_CONNECTED") => err("SERVER", "Cloud chưa kết nối Google Sheet để ghi khoản mua."),
         (409, "IDEMPOTENCY_KEY_CONFLICT") => err(
             "INVALID_INPUT",
             "Mã điều chỉnh đã dùng. Hãy kiểm tra lịch sử.",
@@ -337,6 +340,29 @@ impl CloudAdminSessions {
         password: &str,
     ) -> Result<CloudAdminStatus, CloudAdminError> {
         manager.require_role(local_session, "ADMIN")?;
+        let (username, token, lifetime) = self.authenticate(manager, username, password).await?;
+        self.install(local_session, username, token, lifetime)?;
+        self.status(manager, local_session)
+    }
+
+    pub async fn login_from_cloud(
+        &self,
+        manager: &StorageManager,
+        username: &str,
+        password: &str,
+    ) -> Result<crate::storage::LoginResult, CloudAdminError> {
+        let (username, token, lifetime) = self.authenticate(manager, username, password).await?;
+        let local = manager.login_admin_from_cloud(&username)?;
+        self.install(&local.session_token, username, token, lifetime)?;
+        Ok(local)
+    }
+
+    async fn authenticate(
+        &self,
+        manager: &StorageManager,
+        username: &str,
+        password: &str,
+    ) -> Result<(String, String, Duration), CloudAdminError> {
         let username = username.trim().to_lowercase();
         if username.is_empty() || password.is_empty() || password.len() > 256 {
             return Err(err(
@@ -368,6 +394,10 @@ impl CloudAdminSessions {
             return Err(err("SERVER", "Cloud trả về phiên đăng nhập không hợp lệ."));
         }
         let lifetime = Duration::from_secs(seconds).min(MAX_SESSION);
+        Ok((username, token, lifetime))
+    }
+
+    fn install(&self, local_session: &str, username: String, token: String, lifetime: Duration) -> Result<(), CloudAdminError> {
         {
             let mut guard = self.0.lock().map_err(|_| err("SERVER", "Lỗi khóa phiên"))?;
             *guard = Some(Session {
@@ -377,7 +407,7 @@ impl CloudAdminSessions {
                 expires_at: Instant::now() + lifetime,
             });
         }
-        self.status(manager, local_session)
+        Ok(())
     }
 
     /// Drops the in-memory session and asks the Cloud to revoke it (best effort: offline sign-out still works).
@@ -705,6 +735,31 @@ impl CloudAdminSessions {
             })
             .map(str::to_owned)
             .ok_or_else(customer_error)
+    }
+
+    pub async fn update_loyalty_customer(
+        &self, manager: &StorageManager, local: &str, id: &str,
+        display_name: &str, phone: &str,
+    ) -> Result<Member, CloudAdminError> {
+        if !valid_id(id, 64) || display_name.trim().chars().count() > 60
+            || phone.len() != 10 || !phone.starts_with('0') || !phone.bytes().all(|c| c.is_ascii_digit()) {
+            return Err(err("INVALID_INPUT", "Kiểm tra tên và số điện thoại khách."));
+        }
+        let body = self.call_tables(manager, local, |http, base| {
+            http.post(format!("{base}/api/v1/admin/loyalty/customers/{id}"))
+                .json(&json!({"display_name": display_name.trim(), "phone": phone}))
+        }).await?;
+        let member: Member = serde_json::from_value(body["customer"].clone()).map_err(|_| customer_error())?;
+        check_member(&member)?;
+        Ok(member)
+    }
+
+    pub async fn quick_purchase(
+        &self, manager: &StorageManager, local: &str, input: &Value,
+    ) -> Result<Value, CloudAdminError> {
+        self.call_tables(manager, local, |http, base| {
+            http.post(format!("{base}/api/v1/admin/costs/quick-purchase")).json(input)
+        }).await
     }
 
     pub async fn adjust_loyalty_points(

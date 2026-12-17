@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from 'react';
-import { AlertTriangle, CheckCircle2, FileSpreadsheet, RefreshCw, Wallet } from 'lucide-react';
-import { loadAdminCostsSummary, syncAdminCosts, type AdminCostsSummary } from './api';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { AlertTriangle, CheckCircle2, FileSpreadsheet, PlusCircle, RefreshCw, Wallet } from 'lucide-react';
+import { loadAdminCostsSummary, submitQuickPurchase, syncAdminCosts, type AdminCostsSummary } from './api';
 import { SYNTHETIC_COSTS } from './demoFixtures';
 import { LedgerReports } from './LedgerReports';
+import { parseQuickPurchase } from './quickPurchase';
 
 const money = (value: number) => `${new Intl.NumberFormat('vi-VN').format(value)}\u00a0₫`;
 
@@ -25,7 +26,7 @@ const formatTime = (epoch: number | null) =>
         timeStyle: 'short',
       }).format(epoch * 1000);
 
-type CostTab = 'ingredients' | 'consumables' | 'assets' | 'salary' | 'ledger' | 'history';
+type CostTab = 'ingredients' | 'consumables' | 'salary' | 'ledger' | 'history';
 
 export function CostsAndProfitPanel({ demoMode = false }: { demoMode?: boolean }) {
   const [month, setMonth] = useState(demoMode ? '2026-03' : currentVnMonth);
@@ -35,6 +36,13 @@ export function CostsAndProfitPanel({ demoMode = false }: { demoMode?: boolean }
   const [syncing, setSyncing] = useState(false);
   const [error, setError] = useState('');
   const [syncNotice, setSyncNotice] = useState('');
+  const [quickText, setQuickText] = useState('');
+  const [quickTab, setQuickTab] = useState<'INGREDIENTS' | 'SUPPLIES'>('INGREDIENTS');
+  const [quickBusy, setQuickBusy] = useState(false);
+  const [quickError, setQuickError] = useState('');
+  const [quickNotice, setQuickNotice] = useState('');
+  const quickIdempotencyRef = useRef<{ signature: string; key: string } | null>(null);
+  const quickParsed = parseQuickPurchase(quickText);
 
   const refresh = useCallback(
     async (preserveError = false) => {
@@ -83,9 +91,60 @@ export function CostsAndProfitPanel({ demoMode = false }: { demoMode?: boolean }
     }
   }
 
+  async function handleQuickPurchase(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!quickParsed || quickBusy) return;
+    if (demoMode) {
+      setQuickError('Chế độ dữ liệu mẫu không ghi lên Google Sheet.');
+      return;
+    }
+    const signature = JSON.stringify({
+      tab: quickTab,
+      itemName: quickParsed.itemName,
+      quantity: quickParsed.quantity,
+      unit: quickParsed.unit,
+      amountVnd: quickParsed.amountVnd,
+    });
+    if (!quickIdempotencyRef.current || quickIdempotencyRef.current.signature !== signature) {
+      quickIdempotencyRef.current = { signature, key: crypto.randomUUID() };
+    }
+    setQuickBusy(true);
+    setQuickError('');
+    setQuickNotice('');
+    try {
+      const saved = await submitQuickPurchase({
+        tab: quickTab,
+        item_name: quickParsed.itemName,
+        quantity: quickParsed.quantity,
+        unit: quickParsed.unit,
+        amount_vnd: quickParsed.amountVnd,
+        note: '',
+        idempotency_key: quickIdempotencyRef.current.key,
+      });
+      quickIdempotencyRef.current = null;
+      const targetTabLabel = quickTab === 'INGREDIENTS' ? 'Sổ mua hàng (Nguyên liệu)' : 'Mua đồ dùng';
+      setQuickNotice(
+        saved.status === 'duplicate'
+          ? `Khoản mua "${quickParsed.itemName}" đã được ghi trước đó (${saved.range ?? targetTabLabel}), không ghi trùng.`
+          : `Đã ghi ${quickParsed.itemName} (${quickParsed.quantity} ${quickParsed.unit} · ${money(quickParsed.amountVnd)}) vào ${targetTabLabel}${saved.range ? ` (${saved.range})` : ''}.`,
+      );
+      setQuickText('');
+      try {
+        await syncAdminCosts();
+        await refresh(false);
+      } catch {
+        /* Sheet write already succeeded; costs table refresh can be retried separately. */
+      }
+    } catch (failure) {
+      setQuickError(failure instanceof Error ? failure.message : 'Không ghi được khoản mua vào Sheet.');
+    } finally {
+      setQuickBusy(false);
+    }
+  }
+
   const ingredientItems = (data?.items ?? []).filter((i) => i.category === 'INGREDIENT');
   const consumableItems = (data?.items ?? []).filter((i) => i.category === 'CONSUMABLE');
-  const assetItems = (data?.items ?? []).filter((i) => i.category === 'ASSET_MULTI_PERIOD');
+  const visibleItems = tab === 'ingredients' ? ingredientItems : consumableItems;
 
   return (
     <div className="admin-stack">
@@ -143,25 +202,84 @@ export function CostsAndProfitPanel({ demoMode = false }: { demoMode?: boolean }
           <span>{error}</span>
         </div>
       )}
+
+      <section className="admin-section" aria-labelledby="quick-purchase-heading">
+        <div className="admin-section-heading">
+          <h2 id="quick-purchase-heading">
+            <PlusCircle size={18} strokeWidth={1.75} aria-hidden="true" /> Ghi nhanh khoản mua vào Sheet
+          </h2>
+        </div>
+        <form className="admin-quick-purchase-form" onSubmit={(event) => void handleQuickPurchase(event)} aria-busy={quickBusy}>
+          <div className="admin-form-grid">
+            <div className="admin-quick-purchase-form__wide">
+              <label htmlFor="quick-purchase-text">Nội dung mua</label>
+              <input
+                id="quick-purchase-text"
+                name="quickPurchaseText"
+                autoComplete="off"
+                placeholder="vd: Mua sữa 3 hộp giá 200k"
+                value={quickText}
+                onChange={(event) => {
+                  setQuickText(event.target.value);
+                  setQuickError('');
+                }}
+                disabled={quickBusy}
+              />
+            </div>
+            <div>
+              <label htmlFor="quick-purchase-tab">Nhóm Sheet</label>
+              <select
+                id="quick-purchase-tab"
+                name="quickPurchaseTab"
+                value={quickTab}
+                onChange={(event) => setQuickTab(event.target.value as 'INGREDIENTS' | 'SUPPLIES')}
+                disabled={quickBusy}
+              >
+                <option value="INGREDIENTS">Nguyên liệu</option>
+                <option value="SUPPLIES">Đồ dùng</option>
+              </select>
+            </div>
+          </div>
+          {quickText.trim() && (
+            <p className="admin-field-hint tabular-nums">
+              {quickParsed
+                ? `Xem trước: ${quickParsed.itemName} · ${quickParsed.quantity} ${quickParsed.unit} · ${money(quickParsed.amountVnd)}`
+                : 'Nhập theo mẫu: "Mua sữa 3 hộp giá 200k" hoặc "Ly nhựa 500 cái 350000".'}
+            </p>
+          )}
+          {quickError && (
+            <div className="admin-inline-error" role="alert">
+              <AlertTriangle size={18} strokeWidth={1.75} aria-hidden="true" />
+              <span>{quickError}</span>
+            </div>
+          )}
+          {quickNotice && (
+            <p className="admin-inline-success" role="status" aria-live="polite">
+              {quickNotice}
+            </p>
+          )}
+          <div className="admin-form-actions">
+            <button
+              type="submit"
+              className="admin-primary-button"
+              disabled={!quickParsed || quickBusy}
+              aria-busy={quickBusy}
+            >
+              <FileSpreadsheet size={16} strokeWidth={1.75} aria-hidden="true" />
+              <span>{quickBusy ? 'Đang ghi Sheet…' : 'Ghi vào Sheet'}</span>
+            </button>
+          </div>
+        </form>
+      </section>
+
       {loading && <p className="admin-table-state" role="status" aria-busy="true">Đang tải chi phí…</p>}
 
       {data && !loading && (
         <>
-          {data.source.stale && (
-            <div className="admin-notice admin-notice--compact" role="status">
-              <AlertTriangle size={18} strokeWidth={1.75} aria-hidden="true" />
-              <div>
-                <strong>Dữ liệu chi phí đã cũ</strong>
-                <p>Đồng bộ lần cuối lúc {formatTime(data.source.last_synced_at_epoch)}.</p>
-              </div>
-            </div>
-          )}
-
-          <div className="admin-compact-stats">
+          <div className="admin-compact-stats admin-compact-stats--three">
             <section className="admin-revenue-card">
               <h2>Doanh thu thuần</h2>
               <strong>{money(data.provisional_profit.net_sales_vnd)}</strong>
-              <p>Tháng {data.month}</p>
             </section>
             <section className="admin-revenue-card">
               <h2>Chi phí tháng</h2>
@@ -169,11 +287,6 @@ export function CostsAndProfitPanel({ demoMode = false }: { demoMode?: boolean }
               <p>
                 NL {money(data.totals.ingredient_purchases_vnd)} · Lương {money(data.totals.salary_net_payable_vnd)}
               </p>
-            </section>
-            <section className="admin-revenue-card">
-              <h2>Tài sản tách riêng</h2>
-              <strong>{money(data.totals.asset_multi_period_vnd)}</strong>
-              <p>Không trừ vào lãi tháng</p>
             </section>
             <section className="admin-revenue-card admin-card-highlight">
               <h2>Lợi nhuận tạm tính</h2>
@@ -193,9 +306,6 @@ export function CostsAndProfitPanel({ demoMode = false }: { demoMode?: boolean }
             <button type="button" aria-pressed={tab === 'consumables'} onClick={() => setTab('consumables')}>
               Tiêu hao ({consumableItems.length})
             </button>
-            <button type="button" aria-pressed={tab === 'assets'} onClick={() => setTab('assets')}>
-              Tài sản ({assetItems.length})
-            </button>
             <button type="button" aria-pressed={tab === 'salary'} onClick={() => setTab('salary')}>
               Lương ({data.salaries.length})
             </button>
@@ -207,28 +317,24 @@ export function CostsAndProfitPanel({ demoMode = false }: { demoMode?: boolean }
             </button>
           </div>
 
-          {(tab === 'ingredients' || tab === 'consumables' || tab === 'assets') && (
+          {(tab === 'ingredients' || tab === 'consumables') && (
             <section className="admin-section">
               <div className="admin-section-heading">
                 <h2>
                   {tab === 'ingredients'
                     ? 'Nguyên liệu'
-                    : tab === 'consumables'
-                      ? 'Đồ tiêu hao'
-                      : 'Tài sản nhiều kỳ'}
+                    : 'Đồ tiêu hao'}
                 </h2>
                 <span className="tabular-nums">
                   {money(
                     tab === 'ingredients'
                       ? data.totals.ingredient_purchases_vnd
-                      : tab === 'consumables'
-                        ? data.totals.consumable_supplies_vnd
-                        : data.totals.asset_multi_period_vnd,
+                      : data.totals.consumable_supplies_vnd,
                   )}
                 </span>
               </div>
 
-              {(tab === 'ingredients' ? ingredientItems : tab === 'consumables' ? consumableItems : assetItems).length === 0 ? (
+              {visibleItems.length === 0 ? (
                 <div className="admin-empty-state">
                   <Wallet size={28} strokeWidth={1.75} aria-hidden="true" />
                   <strong>
@@ -242,12 +348,7 @@ export function CostsAndProfitPanel({ demoMode = false }: { demoMode?: boolean }
                 </div>
               ) : (
                 <div className="admin-ios-list">
-                  {(tab === 'ingredients'
-                    ? ingredientItems
-                    : tab === 'consumables'
-                      ? consumableItems
-                      : assetItems
-                  ).map((row) => (
+                  {visibleItems.map((row) => (
                     <div key={`${row.tab_key}-${row.source_row_number}`} className="admin-ios-row admin-ios-row--static">
                       <div className="admin-ios-row__main">
                         <div className="admin-ios-row__title-line">

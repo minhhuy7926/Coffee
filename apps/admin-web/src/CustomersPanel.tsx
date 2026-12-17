@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { AlertTriangle, Eye, RefreshCw, Search, Settings2, Star, UserRound } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { AlertTriangle, Eye, Pencil, RefreshCw, Search, Settings2, Star, UserRound } from 'lucide-react';
 import {
   adjustLoyaltyPoints,
   loadLoyaltyCustomer,
@@ -7,6 +7,7 @@ import {
   revealLoyaltyPhone,
   saveLoyaltyRules,
   searchLoyaltyCustomers,
+  updateLoyaltyCustomer,
   type LoyaltyCustomerDetail,
   type LoyaltyCustomerSummary,
   type LoyaltyEntryKind,
@@ -60,7 +61,13 @@ function ruleSummary(rule: LoyaltyRule | LoyaltyRuleInput): string {
   return `1 điểm cho mỗi ${vnd(rule.earn_unit_vnd)} · 1 điểm = ${vnd(rule.point_value_vnd)} · đổi từ ${points(rule.min_redeem_points)} điểm · tối đa ${rule.max_redeem_percent}% hóa đơn · hết hạn sau ${rule.expiry_months} tháng`;
 }
 
-export function CustomersPanel({ demoMode = false }: { demoMode?: boolean }) {
+export function CustomersPanel({
+  demoMode = false,
+  autoFocusSearch = false,
+}: {
+  demoMode?: boolean;
+  autoFocusSearch?: boolean;
+}) {
   const [rule, setRule] = useState<LoyaltyRule | null>(null);
   const [rulesLoaded, setRulesLoaded] = useState(demoMode);
   const [query, setQuery] = useState('');
@@ -68,6 +75,13 @@ export function CustomersPanel({ demoMode = false }: { demoMode?: boolean }) {
   const [loading, setLoading] = useState(!demoMode);
   const [error, setError] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!autoFocusSearch || demoMode) return;
+    const timer = window.setTimeout(() => searchInputRef.current?.focus(), 60);
+    return () => window.clearTimeout(timer);
+  }, [autoFocusSearch, demoMode]);
 
   const search = useCallback(
     async (text: string) => {
@@ -123,6 +137,7 @@ export function CustomersPanel({ demoMode = false }: { demoMode?: boolean }) {
             Tìm theo số điện thoại hoặc tên
           </label>
           <input
+            ref={searchInputRef}
             id="loyalty-search-input"
             type="search"
             name="loyalty_search"
@@ -400,9 +415,18 @@ function CustomerDetail({
   const [amount, setAmount] = useState('');
   const [reason, setReason] = useState('');
   const [adjustKey, setAdjustKey] = useState(() => crypto.randomUUID());
+  const [pendingAdjustment, setPendingAdjustment] = useState<Parameters<typeof adjustLoyaltyPoints>[0] | null>(null);
+  const [confirmOpen, setConfirmOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState('');
   const [notice, setNotice] = useState('');
+  const [editingProfile, setEditingProfile] = useState(false);
+  const [editName, setEditName] = useState('');
+  const [editPhone, setEditPhone] = useState('');
+  const [editLoadingPhone, setEditLoadingPhone] = useState(false);
+  const [editSaving, setEditSaving] = useState(false);
+  const [editError, setEditError] = useState('');
+  const submitLockRef = useRef(false);
 
   const load = useCallback(async () => {
     if (demoMode) return;
@@ -421,6 +445,19 @@ function CustomerDetail({
     void load();
   }, [load]);
 
+  useEffect(() => {
+    if (!confirmOpen || saving) return undefined;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        setConfirmOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [confirmOpen, saving]);
+
   async function reveal() {
     setRevealing(true);
     setError('');
@@ -433,38 +470,128 @@ function CustomerDetail({
     }
   }
 
-  async function adjust(event: FormEvent<HTMLFormElement>) {
+  function reviewAdjustment(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (saving || submitLockRef.current) return;
     const value = Number(amount.replace(/[.\s]/g, ''));
     const trimmed = reason.trim();
     if (!Number.isSafeInteger(value) || value <= 0 || value > 100_000) {
       setFormError('Nhập số điểm từ 1 đến 100.000.');
       return;
     }
-    if (trimmed.length < 5) {
-      setFormError('Nhập lý do điều chỉnh (ít nhất 5 ký tự).');
+    if (trimmed.length < 5 || trimmed.length > 200) {
+      setFormError('Nhập lý do điều chỉnh (từ 5 đến 200 ký tự).');
       return;
     }
+    const delta = direction === 'add' ? value : -value;
+    const idempotencyKey =
+      pendingAdjustment &&
+      pendingAdjustment.customer_id === customerId &&
+      pendingAdjustment.points === delta &&
+      pendingAdjustment.reason === trimmed
+        ? pendingAdjustment.idempotency_key
+        : adjustKey;
+    setFormError('');
+    setNotice('');
+    setPendingAdjustment({
+      customer_id: customerId,
+      points: delta,
+      reason: trimmed,
+      idempotency_key: idempotencyKey,
+    });
+    setConfirmOpen(true);
+  }
+
+  async function confirmAdjustment() {
+    if (!pendingAdjustment || saving || submitLockRef.current) return;
+    submitLockRef.current = true;
     setSaving(true);
     setFormError('');
     setNotice('');
     try {
-      const balance = await adjustLoyaltyPoints({
-        customer_id: customerId,
-        points: direction === 'add' ? value : -value,
-        reason: trimmed,
-        idempotency_key: adjustKey,
-      });
+      const balance = await adjustLoyaltyPoints(pendingAdjustment);
       setAmount('');
       setReason('');
+      setPendingAdjustment(null);
+      setConfirmOpen(false);
       setAdjustKey(crypto.randomUUID());
       setNotice(`Đã ghi điều chỉnh. Điểm hiện có: ${points(balance)}.`);
       await load();
       onChanged();
     } catch (failure) {
+      setConfirmOpen(false);
       setFormError(failure instanceof Error ? failure.message : 'Không điều chỉnh được điểm.');
     } finally {
+      submitLockRef.current = false;
       setSaving(false);
+    }
+  }
+
+  async function startEditingProfile() {
+    if (!detail || demoMode) return;
+    setEditError('');
+    setNotice('');
+    setEditName(detail.customer.display_name ?? '');
+    setEditingProfile(true);
+    if (phone) {
+      setEditPhone(phone);
+      return;
+    }
+    setEditLoadingPhone(true);
+    try {
+      const revealed = await revealLoyaltyPhone(customerId);
+      setPhone(revealed);
+      setEditPhone(revealed);
+    } catch {
+      setEditPhone('');
+    } finally {
+      setEditLoadingPhone(false);
+    }
+  }
+
+  async function saveProfile(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!detail || editSaving || demoMode) return;
+    const trimmedName = editName.trim();
+    const compactPhone = editPhone.replace(/[\s.()-]/g, '');
+    const normalizedLocal = /^\+84\d{9}$/.test(compactPhone)
+      ? `0${compactPhone.slice(3)}`
+      : /^84\d{9}$/.test(compactPhone)
+        ? `0${compactPhone.slice(2)}`
+        : compactPhone;
+    if (trimmedName.length > 60) {
+      setEditError('Tên khách hàng tối đa 60 ký tự.');
+      return;
+    }
+    if (!/^0[35789]\d{8}$/.test(normalizedLocal)) {
+      setEditError('Nhập số điện thoại di động Việt Nam hợp lệ (10 số, vd: 0901234567).');
+      return;
+    }
+    setEditSaving(true);
+    setEditError('');
+    setNotice('');
+    try {
+      const updated = await updateLoyaltyCustomer(customerId, trimmedName, normalizedLocal);
+      setPhone(normalizedLocal);
+      setDetail((current) =>
+        current
+          ? {
+              ...current,
+              customer: {
+                ...current.customer,
+                display_name: updated.display_name,
+                phone_masked: updated.phone_masked,
+              },
+            }
+          : current,
+      );
+      setEditingProfile(false);
+      setNotice('Đã cập nhật thông tin khách hàng.');
+      onChanged();
+    } catch (failure) {
+      setEditError(failure instanceof Error ? failure.message : 'Không cập nhật được thông tin khách.');
+    } finally {
+      setEditSaving(false);
     }
   }
 
@@ -480,17 +607,86 @@ function CustomerDetail({
                 <Star size={14} strokeWidth={1.75} aria-hidden="true" /> {detail.customer.display_name ?? 'Khách hàng'}
               </span>
               <span className="tabular-nums">{phone ?? detail.customer.phone_masked}</span>
-              {!phone && (
-                <button
-                  type="button"
-                  className="loyalty-card__reveal"
-                  onClick={() => void reveal()}
-                  disabled={demoMode || revealing}
-                >
-                  <Eye size={16} aria-hidden="true" /> {revealing ? 'Đang mở…' : 'Xem số đầy đủ'}
-                </button>
-              )}
+              <div className="admin-inline-actions">
+                {!phone && (
+                  <button
+                    type="button"
+                    className="loyalty-card__reveal"
+                    onClick={() => void reveal()}
+                    disabled={demoMode || revealing}
+                  >
+                    <Eye size={16} aria-hidden="true" /> {revealing ? 'Đang mở…' : 'Xem số đầy đủ'}
+                  </button>
+                )}
+                {!editingProfile && (
+                  <button
+                    type="button"
+                    className="loyalty-card__reveal"
+                    onClick={() => void startEditingProfile()}
+                    disabled={demoMode}
+                  >
+                    <Pencil size={15} aria-hidden="true" /> Sửa thông tin
+                  </button>
+                )}
+              </div>
             </div>
+            {editingProfile && (
+              <form className="loyalty-edit-form" onSubmit={(event) => void saveProfile(event)}>
+                <div className="admin-form-grid">
+                  <div>
+                    <label htmlFor="loyalty-edit-name">Tên khách hàng</label>
+                    <input
+                      id="loyalty-edit-name"
+                      name="loyalty_edit_name"
+                      autoComplete="off"
+                      maxLength={60}
+                      placeholder="Để trống nếu chưa có tên…"
+                      value={editName}
+                      onChange={(event) => setEditName(event.target.value)}
+                      disabled={editSaving}
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="loyalty-edit-phone">Số điện thoại</label>
+                    <input
+                      id="loyalty-edit-phone"
+                      name="loyalty_edit_phone"
+                      type="tel"
+                      inputMode="tel"
+                      autoComplete="off"
+                      className="tabular-nums"
+                      placeholder={editLoadingPhone ? 'Đang tải số hiện tại…' : '09xxxxxxxx'}
+                      value={editPhone}
+                      onChange={(event) => setEditPhone(event.target.value)}
+                      disabled={editSaving || editLoadingPhone}
+                      required
+                    />
+                  </div>
+                </div>
+                {editError && <p role="alert" className="admin-form-error">{editError}</p>}
+                <div className="admin-form-actions">
+                  <button
+                    type="button"
+                    className="admin-secondary-button"
+                    onClick={() => {
+                      setEditingProfile(false);
+                      setEditError('');
+                    }}
+                    disabled={editSaving}
+                  >
+                    Hủy
+                  </button>
+                  <button
+                    type="submit"
+                    className="admin-primary-button"
+                    disabled={editSaving || editLoadingPhone}
+                    aria-busy={editSaving}
+                  >
+                    {editSaving ? 'Đang lưu…' : 'Lưu thay đổi'}
+                  </button>
+                </div>
+              </form>
+            )}
             <div className="loyalty-card__balance">
               <span className="loyalty-card__label">Điểm hiện có</span>
               <strong className="tabular-nums">{points(detail.balance)}</strong>
@@ -539,7 +735,7 @@ function CustomerDetail({
             </div>
           )}
 
-          <form className="inventory-drafts-form" onSubmit={(event) => void adjust(event)}>
+          <form className="inventory-drafts-form" onSubmit={reviewAdjustment}>
             <h3>Điều chỉnh điểm</h3>
             <div className="admin-form-grid">
               <div>
@@ -592,6 +788,58 @@ function CustomerDetail({
               </button>
             </div>
           </form>
+          {confirmOpen && pendingAdjustment && (
+            <div className="admin-confirm-backdrop" role="presentation">
+              <div
+                className="admin-confirm-dialog"
+                role="alertdialog"
+                aria-modal="true"
+                aria-labelledby="loyalty-adjust-confirm-title"
+              >
+                <h3 id="loyalty-adjust-confirm-title">
+                  {`Xác nhận ${pendingAdjustment.points > 0 ? 'cộng' : 'trừ'} ${points(Math.abs(pendingAdjustment.points))} điểm?`}
+                </h3>
+                <dl className="admin-confirm-dialog__meta">
+                  <div>
+                    <dt>Khách hàng</dt>
+                    <dd>{`${detail.customer.display_name ?? 'Chưa có tên'} · ${detail.customer.phone_masked}`}</dd>
+                  </div>
+                  <div>
+                    <dt>Số dư điểm</dt>
+                    <dd className="tabular-nums">
+                      {`${points(detail.balance)} → ${points(detail.balance + pendingAdjustment.points)} điểm`}
+                    </dd>
+                  </div>
+                </dl>
+                <p className="admin-confirm-dialog__reason">
+                  <strong>Lý do:</strong> {pendingAdjustment.reason}
+                </p>
+                <div className="admin-confirm-dialog__actions">
+                  <button
+                    type="button"
+                    className="admin-secondary-button"
+                    disabled={saving}
+                    onClick={() => setConfirmOpen(false)}
+                  >
+                    Hủy
+                  </button>
+                  <button
+                    type="button"
+                    className={pendingAdjustment.points < 0 ? 'admin-danger-button' : 'admin-primary-button'}
+                    disabled={saving}
+                    aria-busy={saving}
+                    onClick={() => void confirmAdjustment()}
+                  >
+                    {saving
+                      ? 'Đang ghi…'
+                      : pendingAdjustment.points < 0
+                        ? 'Xác nhận trừ điểm'
+                        : 'Xác nhận cộng điểm'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
         </>
       )}
     </div>

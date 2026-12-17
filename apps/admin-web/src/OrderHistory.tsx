@@ -10,6 +10,10 @@ const statusLabel = (value: string, refunded: number) =>
 // A 0 ₫ order was paid entirely with loyalty points (owner decision 2026-12-16): no cash or QR money moved.
 const paymentLabel = (method: string, total: number) =>
   total === 0 ? 'Trả hết bằng điểm' : method === 'CASH' ? 'Tiền mặt' : 'QR';
+const visibleCode = (order: { order_code: string; display_code?: string | null }) =>
+  order.display_code || order.order_code;
+const visibleDay = (order: { business_date: string; order_day?: string | null }) =>
+  order.order_day || order.business_date;
 
 type Filters = { search: string; from: string; to: string; status: string; sort: 'newest' | 'oldest'; offset: number };
 const initial: Filters = { search: '', from: '', to: '', status: '', sort: 'newest', offset: 0 };
@@ -36,7 +40,7 @@ export function OrderHistory({
       const q = filters.search.trim().toLowerCase();
       const filtered = SYNTHETIC_ORDERS.items.filter((item) => {
         if (filters.status && item.status !== filters.status) return false;
-        if (q && !`${item.order_code} ${item.order_id}`.toLowerCase().includes(q)) return false;
+        if (q && !`${visibleCode(item)} ${item.order_code} ${item.order_id}`.toLowerCase().includes(q)) return false;
         return true;
       });
       const sorted = filters.sort === 'oldest' ? [...filtered].reverse() : filtered;
@@ -117,7 +121,7 @@ export function OrderHistory({
             aria-label="Tìm mã đơn"
             autoComplete="off"
             spellCheck={false}
-            placeholder="Tìm mã đơn (vd: ORD-0001)…"
+            placeholder="Tìm mã đơn (vd: OR001)…"
             value={draft.search}
             onChange={(event) => setDraft({ ...draft, search: event.target.value })}
           />
@@ -240,7 +244,7 @@ export function OrderHistory({
                 >
                   <span className="admin-ios-row__main">
                     <span className="admin-ios-row__title-line">
-                      <strong>{order.order_code}</strong>
+                      <strong>{visibleCode(order)}</strong>
                       <span
                         className={
                           order.status === 'REFUNDED' || order.refunded_vnd > 0
@@ -252,7 +256,7 @@ export function OrderHistory({
                       </span>
                     </span>
                     <span className="admin-ios-row__sub">
-                      <span className="tabular-nums">{order.business_date}</span>
+                      <span className="tabular-nums">{visibleDay(order)}</span>
                       <span aria-hidden="true">·</span>
                       <span>{paymentLabel(order.payment_method, order.total_vnd)}</span>
                     </span>
@@ -294,10 +298,10 @@ export function OrderHistory({
 
       <BottomSheet
         open={detailOpen}
-        title={detail ? `Chi tiết ${detail.order.order_code}` : 'Chi tiết đơn'}
+        title={detail ? `Chi tiết ${visibleCode(detail.order)}` : 'Chi tiết đơn'}
         subtitle={
           detail
-            ? `${detail.order.business_date} · ${paymentLabel(detail.order.payment_method, detail.order.total_vnd)}`
+            ? `${visibleDay(detail.order)} · ${paymentLabel(detail.order.payment_method, detail.order.total_vnd)}`
             : undefined
         }
         onClose={() => {
