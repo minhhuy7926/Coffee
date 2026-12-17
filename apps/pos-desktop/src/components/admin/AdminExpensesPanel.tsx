@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent 
 import {
   Download,
   FileSpreadsheet,
-  Plus,
   Trash2,
   Upload,
 } from 'lucide-react';
@@ -61,12 +60,7 @@ export function AdminExpensesPanel({
   onChange,
 }: AdminExpensesPanelProps) {
   const [filterCat, setFilterCat] = useState<'ALL' | DemoExpenseCategory>('ALL');
-  const [adding, setAdding] = useState(false);
-  const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [category, setCategory] = useState<DemoExpenseCategory>('INGREDIENT');
-  const [title, setTitle] = useState('');
-  const [amount, setAmount] = useState('');
-  const [note, setNote] = useState('');
+  const quickInputRef = useRef<HTMLInputElement | null>(null);
 
   const [sheetSnapshot, setSheetSnapshot] = useState<DemoSheetSnapshot | null>(null);
   const [sheetSyncing, setSheetSyncing] = useState(false);
@@ -78,28 +72,9 @@ export function AdminExpensesPanel({
   const [quickTab, setQuickTab] = useState<'INGREDIENTS' | 'SUPPLIES'>('INGREDIENTS');
   const [quickNote, setQuickNote] = useState('');
   const [quickBusy, setQuickBusy] = useState(false);
-  const [quickSignedIn, setQuickSignedIn] = useState(false);
   const [quickError, setQuickError] = useState('');
   const [quickNotice, setQuickNotice] = useState('');
   const quickParsed = parseQuickPurchase(quickText);
-
-  useEffect(() => {
-    if (!tauriCloudAdminTablesService.available) return;
-    void tauriCloudAdminTablesService.status().then(status => setQuickSignedIn(status.signed_in)).catch(() => {});
-  }, []);
-
-  async function quickLogin(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const data = new FormData(event.currentTarget);
-    event.currentTarget.reset();
-    setQuickBusy(true);
-    setQuickError('');
-    try {
-      await tauriCloudAdminTablesService.login(String(data.get('username') || ''), String(data.get('password') || ''));
-      setQuickSignedIn(true);
-    } catch (error) { setQuickError(error instanceof Error ? error.message : 'Không đăng nhập được Cloud.'); }
-    finally { setQuickBusy(false); }
-  }
 
   async function quickSave(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -110,6 +85,16 @@ export function AdminExpensesPanel({
     try {
       await tauriCloudAdminTablesService.quickPurchase({ tab: quickTab, item_name: quickParsed.itemName,
         quantity: quickParsed.quantity, unit: quickParsed.unit, amount_vnd: quickParsed.amountVnd, note: quickNote.trim() });
+      const next = [{
+        id: `sheet-${Date.now()}`,
+        date: new Date().toISOString().slice(0, 10),
+        category: quickTab === 'INGREDIENTS' ? 'INGREDIENT' as const : 'CONSUMABLE' as const,
+        title: `${quickParsed.itemName} · ${quickParsed.quantity} ${quickParsed.unit}`,
+        amountVnd: quickParsed.amountVnd,
+        note: quickNote.trim(),
+      }, ...expenses];
+      saveDemoExpenses(next);
+      onChange(next);
       setQuickNotice(`Đã ghi ${quickParsed.itemName} vào ${quickTab === 'INGREDIENTS' ? 'Sổ mua hàng' : 'Mua đồ dùng'}.`);
       setQuickText('');
       setQuickNote('');
@@ -224,28 +209,6 @@ export function AdminExpensesPanel({
     }
   };
 
-  const handleAdd = (ev: FormEvent) => {
-    ev.preventDefault();
-    const digits = amount.replace(/[^\d]/g, '');
-    const amountVnd = digits ? Number(digits) : 0;
-    if (!title.trim() || amountVnd <= 0) return;
-    const created: DemoExpenseRecord = {
-      id: `exp-${Date.now()}`,
-      date,
-      category,
-      title: title.trim(),
-      amountVnd,
-      note: note.trim(),
-    };
-    const next = [created, ...expenses];
-    saveDemoExpenses(next);
-    onChange(next);
-    setTitle('');
-    setAmount('');
-    setNote('');
-    setAdding(false);
-  };
-
   const handleDelete = (id: string) => {
     const next = expenses.filter((e) => e.id !== id);
     saveDemoExpenses(next);
@@ -271,16 +234,16 @@ export function AdminExpensesPanel({
           <Button
             variant="primary"
             size="md"
-            leadingIcon={<Plus size={16} strokeWidth={1.75} aria-hidden="true" />}
-            onClick={() => setAdding((v) => !v)}
+            leadingIcon={<FileSpreadsheet size={16} strokeWidth={1.75} aria-hidden="true" />}
+            onClick={() => quickInputRef.current?.focus()}
           >
-            {adding ? 'Đóng form' : 'Thêm khoản chi'}
+            Ghi khoản mua vào Sheet
           </Button>
         </div>
       </div>
 
-      {/* Read-only Google Sheet connection card */}
-      <section className="dadmin-card" aria-label="Nhập bảng chi phí">
+      <details className="dadmin-card" aria-label="Nhập CSV chi phí cũ">
+        <summary>Nhập CSV chi phí cũ (tùy chọn)</summary>
         <div className="dadmin-card__head">
           <h2 style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <FileSpreadsheet size={18} strokeWidth={1.75} aria-hidden="true" />
@@ -353,24 +316,20 @@ export function AdminExpensesPanel({
             />
           </div>
         )}
-      </section>
+      </details>
 
       <section className="dadmin-card" aria-label="Ghi nhanh khoản mua vào Google Sheet">
         <div className="dadmin-card__head"><h2>Ghi nhanh khoản mua</h2></div>
         {quickNotice && <Alert variant="success" title="Đã lưu" message={quickNotice} />}
         {quickError && <Alert variant="error" title="Chưa lưu" message={quickError} />}
         {!tauriCloudAdminTablesService.available ? <p>Mở ứng dụng BrewPOS để ghi vào Sheet.</p>
-          : !quickSignedIn ? <form className="dadmin-inline-actions" onSubmit={e => void quickLogin(e)}>
-            <Input label="Tài khoản Cloud" name="username" autoComplete="username" required disabled={quickBusy} />
-            <Input label="Mật khẩu Cloud" name="password" type="password" autoComplete="current-password" required disabled={quickBusy} />
-            <Button type="submit" loading={quickBusy}>Đăng nhập để ghi</Button>
-          </form> : <form onSubmit={e => void quickSave(e)}>
+          : <form onSubmit={e => void quickSave(e)}>
             <div className="dadmin-inline-actions">
               <select className="dadmin-select" aria-label="Loại khoản mua" value={quickTab}
                 onChange={e => setQuickTab(e.target.value as 'INGREDIENTS' | 'SUPPLIES')} disabled={quickBusy}>
                 <option value="INGREDIENTS">Nguyên liệu</option><option value="SUPPLIES">Đồ dùng</option>
               </select>
-              <Input label="Khoản mua" placeholder="Mua sữa 3 hộp giá 200k" value={quickText}
+              <Input inputRef={quickInputRef} label="Khoản mua" placeholder="Mua sữa 3 hộp giá 200k" value={quickText}
                 autoComplete="off" required disabled={quickBusy} onChange={e => setQuickText(e.target.value)} />
               <Input label="Ghi chú (tùy chọn)" value={quickNote} maxLength={240}
                 disabled={quickBusy} onChange={e => setQuickNote(e.target.value)} />
@@ -468,64 +427,6 @@ export function AdminExpensesPanel({
             </table>
           </div>
         </section>
-      )}
-
-      {adding && (
-        <form className="dadmin-card dadmin-inline-form" onSubmit={handleAdd}>
-          <h2>Thêm khoản chi phí trên máy</h2>
-          <div className="dadmin-form-grid-3">
-            <Input
-              label="Ngày chi"
-              type="date"
-              value={date}
-              onChange={(e) => setDate(e.target.value)}
-              required
-            />
-            <label className="dadmin-field-label">
-              <span>Nhóm chi phí</span>
-              <select
-                className="dadmin-select"
-                value={category}
-                onChange={(e) => setCategory(e.target.value as DemoExpenseCategory)}
-              >
-                {(Object.keys(CATEGORY_LABELS) as DemoExpenseCategory[]).filter((key) => key !== 'ASSET_MULTI_PERIOD').map((key) => (
-                  <option key={key} value={key}>
-                    {CATEGORY_LABELS[key]}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <Input
-              label="Số tiền (VND)"
-              inputMode="numeric"
-              value={amount}
-              onChange={(e) => setAmount(e.target.value)}
-              placeholder="Ví dụ: 350000"
-              required
-            />
-            <Input
-              label="Nội dung chi"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder="Ví dụ: Tiền điện nước tháng này…"
-              required
-            />
-            <Input
-              label="Ghi chú chứng từ"
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-              placeholder="Số hóa đơn / người chi…"
-            />
-          </div>
-          <div className="dadmin-inline-actions">
-            <Button type="submit" variant="primary" size="md">
-              Lưu khoản chi
-            </Button>
-            <Button type="button" variant="secondary" size="md" onClick={() => setAdding(false)}>
-              Hủy
-            </Button>
-          </div>
-        </form>
       )}
 
       <section className="dadmin-card">
