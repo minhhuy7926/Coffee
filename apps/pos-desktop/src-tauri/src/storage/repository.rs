@@ -87,6 +87,7 @@ impl StorageManager {
             table_pull_rerun_requested: AtomicBool::new(false),
         };
         manager.recover_inflight_print_jobs()?;
+        manager.recover_inflight_labels()?;
         if let Err(err) = manager.recover_missing_label_print_jobs() {
             eprintln!("[BrewPOS] Non-fatal label queue recovery warning on startup: {err}");
         }

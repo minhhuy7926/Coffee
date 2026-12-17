@@ -7363,6 +7363,33 @@ fn slice_1c_label_queue_quantity_idempotency_immutability_and_no_receipt_dispatc
     assert_eq!(labels[2].payload.unit_total, 1);
     assert_eq!(labels[2].payload.order_unit_index, 3);
 
+    // With no printer configured, the same dispatcher used by the app saves one PDF per cup.
+    if crate::pdf_export::find_edge().is_some() {
+        assert_eq!(manager.label_printer_name().expect("printer setting"), None);
+        let folder = temp_dir.path().join("TemLy");
+        for job in &labels {
+            crate::cup_printing::send(&manager, &folder, job).expect("save cup PDF");
+        }
+        let files: Vec<_> = std::fs::read_dir(&folder)
+            .expect("PDF folder")
+            .map(|item| item.expect("PDF entry").path())
+            .collect();
+        assert_eq!(files.len(), 3, "one PDF per paid cup");
+        for path in &files {
+            let bytes = std::fs::read(path).expect("read cup PDF");
+            assert!(bytes.starts_with(b"%PDF-"));
+            assert!(bytes[bytes.len().saturating_sub(64)..]
+                .windows(5)
+                .any(|tail| tail == b"%%EOF"));
+        }
+        let dispatched = manager
+            .list_label_print_jobs_for_payment(&paid.payment_id)
+            .expect("PDF status");
+        assert!(dispatched
+            .iter()
+            .all(|job| job.dispatch_status == "PDF" && job.dispatch_attempt == 1));
+    }
+
     // 3. Retry enqueue AND replay payment -> 0 duplicate labels
     let retried = manager
         .enqueue_label_jobs_for_payment(&paid.payment_id)

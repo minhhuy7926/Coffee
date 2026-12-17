@@ -49,6 +49,25 @@ fn html_escape(s: &str) -> String {
 
 /// Wrap the plain-text receipt in a page sized like the thermal roll.
 pub fn receipt_text_to_html(content: &str, paper_width_mm: i64) -> String {
+    if paper_width_mm == 50 {
+        let lines = content.lines().count().max(1) as f64;
+        let columns = content
+            .lines()
+            .map(|line| line.chars().count())
+            .max()
+            .unwrap_or(1)
+            .max(1) as f64;
+        let font_mm = 3.2_f64
+            .min(47.0 / (columns * 0.62))
+            .min(27.0 / (lines * 1.25));
+        return format!(
+            r#"<!doctype html><html lang="vi"><meta charset="utf-8"><style>
+            @page{{size:50mm 30mm;margin:1mm}}body,pre{{margin:0}}
+            pre{{font: {font_mm:.3}mm/1.25 Consolas,monospace;white-space:pre}}
+            </style><pre>{}</pre></html>"#,
+            html_escape(content)
+        );
+    }
     let width_mm: f64 = if paper_width_mm == 58 { 58.0 } else { 80.0 };
     let margin_mm = 4.0;
     let usable_mm = width_mm - margin_mm * 2.0;
@@ -90,6 +109,9 @@ body{{font-family:'Segoe UI',Arial,sans-serif;font-size:{font_mm:.2}mm;line-heig
 
 /// Render an HTML document to a PDF file with headless Edge.
 pub fn html_to_pdf(html: &str, out_path: &Path) -> Result<(), String> {
+    // A fresh profile prevents an existing Edge process from swallowing a new print request.
+    static PDF_RENDER: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = PDF_RENDER.lock().unwrap_or_else(|err| err.into_inner());
     let edge = find_edge()
         .ok_or_else(|| "Không tìm thấy Microsoft Edge trên máy để tạo file PDF.".to_string())?;
     if let Some(dir) = out_path.parent() {
@@ -102,7 +124,7 @@ pub fn html_to_pdf(html: &str, out_path: &Path) -> Result<(), String> {
     let html_path = work_dir.join(format!("{}.html", Uuid::new_v4()));
     std::fs::write(&html_path, html.as_bytes())
         .map_err(|err| format!("Không ghi được tệp tạm: {err}"))?;
-    let profile_dir = work_dir.join("edge-profile");
+    let profile_dir = work_dir.join(format!("edge-profile-{}", Uuid::new_v4()));
     let url = format!("file:///{}", html_path.to_string_lossy().replace('\\', "/"));
     let mut cmd = std::process::Command::new(edge);
     cmd.arg("--headless=new")
@@ -121,10 +143,28 @@ pub fn html_to_pdf(html: &str, out_path: &Path) -> Result<(), String> {
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
     let _ = std::fs::remove_file(out_path);
-    let output = cmd.output();
+    let output = cmd
+        .output()
+        .map_err(|err| format!("Không chạy được Edge để tạo PDF: {err}"))?;
+    // On Windows msedge.exe can return before its headless child finishes writing the PDF.
+    let complete = || {
+        std::fs::read(out_path)
+            .map(|bytes| {
+                bytes.starts_with(b"%PDF-")
+                    && bytes[bytes.len().saturating_sub(64)..]
+                        .windows(5)
+                        .any(|tail| tail == b"%%EOF")
+            })
+            .unwrap_or(false)
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    let mut ok = complete();
+    while !ok && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        ok = complete();
+    }
     let _ = std::fs::remove_file(&html_path);
-    let output = output.map_err(|err| format!("Không chạy được Edge để tạo PDF: {err}"))?;
-    let ok = out_path.metadata().map(|m| m.len() > 0).unwrap_or(false);
+    let _ = std::fs::remove_dir_all(&profile_dir);
     if !ok {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let tail: String = stderr
@@ -177,5 +217,23 @@ mod tests {
         assert!(html.contains("A &lt;b&gt;&amp;"));
         assert!(html.contains("size:58mm"));
         assert!(html.contains("Trà sữa"));
+    }
+
+    #[test]
+    fn cup_label_pdf_is_written_when_edge_is_available() {
+        if find_edge().is_none() {
+            return;
+        }
+        let folder = std::env::temp_dir().join(format!("brewpos-label-test-{}", Uuid::new_v4()));
+        let path = folder.join("OR001-Ly1.pdf");
+        let result = PdfFilePrinter {
+            out_path: path.clone(),
+        }
+        .send("OR001 · Ly 1/1\nCà phê sữa", 50);
+        assert!(result.is_ok(), "label PDF export failed: {result:?}");
+        let bytes = std::fs::read(&path).expect("label PDF must exist");
+        assert!(bytes.starts_with(b"%PDF-"));
+        assert!(bytes.len() > 500);
+        let _ = std::fs::remove_dir_all(folder);
     }
 }

@@ -1,5 +1,6 @@
 pub mod autostart;
 pub mod cloud_admin_tables;
+mod cup_printing;
 pub mod pdf_export;
 pub mod storage;
 
@@ -3938,6 +3939,9 @@ pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
             let storage_state = initialize_storage_for_app(app.handle());
+            if let Some(manager) = storage_state.manager.clone() {
+                cup_printing::start(manager, brewpos_documents_dir(app.handle(), "TemLy"));
+            }
             app.manage(storage_state);
             app.manage(cloud_admin_tables::CloudAdminSessions::default());
             let backup_app = app.handle().clone();
@@ -4032,6 +4036,10 @@ pub fn run() {
             list_windows_printers,
             dispatch_print_job_to_printer,
             get_table_cache_status,
+            cup_printing::label_output_setting,
+            cup_printing::set_label_output,
+            cup_printing::reprint_cup_label,
+            cup_printing::export_cup_label_pdf,
             list_label_print_jobs,
             mark_label_job_previewed,
             get_storage_diagnostics,

@@ -32,6 +32,8 @@ export interface LabelPrintJobDto {
   readonly labelWidthMm: number;
   readonly labelHeightMm: number;
   readonly payload: LabelSnapshotPayloadDto;
+  readonly dispatchStatus?: LabelDispatchStatus;
+  readonly dispatchAttempt?: number;
   readonly lastError: string;
   readonly previewedAt: string | null;
   readonly createdAt: string;
@@ -87,3 +89,25 @@ export async function markLabelJobPreviewed(labelJobId: string): Promise<LabelPr
   }
   return res.job;
 }
+
+export type LabelDispatchStatus = 'ARCHIVED' | 'PENDING' | 'SENDING' | 'SPOOLED' | 'UNKNOWN' | 'PDF' | 'FAILED';
+
+async function labelCommand<T>(command: string, args: Record<string, unknown> = {}): Promise<T> {
+  try {
+    return await invoke<T>(command, { sessionToken: getActiveSessionToken(), ...args });
+  } catch (raw) {
+    if (raw && typeof raw === 'object' && 'code' in raw) {
+      const error = raw as StorageErrorDto;
+      handleAuthError(error);
+      throw new Error(extractLabelError(error, 'Không thực hiện được thao tác in tem.'));
+    }
+    throw new Error(raw instanceof Error ? raw.message : String(raw));
+  }
+}
+
+export const getLabelOutput = () => labelCommand<[string, boolean]>('label_output_setting');
+export const setLabelOutput = (name: string) => labelCommand<void>('set_label_output', { name });
+export const reprintCupLabel = (labelJobId: string, expectedAttempt: number) =>
+  labelCommand<void>('reprint_cup_label', { labelJobId, expectedAttempt });
+export const exportCupLabelPdf = (labelJobId: string) =>
+  labelCommand<string>('export_cup_label_pdf', { labelJobId });

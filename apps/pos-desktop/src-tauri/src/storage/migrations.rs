@@ -1,7 +1,7 @@
 use crate::storage::error::{map_rusqlite_error, StorageError};
 use rusqlite::{params, Connection, TransactionBehavior};
 
-pub const LATEST_SCHEMA_VERSION: i64 = 17;
+pub const LATEST_SCHEMA_VERSION: i64 = 18;
 
 #[derive(Debug, Clone, Copy)]
 pub struct MigrationSpec {
@@ -813,6 +813,11 @@ pub const MIGRATIONS: &[MigrationSpec] = &[
         version: 17,
         name: "017_daily_order_numbers",
         sql: include_str!("017_daily_order_numbers.sql"),
+    },
+    MigrationSpec {
+        version: 18,
+        name: "018_cup_label_dispatch",
+        sql: include_str!("018_cup_label_dispatch.sql"),
     },
 ];
 
