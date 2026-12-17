@@ -36,7 +36,13 @@ const MOVEMENT_LABEL: Record<AdminInventoryStockMovement['kind'], string> = {
   WASTE: 'Hao hụt',
 };
 
-export function IngredientsPanel({ demoMode = false }: { demoMode?: boolean }) {
+export function IngredientsPanel({
+  demoMode = false,
+  initialOnlyLow = false,
+}: {
+  demoMode?: boolean;
+  initialOnlyLow?: boolean;
+}) {
   const [items, setItems] = useState<readonly AdminInventoryStockItem[]>(
     demoMode ? SYNTHETIC_INVENTORY_STOCK.items : [],
   );
@@ -48,7 +54,11 @@ export function IngredientsPanel({ demoMode = false }: { demoMode?: boolean }) {
   const [notice, setNotice] = useState('');
 
   const [search, setSearch] = useState('');
-  const [onlyLow, setOnlyLow] = useState(false);
+  const [onlyLow, setOnlyLow] = useState(initialOnlyLow);
+
+  useEffect(() => {
+    setOnlyLow(initialOnlyLow);
+  }, [initialOnlyLow]);
 
   const [addingOpen, setAddingOpen] = useState(false);
   const [newName, setNewName] = useState('');

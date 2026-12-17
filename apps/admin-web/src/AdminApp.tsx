@@ -1,7 +1,8 @@
-import { useEffect, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import {
   AlertTriangle,
   BarChart3,
+  Bell,
   BookOpen,
   CheckCircle2,
   Clock,
@@ -20,11 +21,13 @@ import {
   Star,
   UserRound,
   Wallet,
+  X,
 } from 'lucide-react';
 import {
   changeAdminPassword,
   clearSessionToken,
   configureAdminLogin,
+  fetchAdminAlertSnapshot,
   loginAdmin,
   logoutAdmin,
   readSessionToken,
@@ -35,11 +38,26 @@ import {
 } from './api';
 import { BottomSheet } from './components/BottomSheet';
 import { BrewPosLogo } from './components/BrewPosLogo';
+import { NotificationSheet } from './components/NotificationSheet';
 import { QuickPurchaseSheet } from './components/QuickPurchaseSheet';
 import { CostsAndProfitPanel } from './CostsAndProfitPanel';
+import { SYNTHETIC_INVENTORY_STOCK, SYNTHETIC_SHIFTS } from './demoFixtures';
 import { GuidePanel } from './GuidePanel';
 import { IngredientsPanel } from './IngredientsPanel';
 import { MenuManager } from './MenuManager';
+import {
+  buildAdminAlerts,
+  dispatchDeviceAlert,
+  getNotificationPermission,
+  hasNativeNotificationBridge,
+  readAlertsEnabled,
+  requestDeviceNotificationPermission,
+  saveAlertsEnabled,
+  subscribeNativeNotificationPermission,
+  syncAppBadge,
+  type AdminAlertSnapshot,
+  type NotificationPermissionState,
+} from './notifications';
 import type { Range } from './overviewData';
 import { OrderHistory } from './OrderHistory';
 import { OverviewPanel, type AdminNavTarget } from './OverviewPanel';
@@ -919,10 +937,31 @@ export function AdminApp() {
   const [quickPurchaseOpen, setQuickPurchaseOpen] = useState(false);
   const [costsRefreshNonce, setCostsRefreshNonce] = useState(0);
   const [focusCustomerSearch, setFocusCustomerSearch] = useState(false);
+  const [inventoryOnlyLow, setInventoryOnlyLow] = useState(false);
+  const [alerts, setAlerts] = useState<AdminAlertSnapshot>({
+    pendingShifts: [],
+    lowStockItems: [],
+    totalCount: 0,
+  });
+  const [alertsLoading, setAlertsLoading] = useState(false);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [alertsEnabled, setAlertsEnabled] = useState(() => readAlertsEnabled());
+  const [devicePerm, setDevicePerm] = useState<NotificationPermissionState>(() => getNotificationPermission());
+  const [toastAlert, setToastAlert] = useState<{
+    title: string;
+    body: string;
+    target: 'shifts' | 'inventory' | 'sheet';
+  } | null>(null);
+  const notifiedIdsRef = useRef<Set<string>>(new Set());
+  const alertsEnabledRef = useRef(alertsEnabled);
+  alertsEnabledRef.current = alertsEnabled;
+  const nativeBridge = hasNativeNotificationBridge();
   function setSection(next: Section, range?: Range) {
     setOrderRange(range);
     if (next === 'shifts') setShiftsInitialTab('all');
+    if (next === 'inventory') setInventoryOnlyLow(false);
     setFocusCustomerSearch(false);
+    setToastAlert((prev) => (prev && prev.target === next ? null : prev));
     selectSection(next);
   }
   const [moreSheetOpen, setMoreSheetOpen] = useState(false);
@@ -971,15 +1010,102 @@ export function AdminApp() {
     };
   }, [isDemoMode]);
 
+  const refreshAlerts = useCallback(async () => {
+    if (sessionState !== 'signed_in') return;
+    setAlertsLoading(true);
+    try {
+      const next = isDemoMode
+        ? buildAdminAlerts(SYNTHETIC_SHIFTS, SYNTHETIC_INVENTORY_STOCK)
+        : await fetchAdminAlertSnapshot().then((snap) => buildAdminAlerts(snap.shifts, snap.stock));
+      setAlerts(next);
+      syncAppBadge(next.totalCount);
+
+      const currentKeys = new Set<string>([
+        ...next.pendingShifts.map((shift) => `shift:${shift.shiftId}`),
+        ...next.lowStockItems.map((item) => `stock:${item.itemId}`),
+      ]);
+      const freshShifts = next.pendingShifts.filter(
+        (shift) => !notifiedIdsRef.current.has(`shift:${shift.shiftId}`),
+      );
+      const freshStock = next.lowStockItems.filter(
+        (item) => !notifiedIdsRef.current.has(`stock:${item.itemId}`),
+      );
+      notifiedIdsRef.current = currentKeys;
+
+      if (alertsEnabledRef.current && (freshShifts.length > 0 || freshStock.length > 0)) {
+        let title = 'Cảnh báo cửa hàng';
+        let body = '';
+        let target: 'shifts' | 'inventory' | 'sheet' = 'sheet';
+        if (freshShifts.length > 0 && freshStock.length > 0) {
+          body = `${freshShifts.length} ca cần duyệt · ${freshStock.length} nguyên liệu sắp hết`;
+          target = 'sheet';
+        } else if (freshShifts.length > 0) {
+          title = 'Có ca cần duyệt';
+          body = `${freshShifts.length} ca chênh lệch tiền mặt cần duyệt`;
+          target = 'shifts';
+        } else {
+          title = 'Nguyên liệu sắp hết';
+          body =
+            freshStock.length === 1 && freshStock[0]
+              ? `${freshStock[0].name} còn ${freshStock[0].percent}%`
+              : `${freshStock.length} nguyên liệu dưới 20% mức tối đa`;
+          target = 'inventory';
+        }
+        setToastAlert({ title, body, target });
+        dispatchDeviceAlert({
+          id: [...currentKeys].sort().join('|').slice(0, 80) || 'alert',
+          title,
+          body,
+          badge: next.totalCount,
+        });
+      }
+    } finally {
+      setAlertsLoading(false);
+    }
+  }, [isDemoMode, sessionState]);
+
+  useEffect(() => subscribeNativeNotificationPermission(setDevicePerm), []);
+
+  useEffect(() => {
+    if (!toastAlert) return;
+    const timer = window.setTimeout(() => setToastAlert(null), 6000);
+    return () => window.clearTimeout(timer);
+  }, [toastAlert]);
+
+  useEffect(() => {
+    if (sessionState !== 'signed_in') {
+      notifiedIdsRef.current = new Set();
+      setAlerts({ pendingShifts: [], lowStockItems: [], totalCount: 0 });
+      setNotificationsOpen(false);
+      setToastAlert(null);
+      syncAppBadge(0);
+      return;
+    }
+    void refreshAlerts();
+    const interval = window.setInterval(() => void refreshAlerts(), 60_000);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') void refreshAlerts();
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [sessionState, refreshAlerts]);
+
   useEffect(() => {
     if (isDemoMode) return undefined;
     return subscribeSessionExpired((message) => {
       setConfig(null);
       setMoreSheetOpen(false);
+      setNotificationsOpen(false);
       setCloudSetupOpen(false);
       setPasswordChangeOpen(false);
       setSignedInWithAccessCode(false);
       setConfiguredCloudUsername(null);
+      setToastAlert(null);
+      notifiedIdsRef.current = new Set();
+      syncAppBadge(0);
       setSessionNotice(message);
       setSessionState('signed_out');
     });
@@ -991,11 +1117,15 @@ export function AdminApp() {
     setSessionState('signed_out');
     setSection('overview');
     setMoreSheetOpen(false);
+    setNotificationsOpen(false);
     setCloudSetupOpen(false);
     setPasswordChangeOpen(false);
     setSignedInWithAccessCode(false);
     setSetupBannerDismissed(false);
     setConfiguredCloudUsername(null);
+    setToastAlert(null);
+    notifiedIdsRef.current = new Set();
+    syncAppBadge(0);
     setSessionNotice('');
   }
 
@@ -1048,17 +1178,30 @@ export function AdminApp() {
           <span>Quản trị</span>
         </div>
         <nav aria-label="Các mục quản trị">
-          {NAV.map(({ id, label, icon: Icon }) => (
-            <button
-              key={id}
-              type="button"
-              aria-current={section === id ? 'page' : undefined}
-              onClick={() => setSection(id)}
-            >
-              <Icon size={18} strokeWidth={1.75} aria-hidden="true" />
-              <span>{label}</span>
-            </button>
-          ))}
+          {NAV.map(({ id, label, icon: Icon }) => {
+            const badgeCount =
+              id === 'shifts'
+                ? alerts.pendingShifts.length
+                : id === 'inventory'
+                  ? alerts.lowStockItems.length
+                  : 0;
+            return (
+              <button
+                key={id}
+                type="button"
+                aria-current={section === id ? 'page' : undefined}
+                onClick={() => setSection(id)}
+              >
+                <Icon size={18} strokeWidth={1.75} aria-hidden="true" />
+                <span>{label}</span>
+                {badgeCount > 0 && (
+                  <span className="admin-sidebar-badge tabular-nums" aria-hidden="true">
+                    {badgeCount > 99 ? '99+' : badgeCount}
+                  </span>
+                )}
+              </button>
+            );
+          })}
         </nav>
         <div className="admin-sidebar-bottom">
           <div className="admin-sidebar-bottom__status">
@@ -1096,6 +1239,19 @@ export function AdminApp() {
             <CheckCircle2 size={16} strokeWidth={1.75} aria-hidden="true" />
             {isDemoMode ? 'Dữ liệu mẫu' : 'Đã xác thực'}
           </span>
+          <button
+            type="button"
+            className="admin-topbar-bell"
+            aria-label="Thông báo"
+            onClick={() => setNotificationsOpen(true)}
+          >
+            <Bell size={20} strokeWidth={1.75} aria-hidden="true" />
+            {alerts.totalCount > 0 && (
+              <span className="admin-badge-pill tabular-nums" aria-hidden="true">
+                {alerts.totalCount > 99 ? '99+' : alerts.totalCount}
+              </span>
+            )}
+          </button>
           <button type="button" className="admin-logout" onClick={logout}>
             <LogOut size={17} strokeWidth={1.75} aria-hidden="true" />
             Đăng xuất
@@ -1134,6 +1290,41 @@ export function AdminApp() {
               </div>
             </section>
           )}
+          {toastAlert && (
+            <div className="admin-alert-toast" role="status" aria-live="polite">
+              <button
+                type="button"
+                className="admin-alert-toast__body"
+                onClick={() => {
+                  const target = toastAlert.target;
+                  setToastAlert(null);
+                  if (target === 'shifts') {
+                    setShiftsInitialTab('review');
+                    selectSection('shifts');
+                  } else if (target === 'inventory') {
+                    setInventoryOnlyLow(true);
+                    selectSection('inventory');
+                  } else {
+                    setNotificationsOpen(true);
+                  }
+                }}
+              >
+                <Bell size={18} strokeWidth={1.75} aria-hidden="true" />
+                <span>
+                  <strong>{toastAlert.title}</strong>
+                  <small>{toastAlert.body}</small>
+                </span>
+              </button>
+              <button
+                type="button"
+                className="admin-alert-toast__close"
+                aria-label="Đóng thông báo"
+                onClick={() => setToastAlert(null)}
+              >
+                <X size={16} strokeWidth={1.75} aria-hidden="true" />
+              </button>
+            </div>
+          )}
           {section === 'overview' && (
             <OverviewPanel
               config={config}
@@ -1159,7 +1350,9 @@ export function AdminApp() {
             <CustomersPanel demoMode={isDemoMode} autoFocusSearch={focusCustomerSearch} />
           )}
           {section === 'costs' && <CostsAndProfitPanel key={costsRefreshNonce} demoMode={isDemoMode} />}
-          {section === 'inventory' && <IngredientsPanel demoMode={isDemoMode} />}
+          {section === 'inventory' && (
+            <IngredientsPanel demoMode={isDemoMode} initialOnlyLow={inventoryOnlyLow} />
+          )}
           {section === 'sync' && <RevenueDashboard mode="sync" demoMode={isDemoMode} />}
           {section === 'guide' && <GuidePanel />}
         </main>
@@ -1173,6 +1366,12 @@ export function AdminApp() {
           { id: 'inventory', label: 'Kho', icon: Package },
         ] as const).map(({ id, label, icon: Icon }) => {
           const isSelected = !moreSheetOpen && section === id;
+          const badgeCount =
+            id === 'shifts'
+              ? alerts.pendingShifts.length
+              : id === 'inventory'
+                ? alerts.lowStockItems.length
+                : 0;
           return (
             <button
               key={id}
@@ -1185,7 +1384,14 @@ export function AdminApp() {
                 setSection(id);
               }}
             >
-              <Icon size={20} strokeWidth={1.75} aria-hidden="true" />
+              <span className="admin-tab-icon-wrap" aria-hidden="true">
+                <Icon size={20} strokeWidth={1.75} />
+                {badgeCount > 0 && (
+                  <span className="admin-tab-badge tabular-nums">
+                    {badgeCount > 99 ? '99+' : badgeCount}
+                  </span>
+                )}
+              </span>
               <span>{label}</span>
             </button>
           );
@@ -1294,6 +1500,36 @@ export function AdminApp() {
         demoMode={isDemoMode}
         onClose={() => setQuickPurchaseOpen(false)}
         onSaved={() => setCostsRefreshNonce((n) => n + 1)}
+      />
+
+      <NotificationSheet
+        open={notificationsOpen}
+        alerts={alerts}
+        loading={alertsLoading}
+        alertsEnabled={alertsEnabled}
+        permission={devicePerm}
+        nativeBridge={nativeBridge}
+        onClose={() => setNotificationsOpen(false)}
+        onRefresh={() => void refreshAlerts()}
+        onToggleEnabled={(next) => {
+          setAlertsEnabled(next);
+          saveAlertsEnabled(next);
+        }}
+        onRequestPermission={() => {
+          void requestDeviceNotificationPermission().then((status) => {
+            if (!nativeBridge) setDevicePerm(status);
+          });
+        }}
+        onOpenPendingShifts={() => {
+          setShiftsInitialTab('review');
+          setFocusCustomerSearch(false);
+          selectSection('shifts');
+        }}
+        onOpenLowStock={() => {
+          setInventoryOnlyLow(true);
+          setFocusCustomerSearch(false);
+          selectSection('inventory');
+        }}
       />
     </div>
   );

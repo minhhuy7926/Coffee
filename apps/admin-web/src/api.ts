@@ -1145,6 +1145,41 @@ export async function loadInventoryStock(): Promise<AdminInventoryStockResponse>
   };
 }
 
+export async function fetchAdminAlertSnapshot(): Promise<{
+  readonly shifts: AdminShiftsResponse | null;
+  readonly stock: AdminInventoryStockResponse | null;
+}> {
+  const token = readSessionToken();
+  if (!token) return { shifts: null, stock: null };
+  const init: RequestInit = {
+    headers: { Authorization: `Bearer ${token}` },
+    cache: 'no-store',
+    credentials: 'omit',
+  };
+  const [shifts, stock] = await Promise.all([
+    adminFetch('/api/v1/admin/shifts', init)
+      .then(async (res) => {
+        if (!res.ok) return null;
+        const body = (await res.json().catch(() => null)) as Partial<AdminShiftsResponse> | null;
+        return body && Array.isArray(body.shifts) ? (body as AdminShiftsResponse) : null;
+      })
+      .catch(() => null),
+    adminFetch('/api/v1/admin/inventory/stock', init)
+      .then(async (res) => {
+        if (!res.ok) return null;
+        const body = (await res.json().catch(() => null)) as Partial<AdminInventoryStockResponse> | null;
+        if (!body || !Array.isArray(body.items) || !Array.isArray(body.movements)) return null;
+        return {
+          low_stock_threshold_percent: body.low_stock_threshold_percent ?? 20,
+          items: body.items,
+          movements: body.movements,
+        } satisfies AdminInventoryStockResponse;
+      })
+      .catch(() => null),
+  ]);
+  return { shifts, stock };
+}
+
 export async function createInventoryStockItem(input: {
   name: string;
   category: 'INGREDIENTS' | 'SUPPLIES';
