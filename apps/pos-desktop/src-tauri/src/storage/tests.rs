@@ -476,6 +476,7 @@ fn encrypted_backup_upload_requires_matching_server_ack_and_retries_idempotently
                 Err(error) => panic!("local upload did not arrive: {error}"),
             }
         };
+        stream.set_nonblocking(false).expect("blocking stream");
         stream
             .set_read_timeout(Some(Duration::from_secs(10)))
             .expect("read timeout");
