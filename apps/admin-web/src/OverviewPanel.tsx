@@ -160,59 +160,13 @@ function OverviewContent({ period, anchor, demoMode, navigate, onOpenReview, onQ
 
   return (
     <>
-      <div className="ov-quick-actions" role="group" aria-label="Thao tác nhanh">
-        <button
-          type="button"
-          className="ov-quick-btn"
-          onClick={() => (onQuickPurchase ? onQuickPurchase() : navigate('costs'))}
-        >
-          <FileSpreadsheet size={18} strokeWidth={1.75} aria-hidden="true" />
-          <span>Ghi mua</span>
-        </button>
-        <button
-          type="button"
-          className="ov-quick-btn"
-          onClick={() => {
-            if (pendingShifts.length === 1 && pendingShifts[0]) {
-              setQuickShift(pendingShifts[0]);
-            } else if (onOpenReview) {
-              onOpenReview();
-            } else {
-              navigate('shifts');
-            }
-          }}
-        >
-          <ShieldCheck size={18} strokeWidth={1.75} aria-hidden="true" />
-          <span>Duyệt ca</span>
-        </button>
-        <button
-          type="button"
-          className="ov-quick-btn"
-          onClick={() => (onFindCustomer ? onFindCustomer() : navigate('customers'))}
-        >
-          <Search size={18} strokeWidth={1.75} aria-hidden="true" />
-          <span>Tìm khách</span>
-        </button>
-        <button
-          type="button"
-          className="ov-quick-btn"
-          onClick={() => navigate('orders')}
-        >
-          <ReceiptText size={18} strokeWidth={1.75} aria-hidden="true" />
-          <span>Xem đơn</span>
-        </button>
-        <button
-          type="button"
-          className="ov-quick-btn"
-          onClick={() => navigate('inventory')}
-        >
-          <Package size={18} strokeWidth={1.75} aria-hidden="true" />
-          <span>Nhập kho</span>
-        </button>
-      </div>
       {(freshness?.stale || reasons) && (
-        <button className="admin-alert-action" type="button" onClick={() => navigate('sync')}>
-          <AlertTriangle size={20} strokeWidth={1.75} aria-hidden="true" />
+        <button
+          className={reasons ? 'admin-alert-action' : 'admin-alert-action admin-alert-action--quiet'}
+          type="button"
+          onClick={() => navigate('sync')}
+        >
+          <AlertTriangle size={reasons ? 18 : 15} strokeWidth={1.75} aria-hidden="true" />
           <span>Chưa đồng bộ đủ{reasons && ' · ' + reasons}</span>{arrow}
         </button>
       )}
@@ -257,6 +211,66 @@ function OverviewContent({ period, anchor, demoMode, navigate, onOpenReview, onQ
               </>
             )}
           </section>
+          <div className="ov-quick-actions" role="group" aria-label="Thao tác nhanh">
+            <button
+              type="button"
+              className="ov-quick-btn"
+              onClick={() => (onQuickPurchase ? onQuickPurchase() : navigate('costs'))}
+            >
+              <span className="ov-quick-btn__icon" aria-hidden="true">
+                <FileSpreadsheet size={18} strokeWidth={1.75} />
+              </span>
+              <span>Ghi mua</span>
+            </button>
+            <button
+              type="button"
+              className="ov-quick-btn"
+              onClick={() => {
+                if (pendingShifts.length === 1 && pendingShifts[0]) {
+                  setQuickShift(pendingShifts[0]);
+                } else if (onOpenReview) {
+                  onOpenReview();
+                } else {
+                  navigate('shifts');
+                }
+              }}
+            >
+              <span className="ov-quick-btn__icon" aria-hidden="true">
+                <ShieldCheck size={18} strokeWidth={1.75} />
+              </span>
+              <span>Duyệt ca</span>
+            </button>
+            <button
+              type="button"
+              className="ov-quick-btn"
+              onClick={() => (onFindCustomer ? onFindCustomer() : navigate('customers'))}
+            >
+              <span className="ov-quick-btn__icon" aria-hidden="true">
+                <Search size={18} strokeWidth={1.75} />
+              </span>
+              <span>Tìm khách</span>
+            </button>
+            <button
+              type="button"
+              className="ov-quick-btn"
+              onClick={() => navigate('orders')}
+            >
+              <span className="ov-quick-btn__icon" aria-hidden="true">
+                <ReceiptText size={18} strokeWidth={1.75} />
+              </span>
+              <span>Xem đơn</span>
+            </button>
+            <button
+              type="button"
+              className="ov-quick-btn"
+              onClick={() => navigate('inventory')}
+            >
+              <span className="ov-quick-btn__icon" aria-hidden="true">
+                <Package size={18} strokeWidth={1.75} />
+              </span>
+              <span>Nhập kho</span>
+            </button>
+          </div>
         </div>
         <div className="ov-column">
           <ShiftStatus shifts={shifts} navigate={navigate} demoMode={demoMode} onOpenReview={onOpenReview} onRefresh={async () => setShifts(await loadAdminShifts())} />

@@ -243,27 +243,30 @@ export function ShiftsAndStaffPanel({
 
           {data && !loading && (
             <>
-              {reviewCount > 0 && (
-                <div className="admin-notice admin-notice--compact" role="status">
-                  <AlertTriangle size={18} strokeWidth={1.75} aria-hidden="true" />
-                  <div>
+              {reviewCount > 0 ? (
+                <button
+                  type="button"
+                  className="admin-shift-banner"
+                  onClick={() => setTab('review')}
+                >
+                  <AlertTriangle size={16} strokeWidth={1.75} aria-hidden="true" />
+                  <span>
                     <strong>Có {reviewCount} ca cần Admin duyệt</strong>
-                    <p>Phát sinh chênh lệch tiền mặt. Bấm vào ca để đối chiếu lý do.</p>
-                  </div>
-                </div>
-              )}
-
-              {data.sync.stale && (
-                <div className="admin-notice admin-notice--compact" role="status">
-                  <AlertTriangle size={18} strokeWidth={1.75} aria-hidden="true" />
-                  <div>
-                    <strong>Dữ liệu ca chưa đồng bộ mới nhất</strong>
-                  </div>
-                </div>
+                    {data.sync.stale && <small> · Chưa đồng bộ mới nhất</small>}
+                  </span>
+                  <ChevronRight size={16} strokeWidth={1.75} aria-hidden="true" />
+                </button>
+              ) : (
+                data.sync.stale && (
+                  <p className="admin-sync-quiet" role="status">
+                    <AlertTriangle size={15} strokeWidth={1.75} aria-hidden="true" />
+                    <span>Dữ liệu ca chưa đồng bộ mới nhất</span>
+                  </p>
+                )
               )}
 
               {tab === 'review' ? (
-                <section className="admin-section" aria-labelledby="shifts-review-heading">
+                <section className="admin-section admin-section--inset" aria-labelledby="shifts-review-heading">
                   <div className="admin-section-heading">
                     <h2 id="shifts-review-heading">Ca chờ duyệt</h2>
                     <span className="tabular-nums">{pendingShifts.length} ca</span>
@@ -282,36 +285,33 @@ export function ShiftsAndStaffPanel({
                 </section>
               ) : (
                 <>
-                  <div className="admin-compact-stats">
-                    <section className="admin-revenue-card">
-                      <h2>Ca đang mở</h2>
-                      <strong>
-                        {openShift
-                          ? `${openShift.shift_code || 'CA'} · ${SHIFT_TYPE_LABELS[openShift.shift_type]}`
-                          : 'Không có ca mở'}
-                      </strong>
-                      <p>
-                        {openShift
-                          ? `${openShift.current_staff_name_snapshot || 'Đang trực'} · Két ${money(openShift.expected_cash_vnd)}`
-                          : 'Chưa có ca hoạt động'}
-                      </p>
-                    </section>
-                    <button
-                      type="button"
-                      className="admin-revenue-card admin-revenue-card--action"
-                      onClick={() => setTab('review')}
-                    >
-                      <h2>Cần duyệt</h2>
-                      <strong>{reviewCount} ca</strong>
-                      <p>
-                        {openShift && canReview(openShift) && openShift.opening_variance_vnd !== 0
-                          ? `Lệch đầu ca ${openShift.opening_variance_vnd > 0 ? '+' : ''}${money(openShift.opening_variance_vnd)}`
-                          : `${data.shifts.length} ca gần nhất`}
-                      </p>
-                    </button>
-                  </div>
+                  {openShift && !data.shifts.some((shift) => shift.shift_id === openShift.shift_id) && (
+                    <div className="admin-ios-list">
+                      <button
+                        type="button"
+                        className="admin-ios-row"
+                        onClick={() => setSelected(openShift)}
+                      >
+                        <span className="admin-ios-row__main">
+                          <span className="admin-ios-row__title-line">
+                            <strong>
+                              Đang mở · {openShift.shift_code || 'CA'} · {SHIFT_TYPE_LABELS[openShift.shift_type]}
+                            </strong>
+                            <span className="admin-state-active">Đang trực</span>
+                          </span>
+                          <span className="admin-ios-row__sub">
+                            {openShift.current_staff_name_snapshot || 'Đang trực'} · Két {money(openShift.expected_cash_vnd)}
+                          </span>
+                        </span>
+                        <span className="admin-ios-row__chevron">
+                          <span>Xem</span>
+                          <ChevronRight size={16} strokeWidth={1.75} aria-hidden="true" />
+                        </span>
+                      </button>
+                    </div>
+                  )}
 
-                  <section className="admin-section" aria-labelledby="shifts-table-heading">
+                  <section className="admin-section admin-section--inset" aria-labelledby="shifts-table-heading">
                     <div className="admin-section-heading">
                       <h2 id="shifts-table-heading">Lịch sử ca</h2>
                       <span className="tabular-nums">{data.shifts.length} ca</span>
