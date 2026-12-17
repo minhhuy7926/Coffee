@@ -67,6 +67,18 @@ describe('BrewPOS Interactive Cart, Modifiers & Search UI with SQLite Catalog (B
     delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
   });
 
+  it('puts staff shift close beside the item count instead of the top bar', async () => {
+    render(<POSShellPage operatorRole="STAFF" operatorName="Huy" />);
+
+    const sidebar = await screen.findByRole('complementary', { name: 'Danh mục thực đơn' });
+    const closeShift = within(sidebar).getByRole('button', { name: 'Kết ca' });
+    expect(closeShift.parentElement).toHaveTextContent('55 món');
+    expect(within(screen.getByRole('banner')).queryByRole('button', { name: 'Kết ca' })).not.toBeInTheDocument();
+
+    fireEvent.click(closeShift);
+    expect(await screen.findByRole('dialog', { name: 'Ca tiền mặt' })).toBeInTheDocument();
+  });
+
   it('shows stale Cloud menu warning while keeping the local catalog usable', async () => {
     render(<POSShellPage menuCacheStatusOverride={{
       applied_revision: 2,

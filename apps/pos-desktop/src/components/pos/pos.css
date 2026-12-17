@@ -362,6 +362,43 @@
   flex-shrink: 0;
 }
 
+.pos-sidebar__footer--shift {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.pos-sidebar__close-shift {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: var(--size-touch-min);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-md);
+  background-color: var(--color-bg-surface);
+  color: var(--color-text-primary);
+  font: inherit;
+  font-weight: var(--font-weight-semibold);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.pos-sidebar__close-shift:hover {
+  background-color: var(--color-bg-hover);
+}
+
+.pos-sidebar__close-shift:active {
+  background-color: var(--color-bg-active);
+}
+
+.pos-sidebar__close-shift:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 2px;
+}
+
 /* === 4. CENTER COLUMN: PRODUCT CATALOG === */
 .pos-catalog {
   display: flex;
@@ -1463,6 +1500,10 @@
   .pos-sidebar__header,
   .pos-sidebar__footer {
     display: none;
+  }
+
+  .pos-sidebar__footer--shift {
+    display: flex;
   }
 
   .pos-sidebar__nav {

@@ -1978,7 +1978,6 @@ export function POSShellPage({
           onOpenStoreSettings={
             onLock && operatorRole !== 'STAFF' ? () => setStoreSettingsDialogOpen(true) : undefined
           }
-          onCloseShift={operatorRole === 'STAFF' ? () => setCashShiftDialogOpen(true) : undefined}
           onOpenTour={() => setTourOpen(true)}
           operatorName={operatorName}
           onLock={operatorRole === 'STAFF' ? undefined : onLock}
@@ -1993,6 +1992,7 @@ export function POSShellPage({
           totalItemsCount={itemsSource.length}
           activeCategoryId={activeCategoryId}
           onSelectCategory={handleSelectCategory}
+          onCloseShift={operatorRole === 'STAFF' ? () => setCashShiftDialogOpen(true) : undefined}
         />
       }
       catalog={
