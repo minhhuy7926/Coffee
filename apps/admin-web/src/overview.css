@@ -239,7 +239,13 @@
 
 @media (max-width: 480px) {
   .ov-quick-actions {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+  .ov-quick-btn:nth-child(-n + 3) {
+    grid-column: span 2;
+  }
+  .ov-quick-btn:nth-child(n + 4) {
+    grid-column: span 3;
   }
 }
 
