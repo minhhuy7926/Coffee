@@ -161,7 +161,8 @@ npm --prefix apps/pos-desktop run tauri:dev
 
 **Tài liệu thêm:**
 
-- Chạy Cloud API tại máy: [docs/SETUP_GUIDE.md](docs/SETUP_GUIDE.md).
+- Chạy Cloud API tại máy: [mục 7.2 của hướng dẫn cài đặt](docs/HUONG_DAN_CAI_DAT_VA_CHAY.md#72-cài-thư-viện-và-chạy).
+- Quy trình nhánh, commit và pull request: [CONTRIBUTING.md](CONTRIBUTING.md).
 - Mẫu cấu hình triển khai một quán: [wrangler.production.example.jsonc](apps/cloud-api/wrangler.production.example.jsonc).
 - Build app iPhone: [docs/MOBILE_IOS_ARCHITECTURE.md](docs/MOBILE_IOS_ARCHITECTURE.md).
 - Kết nối R2: [docs/R2_SETUP_ONE_SHOP.md](docs/R2_SETUP_ONE_SHOP.md).
