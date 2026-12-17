@@ -3859,7 +3859,9 @@ async fn login_cloud_admin(
     password: String,
 ) -> Result<LoginResult, cloud_admin_tables::CloudAdminError> {
     let manager = cloud_admin_manager(&state)?;
-    let local = sessions.login_from_cloud(&manager, &username, &password).await?;
+    let local = sessions
+        .login_from_cloud(&manager, &username, &password)
+        .await?;
     trigger_background_menu_pull(&app, &manager, "login_cloud_admin");
     trigger_background_table_pull(&app, &manager, "login_cloud_admin");
     Ok(local)
@@ -3980,7 +3982,15 @@ async fn cloud_admin_update_loyalty_customer(
     phone: String,
 ) -> Result<cloud_admin_tables::Member, cloud_admin_tables::CloudAdminError> {
     let manager = cloud_admin_manager(&state)?;
-    sessions.update_loyalty_customer(&manager, &session_token, &customer_id, &display_name, &phone).await
+    sessions
+        .update_loyalty_customer(
+            &manager,
+            &session_token,
+            &customer_id,
+            &display_name,
+            &phone,
+        )
+        .await
 }
 
 #[tauri::command]
@@ -3991,7 +4001,9 @@ async fn cloud_admin_quick_purchase(
     input: serde_json::Value,
 ) -> Result<serde_json::Value, cloud_admin_tables::CloudAdminError> {
     let manager = cloud_admin_manager(&state)?;
-    sessions.quick_purchase(&manager, &session_token, &input).await
+    sessions
+        .quick_purchase(&manager, &session_token, &input)
+        .await
 }
 
 #[tauri::command]

@@ -307,7 +307,10 @@ impl StorageManager {
 
     /// A verified Cloud ADMIN may open the local ADMIN workspace without a second password.
     /// The local account is used only for existing on-device permission checks and audit trails.
-    pub fn login_admin_from_cloud(&self, cloud_username: &str) -> Result<LoginResult, StorageError> {
+    pub fn login_admin_from_cloud(
+        &self,
+        cloud_username: &str,
+    ) -> Result<LoginResult, StorageError> {
         let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
         let staff_id: String = conn
             .query_row(
@@ -324,11 +327,25 @@ impl StorageManager {
         drop(conn);
         let token = Uuid::new_v4().to_string();
         let now = Instant::now();
-        self.sessions.lock().map_err(|_| StorageError::LockPoisoned)?.insert(
-            token.clone(),
-            StaffSession { staff_id: staff_id.clone(), role: "ADMIN".into(), cloud_username: Some(cloud_username.to_string()), created: now, last_seen: now },
-        );
-        Ok(LoginResult { session_token: token, staff_id, display_name: cloud_username.to_string(), role: "ADMIN".into() })
+        self.sessions
+            .lock()
+            .map_err(|_| StorageError::LockPoisoned)?
+            .insert(
+                token.clone(),
+                StaffSession {
+                    staff_id: staff_id.clone(),
+                    role: "ADMIN".into(),
+                    cloud_username: Some(cloud_username.to_string()),
+                    created: now,
+                    last_seen: now,
+                },
+            );
+        Ok(LoginResult {
+            session_token: token,
+            staff_id,
+            display_name: cloud_username.to_string(),
+            role: "ADMIN".into(),
+        })
     }
 
     pub fn require_role(
@@ -390,8 +407,12 @@ impl StorageManager {
                 "Staff account is inactive; sign in again".into(),
             ));
         }
-        let cloud_username = self.sessions.lock().map_err(|_| StorageError::LockPoisoned)?
-            .get(session_token).and_then(|session| session.cloud_username.clone());
+        let cloud_username = self
+            .sessions
+            .lock()
+            .map_err(|_| StorageError::LockPoisoned)?
+            .get(session_token)
+            .and_then(|session| session.cloud_username.clone());
         Ok(SessionIdentity {
             staff_id,
             display_name: cloud_username.unwrap_or(display_name),

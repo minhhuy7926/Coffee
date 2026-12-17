@@ -816,9 +816,18 @@ impl StorageManager {
                     0
                 };
                 if changed > 0 {
-                    if let Some(row) = balances.as_ref().and_then(|b| b["balances"].as_array())
-                        .and_then(|rows| rows.iter().find(|r| r["customer_id"].as_str() == Some(id.as_str()))) {
-                        if let Some(phone) = row["phone_e164"].as_str().filter(|p| p.starts_with("+84") && p.len() == 12) {
+                    if let Some(row) = balances
+                        .as_ref()
+                        .and_then(|b| b["balances"].as_array())
+                        .and_then(|rows| {
+                            rows.iter()
+                                .find(|r| r["customer_id"].as_str() == Some(id.as_str()))
+                        })
+                    {
+                        if let Some(phone) = row["phone_e164"]
+                            .as_str()
+                            .filter(|p| p.starts_with("+84") && p.len() == 12)
+                        {
                             let name = row["display_name"].as_str();
                             tx.execute("UPDATE OR IGNORE loyalty_customers SET phone_e164=?2, display_name=?3 WHERE customer_id=?1",
                                 params![id, phone, name]).map_err(|e| map_rusqlite_error(e, "Refresh loyalty customer profile"))?;
