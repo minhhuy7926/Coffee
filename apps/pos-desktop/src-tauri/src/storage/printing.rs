@@ -406,10 +406,17 @@ impl StorageManager {
                     modifier.quantity, modifier.name_snapshot
                 ));
             }
+            if !item.note.trim().is_empty() {
+                lines.push(format!("  Ghi chú: {}", item.note.trim()));
+            }
             lines.push(format!(
                 "  Thành tiền: {} đ",
                 format_vnd(item.line_total_vnd)
             ));
+        }
+        if !order.note.trim().is_empty() {
+            lines.push(rule.clone());
+            lines.push(format!("Ghi chú khách: {}", order.note.trim()));
         }
         lines.push(rule);
         lines.push(format!("Tạm tính: {} đ", format_vnd(order.subtotal_vnd)));

@@ -344,6 +344,7 @@ function mapCartLinesToReceiptPreview(lines: readonly CartLine[]): ReceiptLinePr
     ),
     sizeLabel: line.size?.label ?? null,
     modifierNames: line.modifiers.map((m) => ((m.quantity ?? 1) > 1 ? `${m.name} ×${m.quantity}` : m.name)),
+    note: line.note,
   }));
 }
 

@@ -203,6 +203,7 @@ export function SalesHistoryDialog({
           createdAt={detail.created_at}
           serviceMode={detail.service_mode}
           tableNameSnapshot={detail.table_name_snapshot}
+          orderNote={detail.note}
           lines={detail.lines.map((line) => ({
             lineId: line.order_line_id,
             productName: line.product_name_snapshot,
@@ -210,6 +211,7 @@ export function SalesHistoryDialog({
             lineTotalVnd: line.line_total_vnd,
             sizeLabel: line.size_label_snapshot,
             modifierNames: line.modifiers.map((m) => (m.quantity > 1 ? `${m.name_snapshot} ×${m.quantity}` : m.name_snapshot)),
+            note: line.note,
           }))}
           subtotalVnd={detail.subtotal_vnd}
           discountVnd={detail.discount_vnd}

@@ -61,15 +61,30 @@ pub fn receipt_text_to_html(content: &str, paper_width_mm: i64) -> String {
         .max(24) as f64;
     // Monospace glyphs are ~0.55em wide; fit the longest line into the roll width.
     let font_mm = (usable_mm / (longest * 0.55)).min(3.4);
-    let line_mm = font_mm * 1.3;
-    let height_mm = (lines.len() as f64 * line_mm + margin_mm * 2.0 + 6.0).max(60.0);
+    let line_mm = font_mm * 1.55;
+    let height_mm = (lines.len() as f64 * line_mm + margin_mm * 2.0 + 18.0).max(60.0);
+    let body = lines.iter().enumerate().map(|(index, line)| {
+        let class = if index == 0 { "brand" }
+            else if index == 1 { "subtitle" }
+            else if line.starts_with("TỔNG CỘNG:") { "total" }
+            else if line.starts_with("Ghi chú") { "note" }
+            else if line.starts_with("ĐÃ THANH TOÁN") { "paid" }
+            else if line.chars().all(|ch| ch == '-') { "divider" }
+            else { "line" };
+        format!("<div class=\"{class}\">{}</div>", html_escape(line))
+    }).collect::<String>();
     format!(
         "<!doctype html><html lang=\"vi\"><head><meta charset=\"utf-8\"><title>Hoá đơn</title>\
 <style>@page{{size:{width_mm}mm {height_mm:.1}mm;margin:{margin_mm}mm}}\
 html,body{{margin:0;padding:0}}\
-pre{{margin:0;font-family:Consolas,'Courier New',monospace;font-size:{font_mm:.2}mm;line-height:1.3;white-space:pre;color:#000}}\
-</style></head><body><pre>{}</pre></body></html>",
-        html_escape(content)
+body{{font-family:'Segoe UI',Arial,sans-serif;font-size:{font_mm:.2}mm;line-height:1.45;color:#111}}\
+.line,.note{{white-space:pre-wrap;overflow-wrap:anywhere}}\
+.brand{{font-size:1.35em;font-weight:800;text-align:center;letter-spacing:.04em}}\
+.subtitle{{font-weight:700;text-align:center;margin-bottom:2mm}}\
+.divider{{font-size:0;border-top:1px dashed #777;height:0;margin:2mm 0}}\
+.total{{font-size:1.2em;font-weight:800;border-top:1px solid #111;border-bottom:1px solid #111;padding:1.5mm 0;margin:1.5mm 0}}\
+.note{{font-weight:600;margin:1mm 0}}.paid{{font-weight:800;text-align:center;margin-top:2mm}}\
+</style></head><body>{body}</body></html>",
     )
 }
 
