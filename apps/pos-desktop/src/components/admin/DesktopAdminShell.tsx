@@ -40,6 +40,7 @@ import {
 } from '../../data/demoWorkspaceStore';
 import { loadCatalogFromSqlite, normalizeVietnameseForSearch, photodataMenu, type LoadedCatalog } from '../../data/menu';
 import { AdminExpensesPanel } from './AdminExpensesPanel';
+import { WorkspaceSamplesPanel } from './WorkspaceSamplesPanel';
 import { AdminInventoryPanel } from './AdminInventoryPanel';
 import { AdminLoyaltyCustomersPanel } from './AdminLoyaltyCustomersPanel';
 import { AdminLoyaltyRulesPanel } from './AdminLoyaltyRulesPanel';
@@ -1359,6 +1360,7 @@ export function DesktopAdminShell({
               </div>
               <LaunchAtStartupCard variant="admin" idPrefix="admin" />
               <CloudSyncPanel />
+              {!isDemo && <WorkspaceSamplesPanel rows={{ inventory: inventoryItems, movements: stockMovements, expenses }} onRefresh={refreshAll} />}
               <div className="dadmin-settings-grid">
                 <section className="dadmin-card">
                   <h2>Cửa hàng & Ngân hàng</h2>

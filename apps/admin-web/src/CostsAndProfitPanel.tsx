@@ -25,7 +25,7 @@ const formatTime = (epoch: number | null) =>
         timeStyle: 'short',
       }).format(epoch * 1000);
 
-type CostTab = 'ingredients' | 'consumables' | 'assets' | 'salary' | 'ledger' | 'history';
+type CostTab = 'ingredients' | 'consumables' | 'salary' | 'ledger' | 'history';
 
 export function CostsAndProfitPanel({ demoMode = false }: { demoMode?: boolean }) {
   const [month, setMonth] = useState(demoMode ? '2026-03' : currentVnMonth);
@@ -85,7 +85,7 @@ export function CostsAndProfitPanel({ demoMode = false }: { demoMode?: boolean }
 
   const ingredientItems = (data?.items ?? []).filter((i) => i.category === 'INGREDIENT');
   const consumableItems = (data?.items ?? []).filter((i) => i.category === 'CONSUMABLE');
-  const assetItems = (data?.items ?? []).filter((i) => i.category === 'ASSET_MULTI_PERIOD');
+  const visibleItems = tab === 'ingredients' ? ingredientItems : consumableItems;
 
   return (
     <div className="admin-stack">
@@ -170,11 +170,6 @@ export function CostsAndProfitPanel({ demoMode = false }: { demoMode?: boolean }
                 NL {money(data.totals.ingredient_purchases_vnd)} · Lương {money(data.totals.salary_net_payable_vnd)}
               </p>
             </section>
-            <section className="admin-revenue-card">
-              <h2>Tài sản tách riêng</h2>
-              <strong>{money(data.totals.asset_multi_period_vnd)}</strong>
-              <p>Không trừ vào lãi tháng</p>
-            </section>
             <section className="admin-revenue-card admin-card-highlight">
               <h2>Lợi nhuận tạm tính</h2>
               <strong>{money(data.provisional_profit.provisional_profit_vnd)}</strong>
@@ -193,9 +188,6 @@ export function CostsAndProfitPanel({ demoMode = false }: { demoMode?: boolean }
             <button type="button" aria-pressed={tab === 'consumables'} onClick={() => setTab('consumables')}>
               Tiêu hao ({consumableItems.length})
             </button>
-            <button type="button" aria-pressed={tab === 'assets'} onClick={() => setTab('assets')}>
-              Tài sản ({assetItems.length})
-            </button>
             <button type="button" aria-pressed={tab === 'salary'} onClick={() => setTab('salary')}>
               Lương ({data.salaries.length})
             </button>
@@ -207,28 +199,24 @@ export function CostsAndProfitPanel({ demoMode = false }: { demoMode?: boolean }
             </button>
           </div>
 
-          {(tab === 'ingredients' || tab === 'consumables' || tab === 'assets') && (
+          {(tab === 'ingredients' || tab === 'consumables') && (
             <section className="admin-section">
               <div className="admin-section-heading">
                 <h2>
                   {tab === 'ingredients'
                     ? 'Nguyên liệu'
-                    : tab === 'consumables'
-                      ? 'Đồ tiêu hao'
-                      : 'Tài sản nhiều kỳ'}
+                    : 'Đồ tiêu hao'}
                 </h2>
                 <span className="tabular-nums">
                   {money(
                     tab === 'ingredients'
                       ? data.totals.ingredient_purchases_vnd
-                      : tab === 'consumables'
-                        ? data.totals.consumable_supplies_vnd
-                        : data.totals.asset_multi_period_vnd,
+                      : data.totals.consumable_supplies_vnd,
                   )}
                 </span>
               </div>
 
-              {(tab === 'ingredients' ? ingredientItems : tab === 'consumables' ? consumableItems : assetItems).length === 0 ? (
+              {visibleItems.length === 0 ? (
                 <div className="admin-empty-state">
                   <Wallet size={28} strokeWidth={1.75} aria-hidden="true" />
                   <strong>
@@ -242,12 +230,7 @@ export function CostsAndProfitPanel({ demoMode = false }: { demoMode?: boolean }
                 </div>
               ) : (
                 <div className="admin-ios-list">
-                  {(tab === 'ingredients'
-                    ? ingredientItems
-                    : tab === 'consumables'
-                      ? consumableItems
-                      : assetItems
-                  ).map((row) => (
+                  {visibleItems.map((row) => (
                     <div key={`${row.tab_key}-${row.source_row_number}`} className="admin-ios-row admin-ios-row--static">
                       <div className="admin-ios-row__main">
                         <div className="admin-ios-row__title-line">

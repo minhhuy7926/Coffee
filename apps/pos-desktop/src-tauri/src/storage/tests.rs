@@ -4577,6 +4577,7 @@ fn workspace_store_settings_and_ops_data_persist_in_sqlite_with_rbac() {
         .save_workspace_ops_data(
             &admin.session_token,
             crate::storage::SaveWorkspaceOpsInput {
+                expected: None,
                 inventory: Some(serde_json::json!([{"id": "inv-1", "name": "Cà phê hạt"}])),
                 movements: Some(serde_json::json!([{"id": "mov-1", "kind": "IMPORT"}])),
                 expenses: Some(serde_json::json!([{"id": "exp-1", "amountVnd": 500000}])),
@@ -4586,6 +4587,27 @@ fn workspace_store_settings_and_ops_data_persist_in_sqlite_with_rbac() {
     assert!(saved_ops.inventory.is_some());
     assert!(saved_ops.movements.is_some());
     assert!(saved_ops.expenses.is_some());
+    let mut outdated = saved_ops.clone();
+    outdated.expenses = Some(serde_json::json!([]));
+    let stale_cleanup = manager.save_workspace_ops_data(
+        &admin.session_token,
+        crate::storage::SaveWorkspaceOpsInput {
+            expected: Some(outdated),
+            inventory: Some(serde_json::json!([])),
+            movements: Some(serde_json::json!([])),
+            expenses: Some(serde_json::json!([])),
+        },
+    );
+    assert!(matches!(
+        stale_cleanup,
+        Err(StorageError::ValidationFailed(_))
+    ));
+    assert_eq!(
+        manager
+            .get_workspace_ops_data(&admin.session_token)
+            .unwrap(),
+        saved_ops
+    );
 
     // Reopen database from disk and verify durability
     drop(manager);

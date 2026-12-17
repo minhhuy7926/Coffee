@@ -168,8 +168,7 @@ describe('Streamlined Admin Web Overview, Shifts, and Costs', () => {
     // Navigate to Chi phí & Báo cáo -> assets separated, Col J salary
     fireEvent.click(screen.getByRole('button', { name: 'Chi phí & Báo cáo' }));
     expect(await screen.findByText('Lợi nhuận tạm tính')).toBeVisible();
-    fireEvent.click(screen.getByRole('button', { name: /Tài sản/i }));
-    expect(await screen.findByText(/Máy xay cà phê quầy bar \(mẫu\)/i)).toBeVisible();
+    expect(screen.queryByRole('button', { name: /Tài sản/i })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Lương/i }));
     expect(await screen.findByText('Bảng lương kỳ')).toBeVisible();
     expect(screen.getByText('Nhân viên mẫu A')).toBeVisible();

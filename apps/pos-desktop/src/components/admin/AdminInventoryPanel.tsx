@@ -54,7 +54,7 @@ export function AdminInventoryPanel({
   const [newStock, setNewStock] = useState('10');
   const [newMin, setNewMin] = useState('3');
   const [newCost, setNewCost] = useState('120000');
-  const [newSupplier, setNewSupplier] = useState('Nhà cung cấp mẫu');
+  const [newSupplier, setNewSupplier] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
 
   const lowStockItems = useMemo(
@@ -182,7 +182,6 @@ export function AdminInventoryPanel({
       <div className="dadmin-hero">
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           <h1>Kho nguyên liệu</h1>
-          <Badge variant="warning">Dữ liệu mẫu</Badge>
         </div>
         <Button
           variant="primary"
