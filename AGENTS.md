@@ -15,7 +15,9 @@ Trước khi tạo hoặc sửa bất kỳ tệp giao diện nào, phải đọc
 
 ## 2. Bộ Agent Skills Đã Tích hợp & Quy trình Sử dụng
 
-Dự án tích hợp 4 skills chuẩn tại `.agents/skills/`. Không tự ý cài thêm hoặc thực thi script ngoài danh sách đã kiểm duyệt khi chưa có sự đồng ý của người dùng:
+Dự án tích hợp 8 skills tại `.agents/skills/`: 4 skill giao diện (mục 2.1) và 4 skill quy trình Git (mục 2.2). Không tự ý cài thêm hoặc thực thi script ngoài danh sách đã kiểm duyệt khi chưa có sự đồng ý của người dùng.
+
+### 2.1. Skill giao diện
 
 1. **UI/UX Pro Max** (`.agents/skills/ui-ux-pro-max/SKILL.md`):
    - Dùng ở bước xác định và mở rộng Design System.
@@ -28,6 +30,21 @@ Dự án tích hợp 4 skills chuẩn tại `.agents/skills/`. Không tự ý c�
    - *Lưu ý bảo mật & vận hành:* Telemetry đã được tắt mặc định tại `.impeccable/config.json` (`"telemetry": false`). Không tự ý bật hook tự động chạy file thực thi ngoài khi chỉnh sửa file, và không tự ý tải binary `impeccable-windows-x64.exe` nếu chưa được người dùng cho phép; nếu launcher chưa khả dụng, sử dụng trực tiếp chế độ fallback bằng cách đọc `reference/*.md` và `reference/craft-floor.md` theo đúng hướng dẫn trong `SKILL.md`.
 4. **Web Design Guidelines** (`.agents/skills/web-design-guidelines/SKILL.md`):
    - Dùng ở bước kiểm tra chất lượng cuối đối chiếu toàn bộ rule trong `.agents/skills/web-design-guidelines/references/command.md` (offline snapshot đã kiểm SHA-256) và xuất báo cáo `file:line`.
+
+### 2.2. Skill quy trình Git
+
+Chép nguyên văn từ [github/awesome-copilot](https://github.com/github/awesome-copilot) (MIT), chỉ gồm tệp hướng dẫn, không có script. Nguồn, commit gốc và SHA-256 ghi trong `SOURCE.md` của từng thư mục. Quy trình chung của repo: [`CONTRIBUTING.md`](CONTRIBUTING.md). Khi skill khác `CONTRIBUTING.md`, làm theo `CONTRIBUTING.md`.
+
+5. **Git Commit** (`.agents/skills/git-commit/SKILL.md`): tạo commit theo Conventional Commits, mỗi commit một thay đổi.
+6. **Conventional Branch** (`.agents/skills/conventional-branch/SKILL.md`): đặt tên nhánh `feature/`, `fix/`, `chore/`, `claude/`…
+7. **Make Repo Contribution** (`.agents/skills/make-repo-contribution/SKILL.md`): đi từ nhánh, commit đến PR; mô tả PR theo [`.github/pull_request_template.md`](.github/pull_request_template.md).
+8. **Rebase Current Branch** (`.agents/skills/rebase-current-branch/SKILL.md`): cập nhật nhánh theo `origin/main`; dừng và hỏi khi có xung đột không rõ cách giải.
+
+Ràng buộc khi dùng 5–8:
+- Chỉ commit, push hoặc mở PR khi người dùng yêu cầu. Không commit thẳng vào `main`.
+- **Không tự gộp PR vào `main`.** Chỉ gộp khi CI xanh và chủ dự án bảo gộp.
+- Không `--no-verify`, không `--amend` commit đã đẩy, không `push --force` lên `main`, không `reset --hard`.
+- Không commit SQLite, tệp credentials, `wrangler.free.jsonc`, `.env`, token hay dữ liệu khách thật.
 
 ---
 
