@@ -138,3 +138,27 @@ export async function applyRecipeStockConsumption(
     return null;
   }
 }
+
+const DISMISSED_LOW_STOCK_KEY = 'brewpos.lowStock.dismissed';
+
+/**
+ * Nguyên liệu sắp hết mà thu ngân đã bấm "Đã biết". Giữ trong sessionStorage: chuyển qua lại
+ * Quản trị ↔ bán hàng không báo lại, nhưng mở lại app vẫn được nhắc.
+ */
+export function loadDismissedLowStock(): Set<string> {
+  try {
+    const raw = window.sessionStorage.getItem(DISMISSED_LOW_STOCK_KEY);
+    const parsed: unknown = raw ? JSON.parse(raw) : [];
+    return new Set(Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string') : []);
+  } catch {
+    return new Set();
+  }
+}
+
+export function saveDismissedLowStock(ids: ReadonlySet<string>): void {
+  try {
+    window.sessionStorage.setItem(DISMISSED_LOW_STOCK_KEY, JSON.stringify([...ids]));
+  } catch {
+    // sessionStorage unavailable: the warning just shows again next time.
+  }
+}

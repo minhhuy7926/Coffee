@@ -13,6 +13,7 @@ import { tauriCloudAdminTablesService } from '../../data/tables/cloudAdminTables
 import type { ProductRecipe } from '../../domain/inventory/recipes';
 import {
   INVENTORY_CATEGORIES,
+  MANUAL_MOVEMENT_LIMIT,
   applyOpeningStock,
   dishesUsingItem,
   isAutoMovement,
@@ -414,7 +415,12 @@ export function AdminInventoryPanel({
       setOpeningError(result.error);
       return;
     }
-    const nextMovements = trimMovements([...result.movements, ...movements]);
+    // Keep every slip of this save even when it is longer than the usual 50-slip history.
+    const nextMovements = trimMovements(
+      [...result.movements, ...movements],
+      vnDayKey(),
+      Math.max(MANUAL_MOVEMENT_LIMIT, result.movements.length),
+    );
     saveDemoInventory(result.items);
     saveDemoStockMovements(nextMovements);
     onChange(result.items, nextMovements);

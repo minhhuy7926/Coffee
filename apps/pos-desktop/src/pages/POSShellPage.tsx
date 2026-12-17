@@ -108,6 +108,8 @@ import {
 import { Dialog } from '../components/ui';
 import {
   applyRecipeStockConsumption,
+  loadDismissedLowStock,
+  saveDismissedLowStock,
   type LowStockAlertDto,
 } from '../data/inventory/recipeStockService';
 import type { SoldLine } from '../domain/inventory/recipes';
@@ -918,7 +920,7 @@ export function POSShellPage({
   );
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [lowStockAlerts, setLowStockAlerts] = useState<readonly LowStockAlertDto[]>([]);
-  const dismissedLowStockRef = useRef<Set<string>>(new Set());
+  const dismissedLowStockRef = useRef<Set<string>>(loadDismissedLowStock());
 
   /** Trừ kho theo công thức (idempotent) rồi cập nhật cảnh báo nguyên liệu sắp hết. */
   const runRecipeStockConsumption = useCallback(async (soldLines: readonly SoldLine[] = []) => {
@@ -928,12 +930,14 @@ export function POSShellPage({
     for (const id of [...dismissedLowStockRef.current]) {
       if (!lowIds.has(id)) dismissedLowStockRef.current.delete(id);
     }
+    saveDismissedLowStock(dismissedLowStockRef.current);
     setLowStockAlerts(result.lowStock.filter((item) => !dismissedLowStockRef.current.has(item.id)));
   }, []);
 
   const handleDismissLowStock = useCallback(() => {
     setLowStockAlerts((current) => {
       for (const item of current) dismissedLowStockRef.current.add(item.id);
+      saveDismissedLowStock(dismissedLowStockRef.current);
       return [];
     });
   }, []);

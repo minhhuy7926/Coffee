@@ -57,4 +57,16 @@ describe('AdminInventoryPanel multi-item import', () => {
     const [savedItems] = onChange.mock.lastCall!;
     expect(savedItems.map((item) => item.currentStock)).toEqual([3, 6]);
   });
+  it('keeps every opening slip even when one save is longer than the 50-slip history', () => {
+    const many: DemoInventoryItem[] = Array.from({ length: 55 }, (_, i) => ({ ...items[1], id: `inv-${i}`, name: `Vật tư ${i}` }));
+    const onChange = vi.fn();
+    render(<AdminInventoryPanel items={many} movements={[autoSlip]} onChange={onChange} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Nhập tồn đầu kỳ' }));
+    const cells = screen.getAllByLabelText(/^Số lượng nhập /);
+    expect(cells).toHaveLength(55);
+    for (const cell of cells) fireEvent.change(cell, { target: { value: '10' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu tồn đầu kỳ' }));
+    const nextMovements: DemoStockMovement[] = onChange.mock.calls[0][1];
+    expect(nextMovements.filter((m) => m.note === 'Tồn đầu kỳ')).toHaveLength(55);
+  }, 20_000);
 });
