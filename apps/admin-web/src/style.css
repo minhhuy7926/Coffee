@@ -439,6 +439,7 @@ html.is-login-canvas body {
 .admin-recipe-filters {
   width: 100%;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
 }
@@ -450,11 +451,19 @@ html.is-login-canvas body {
 .admin-recipe-filters .admin-menu-tabs {
   flex: 1 1 auto;
 }
+.admin-recipe-line-wrap {
+  display: grid;
+  gap: var(--space-1);
+}
 .admin-recipe-line {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 84px auto var(--size-touch-min);
   align-items: center;
   gap: var(--space-2);
+}
+.admin-recipe-line-cost {
+  font-size: var(--font-size-xs);
+  color: var(--color-text-muted);
 }
 .admin-recipe-line select,
 .admin-recipe-line input {
@@ -481,12 +490,15 @@ html.is-login-canvas body {
 }
 .admin-recipe-new-ing {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 76px;
+  grid-template-columns: minmax(0, 1fr) 110px;
   gap: var(--space-2);
   padding: var(--space-3);
   border-radius: var(--radius-md);
   border: 1px solid var(--color-border-subtle);
   background: var(--color-bg-subtle);
+}
+.admin-recipe-new-ing__cost {
+  grid-column: 1 / -1;
 }
 .admin-recipe-new-ing input,
 .admin-recipe-new-ing select {
@@ -506,12 +518,19 @@ html.is-login-canvas body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-3);
+  flex-wrap: wrap;
+  gap: var(--space-2);
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-sm);
   border: 1px solid var(--color-primary-border);
   background: var(--color-primary-subtle);
   font-size: var(--font-size-xs);
+}
+.admin-recipe-cost-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: center;
 }
 .admin-logout { min-height: var(--size-touch-min); display: flex; align-items: center; gap: var(--space-2); padding: 0 var(--space-3); border: 1px solid var(--color-border-subtle); border-radius: var(--radius-sm); background: var(--color-bg-surface); color: var(--color-text-secondary); }
 .admin-logout:hover { background: var(--color-bg-hover); }

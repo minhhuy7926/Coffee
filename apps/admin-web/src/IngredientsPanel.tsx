@@ -309,7 +309,7 @@ export function IngredientsPanel({
       </div>
 
       {viewMode === 'recipes' ? (
-        <RecipesSection demoMode={demoMode} stockItems={items} />
+        <RecipesSection demoMode={demoMode} stockItems={items} onStockChanged={() => void refresh()} />
       ) : (
         <>
           {notice && (

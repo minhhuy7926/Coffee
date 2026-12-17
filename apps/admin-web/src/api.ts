@@ -901,6 +901,42 @@ export async function saveInventoryRecipe(
   if (!response.ok) throw new Error('Không lưu được công thức. Kiểm tra món, size và nguyên liệu rồi thử lại.');
 }
 
+export interface SeedInventoryRecipesResult {
+  readonly status: string;
+  readonly added_stock_items: number;
+  readonly added_ingredients: number;
+  readonly added_recipes: number;
+  readonly skipped_recipes: number;
+  readonly unmatched_recipes: number;
+  readonly total_configured_recipes: number;
+}
+
+/** Seeds the 55-ingredient/55-recipe starter set; returns null when the Worker route is 404. */
+export async function seedInventoryRecipes(): Promise<SeedInventoryRecipesResult | null> {
+  const response = await adminResponse(
+    await adminFetch('/api/v1/admin/inventory/seed-recipes', {
+      method: 'POST',
+      headers: adminHeaders(),
+      cache: 'no-store',
+      credentials: 'omit',
+    }),
+  );
+  if (response.status === 404) return null;
+  if (!response.ok) {
+    throw new Error('Không nạp được bộ công thức mẫu lên Cloud. Vui lòng thử lại.');
+  }
+  const payload = (await response.json()) as Partial<SeedInventoryRecipesResult>;
+  return {
+    status: payload.status ?? 'seeded',
+    added_stock_items: Number(payload.added_stock_items ?? 0),
+    added_ingredients: Number(payload.added_ingredients ?? 0),
+    added_recipes: Number(payload.added_recipes ?? 0),
+    skipped_recipes: Number(payload.skipped_recipes ?? 0),
+    unmatched_recipes: Number(payload.unmatched_recipes ?? 0),
+    total_configured_recipes: Number(payload.total_configured_recipes ?? 0),
+  };
+}
+
 export async function loadPromotionDrafts(): Promise<PromotionDraftConfig> {
   const response = await adminResponse(await adminFetch('/api/v1/admin/promotions', {
     headers: adminHeaders(), cache: 'no-store', credentials: 'omit',

@@ -23,7 +23,7 @@ import {
 import { getAdminShifts, reviewAdminShift, upsertDeviceShiftSummary } from "./shifts";
 import { getAdminTimekeeping } from "./timekeeping";
 import { getAdminTables, getDeviceTables, upsertAdminTable } from "./tables";
-import { getInventoryDrafts, saveIngredientDraft, saveRecipeDraft } from "./inventoryDrafts";
+import { getInventoryDrafts, saveIngredientDraft, saveRecipeDraft, seedInventoryRecipes } from "./inventoryDrafts";
 import {
   createAdminInventoryStockItem,
   getAdminInventoryStock,
@@ -144,6 +144,7 @@ export default {
     const adminTables = url.pathname === "/api/v1/admin/tables";
     const adminTableMatch = /^\/api\/v1\/admin\/tables\/([A-Za-z0-9_-]{1,64})$/.exec(url.pathname);
     const adminInventory = url.pathname === "/api/v1/admin/inventory/config";
+    const adminSeedRecipes = url.pathname === "/api/v1/admin/inventory/seed-recipes";
     const adminIngredientsDraft = url.pathname === "/api/v1/admin/inventory/ingredients";
     const adminIngredientDraftMatch = /^\/api\/v1\/admin\/inventory\/ingredients\/([A-Za-z0-9_-]{1,64})$/.exec(url.pathname);
     const adminRecipeDraftMatch = /^\/api\/v1\/admin\/inventory\/recipes\/([A-Za-z0-9_-]{1,64})$/.exec(url.pathname);
@@ -173,6 +174,7 @@ export default {
       !adminTables &&
       !adminTableMatch &&
       !adminInventory &&
+      !adminSeedRecipes &&
       !adminIngredientsDraft &&
       !adminIngredientDraftMatch &&
       !adminRecipeDraftMatch &&
@@ -220,7 +222,7 @@ export default {
       if (request.method !== "PUT") {
         return json({ error: { code: "METHOD_NOT_ALLOWED", message: "Use PUT" } }, 405, { allow: "PUT" });
       }
-    } else if (adminIngredientsDraft) {
+    } else if (adminIngredientsDraft || adminSeedRecipes) {
       if (request.method !== "POST") {
         return json({ error: { code: "METHOD_NOT_ALLOWED", message: "Use POST" } }, 405, { allow: "POST" });
       }
@@ -314,7 +316,7 @@ export default {
         if (principal.role !== "ADMIN") return json({ error: { code: "FORBIDDEN", message: "Access denied" } }, 403);
         return logoutAdmin(env.BREWPOS_DB, principal);
       }
-      if (adminConfig || adminPassword || adminPasswordChange || adminBankConnectStatus || adminBankConnectStart || revokeMatch || adminMenuCatalog || adminMenuRevision || adminTables || adminTableMatch || adminInventory || adminIngredientsDraft || adminIngredientDraftMatch || adminRecipeDraftMatch || adminStock || adminStockMovementMatch || adminPromotions || adminPromotionMatch || adminPayrollDrafts || adminBackupDetailMatch || adminPayrollDraftMatch || adminBackups || adminBackupDownloadMatch || adminRevenue || adminOrders || adminOrderMatch || adminLedgerReport || adminLedgerCsv || adminCostsSummary || adminCostsSync || adminQuickPurchase || adminIngredients || adminShifts || adminShiftReviewMatch || adminTimekeeping || adminPushStatus || adminPushDevices || adminPushTest) {
+      if (adminConfig || adminPassword || adminPasswordChange || adminBankConnectStatus || adminBankConnectStart || revokeMatch || adminMenuCatalog || adminMenuRevision || adminTables || adminTableMatch || adminInventory || adminSeedRecipes || adminIngredientsDraft || adminIngredientDraftMatch || adminRecipeDraftMatch || adminStock || adminStockMovementMatch || adminPromotions || adminPromotionMatch || adminPayrollDrafts || adminBackupDetailMatch || adminPayrollDraftMatch || adminBackups || adminBackupDownloadMatch || adminRevenue || adminOrders || adminOrderMatch || adminLedgerReport || adminLedgerCsv || adminCostsSummary || adminCostsSync || adminQuickPurchase || adminIngredients || adminShifts || adminShiftReviewMatch || adminTimekeeping || adminPushStatus || adminPushDevices || adminPushTest) {
         if (principal.role !== "ADMIN") {
           return json({ error: { code: "FORBIDDEN", message: "Access denied" } }, 403);
         }
@@ -339,6 +341,7 @@ export default {
         }
         if (adminTableMatch) return upsertAdminTable(request, env.BREWPOS_DB, adminTableMatch[1]);
         if (adminInventory) return getInventoryDrafts(env.BREWPOS_DB);
+        if (adminSeedRecipes) return seedInventoryRecipes(env.BREWPOS_DB);
         if (adminIngredientsDraft) return saveIngredientDraft(request, env.BREWPOS_DB);
         if (adminIngredientDraftMatch) return saveIngredientDraft(request, env.BREWPOS_DB, adminIngredientDraftMatch[1]);
         if (adminRecipeDraftMatch) return saveRecipeDraft(request, env.BREWPOS_DB, adminRecipeDraftMatch[1]);
