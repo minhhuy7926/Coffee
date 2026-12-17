@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { AlertTriangle, ArrowDownLeft, ArrowUpRight, Package, Plus, Search, Trash2 } from 'lucide-react';
+import { AlertTriangle, ArrowDownLeft, ArrowUpRight, ClipboardList, Package, Pencil, Plus, Search, Trash2 } from 'lucide-react';
 import {
   saveDemoInventory,
   saveDemoStockMovements,
@@ -9,7 +9,24 @@ import {
 import { formatVnd } from '../../utils/formatMoney';
 import { isLowStock } from '../../data/inventoryStock';
 import { tauriCloudAdminTablesService } from '../../data/tables/cloudAdminTablesService';
-import { Alert, Badge, Button, Input } from '../ui';
+
+import type { ProductRecipe } from '../../domain/inventory/recipes';
+import {
+  INVENTORY_CATEGORIES,
+  MANUAL_MOVEMENT_LIMIT,
+  applyOpeningStock,
+  dishesUsingItem,
+  isAutoMovement,
+  recipeUnitChange,
+  toItemDraft,
+  trimMovements,
+  validateItemDraft,
+  vnDayKey,
+  type ItemDraft,
+  type OpeningRowInput,
+  type ProductNameLike,
+} from '../../domain/inventory/inventoryOps';
+import { Alert, Badge, Button, Dialog, Input } from '../ui';
 
 export interface AdminInventoryPanelProps {
   readonly items: readonly DemoInventoryItem[];
@@ -19,6 +36,17 @@ export interface AdminInventoryPanelProps {
     nextMovements: DemoStockMovement[],
   ) => void;
   readonly onCreatePurchaseExpense?: (title: string, amountVnd: number, category: 'INGREDIENT' | 'CONSUMABLE') => void;
+  /** Công thức món, để chặn xóa và cảnh báo đổi đơn vị của nguyên liệu đang dùng. */
+  readonly recipes?: readonly ProductRecipe[];
+  readonly products?: readonly ProductNameLike[];
+}
+
+const NO_RECIPES: readonly ProductRecipe[] = [];
+const NO_PRODUCTS: readonly ProductNameLike[] = [];
+
+function todayIso(): string {
+  const key = vnDayKey();
+  return `${key.slice(0, 4)}-${key.slice(4, 6)}-${key.slice(6, 8)}`;
 }
 
 interface ImportLine {
@@ -55,6 +83,8 @@ export function AdminInventoryPanel({
   movements,
   onChange,
   onCreatePurchaseExpense,
+  recipes = NO_RECIPES,
+  products = NO_PRODUCTS,
 }: AdminInventoryPanelProps) {
   const [search, setSearch] = useState('');
   const [onlyLow, setOnlyLow] = useState(false);
@@ -85,16 +115,28 @@ export function AdminInventoryPanel({
   useEffect(() => {
     savedInventoryRef.current = { items: [...items], movements: [...movements] };
   }, [items, movements]);
+  const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
+  const [editing, setEditing] = useState<{ readonly id: string; readonly draft: ItemDraft } | null>(null);
+  const [editError, setEditError] = useState<string | null>(null);
+  /** Set once the owner has seen the unit warning for this edit; the next save goes through. */
+  const [unitWarning, setUnitWarning] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<DemoInventoryItem | null>(null);
+  const [deleteBlocked, setDeleteBlocked] = useState<{ readonly name: string; readonly dishes: string[] } | null>(null);
+  const [openingOpen, setOpeningOpen] = useState(false);
+  const [openingRows, setOpeningRows] = useState<Record<string, OpeningRowInput>>({});
+  const [openingError, setOpeningError] = useState<string | null>(null);
 
   const lowStockItems = useMemo(
     () => items.filter(isLowStock),
     [items],
   );
+  const outOfStockCount = lowStockItems.filter((item) => item.currentStock <= 0).length;
 
   const filteredItems = useMemo(() => {
     const q = search.trim().toLowerCase();
     return items.filter((item) => {
       if (onlyLow && !isLowStock(item)) return false;
+      if (categoryFilter !== 'ALL' && item.category !== categoryFilter) return false;
       if (!q) return true;
       return (
         item.name.toLowerCase().includes(q) ||
@@ -102,7 +144,7 @@ export function AdminInventoryPanel({
         item.category.toLowerCase().includes(q)
       );
     });
-  }, [items, onlyLow, search]);
+  }, [items, onlyLow, search, categoryFilter]);
 
   const estimatedInventoryValueVnd = useMemo(
     () =>
@@ -259,7 +301,7 @@ export function AdminInventoryPanel({
       note: actionNote.trim() || 'Cập nhật tồn kho',
       createdAt: nowVnStamp(),
     };
-    const nextMovements = [nextMov, ...movements].slice(0, 50);
+    const nextMovements = trimMovements([nextMov, ...movements]);
     saveDemoInventory(nextItems);
     saveDemoStockMovements(nextMovements);
     onChange(nextItems, nextMovements);
@@ -271,6 +313,121 @@ export function AdminInventoryPanel({
     } finally {
       setActionBusy(false);
     }
+  };
+
+  const closeForms = () => {
+    setActiveAction(null);
+    setAddingNew(false);
+    setEditing(null);
+    setOpeningOpen(false);
+    setDeleteBlocked(null);
+  };
+
+  const startEdit = (item: DemoInventoryItem) => {
+    closeForms();
+    setEditing({ id: item.id, draft: toItemDraft(item) });
+    setEditError(null);
+    setUnitWarning(null);
+    setNotice(null);
+  };
+
+  const setDraft = (field: keyof ItemDraft) => (value: string) => {
+    setEditing((current) => (current ? { ...current, draft: { ...current.draft, [field]: value } } : current));
+    if (field === 'unit') setUnitWarning(null);
+  };
+
+  const handleSaveEdit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!editing) return;
+    const original = items.find((item) => item.id === editing.id);
+    if (!original) {
+      setEditing(null);
+      return;
+    }
+    const result = validateItemDraft(
+      editing.draft,
+      items.filter((item) => item.id !== editing.id).map((item) => item.name),
+    );
+    if (!result.ok) {
+      setEditError(result.error);
+      return;
+    }
+    const change = recipeUnitChange(original.unit, result.value.unit);
+    const dishes = dishesUsingItem(original.id, recipes, products);
+    if (change && dishes.length > 0 && !unitWarning) {
+      setEditError(null);
+      setUnitWarning(
+        `"${original.name}" đang có trong công thức của ${dishes.length} món. Định lượng đang tính theo ${change.before}, sau khi đổi sẽ tính theo ${change.after}. Kiểm tra lại Công thức món sau khi lưu.`,
+      );
+      return;
+    }
+    const nextItems = items.map((item) =>
+      item.id === original.id
+        ? { ...item, ...result.value, category: result.value.category as DemoInventoryItem['category'], updatedAt: todayIso() }
+        : item,
+    );
+    saveDemoInventory(nextItems);
+    onChange(nextItems, [...movements]);
+    setEditing(null);
+    setUnitWarning(null);
+    setNotice(`Đã lưu thông tin "${result.value.name}".`);
+  };
+
+  const requestDelete = (item: DemoInventoryItem) => {
+    closeForms();
+    setNotice(null);
+    const dishes = dishesUsingItem(item.id, recipes, products);
+    if (dishes.length > 0) {
+      setDeleteBlocked({ name: item.name, dishes });
+      return;
+    }
+    setDeleteTarget(item);
+  };
+
+  const confirmDelete = () => {
+    if (!deleteTarget) return;
+    const nextItems = items.filter((item) => item.id !== deleteTarget.id);
+    saveDemoInventory(nextItems);
+    onChange(nextItems, [...movements]);
+    setNotice(`Đã xóa "${deleteTarget.name}" khỏi kho. Lịch sử phiếu vẫn giữ.`);
+    setDeleteTarget(null);
+  };
+
+  const openOpening = () => {
+    const wasOpen = openingOpen;
+    closeForms();
+    setOpeningOpen(!wasOpen);
+    setOpeningRows({});
+    setOpeningError(null);
+    setNotice(null);
+  };
+
+  const setOpeningCell = (id: string, field: keyof OpeningRowInput, value: string) => {
+    setOpeningRows((rows) => ({
+      ...rows,
+      [id]: { quantity: rows[id]?.quantity ?? '', unitCostVnd: rows[id]?.unitCostVnd ?? '', [field]: value },
+    }));
+  };
+
+  const handleSaveOpening = (e: FormEvent) => {
+    e.preventDefault();
+    const result = applyOpeningStock(items, openingRows, nowVnStamp(), todayIso(), String(Date.now()));
+    if (!result.ok) {
+      setOpeningError(result.error);
+      return;
+    }
+    // Keep every slip of this save even when it is longer than the usual 50-slip history.
+    const nextMovements = trimMovements(
+      [...result.movements, ...movements],
+      vnDayKey(),
+      Math.max(MANUAL_MOVEMENT_LIMIT, result.movements.length),
+    );
+    saveDemoInventory(result.items);
+    saveDemoStockMovements(nextMovements);
+    onChange(result.items, nextMovements);
+    setOpeningOpen(false);
+    setOpeningRows({});
+    setNotice(`Đã nhập tồn đầu kỳ cho ${result.movements.length} nguyên liệu. Không tạo khoản chi.`);
   };
 
   const handleAddIngredient = (e: FormEvent) => {
@@ -307,6 +464,15 @@ export function AdminInventoryPanel({
           <h1>Kho nguyên liệu</h1>
         </div>
         <div className="dadmin-inline-actions">
+          <Button
+            variant="secondary"
+            size="md"
+            leadingIcon={<ClipboardList size={16} strokeWidth={1.75} aria-hidden="true" />}
+            onClick={openOpening}
+            aria-expanded={openingOpen}
+          >
+            Nhập tồn đầu kỳ
+          </Button>
           <Button variant="secondary" size="md" onClick={() => openImport()} disabled={items.length === 0 || actionBusy}>
             Nhập kho{importLines.length > 0 ? ` (${importLines.length})` : ''}
           </Button>
@@ -314,7 +480,11 @@ export function AdminInventoryPanel({
             variant="primary"
             size="md"
             leadingIcon={<Plus size={16} strokeWidth={1.75} aria-hidden="true" />}
-            onClick={() => setAddingNew((v) => !v)}
+            onClick={() => {
+              const next = !addingNew;
+              closeForms();
+              setAddingNew(next);
+            }}
           >
             {addingNew ? 'Đóng form thêm mới' : 'Thêm nguyên liệu'}
           </Button>
@@ -323,6 +493,13 @@ export function AdminInventoryPanel({
 
       {notice && <Alert variant="success" title="Cập nhật kho thành công" message={notice} />}
       {actionError && <Alert variant="error" title="Chưa cập nhật kho" message={actionError} />}
+      {deleteBlocked && (
+        <Alert
+          variant="error"
+          title={`Không xóa được "${deleteBlocked.name}"`}
+          message={`Đang dùng trong ${deleteBlocked.dishes.length} món: ${deleteBlocked.dishes.join(', ')}. Bỏ nguyên liệu này khỏi công thức các món trên trước.`}
+        />
+      )}
 
       <div className="dadmin-kpi-grid">
         <div className="dadmin-kpi-card">
@@ -341,11 +518,11 @@ export function AdminInventoryPanel({
             <span className="dadmin-kpi-icon">
               <AlertTriangle size={19} strokeWidth={1.75} aria-hidden="true" />
             </span>
-            <Badge variant={lowStockItems.length > 0 ? 'warning' : 'success'}>
-              {lowStockItems.length > 0 ? 'Cần nhập' : 'Ổn định'}
+            <Badge variant={outOfStockCount > 0 ? 'error' : lowStockItems.length > 0 ? 'warning' : 'success'}>
+              {outOfStockCount > 0 ? `Hết ${outOfStockCount}` : lowStockItems.length > 0 ? 'Cần nhập' : 'Ổn định'}
             </Badge>
           </div>
-          <strong className="tabular-nums">{lowStockItems.length} món sắp hết</strong>
+          <strong className="tabular-nums">{lowStockItems.length} nguyên liệu cần nhập</strong>
           <span className="dadmin-kpi-card__title">Cảnh báo tồn thấp</span>
           <small>Dưới 20% mức tồn tối đa</small>
         </div>
@@ -391,9 +568,9 @@ export function AdminInventoryPanel({
                 value={newCategory}
                 onChange={(e) => setNewCategory(e.target.value as DemoInventoryItem['category'])}
               >
-                <option value="Cà phê & Trà">Cà phê & Trà</option>
-                <option value="Sữa & Topping">Sữa & Topping</option>
-                <option value="Bao bì tiêu hao">Bao bì tiêu hao</option>
+                {INVENTORY_CATEGORIES.map((category) => (
+                  <option key={category} value={category}>{category}</option>
+                ))}
               </select>
             </label>
             <Input
@@ -528,6 +705,92 @@ export function AdminInventoryPanel({
         </form>
       )}
 
+      {editing && (
+        <form className="dadmin-card dadmin-inline-form" onSubmit={handleSaveEdit} noValidate aria-label="Sửa nguyên liệu">
+          <h2>Sửa nguyên liệu</h2>
+          {editError && <Alert variant="error" title="Chưa lưu" message={editError} />}
+          {unitWarning && <Alert variant="warning" title="Đổi đơn vị" message={unitWarning} />}
+          <div className="dadmin-form-grid-3">
+            <Input label="Tên nguyên liệu" value={editing.draft.name} maxLength={80}
+              onChange={(e) => setDraft('name')(e.target.value)} required />
+            <label className="dadmin-field-label">
+              <span>Nhóm</span>
+              <select className="dadmin-select" value={editing.draft.category}
+                onChange={(e) => setDraft('category')(e.target.value)}>
+                {INVENTORY_CATEGORIES.map((category) => (
+                  <option key={category} value={category}>{category}</option>
+                ))}
+              </select>
+            </label>
+            <Input label="Đơn vị" value={editing.draft.unit} maxLength={16}
+              onChange={(e) => setDraft('unit')(e.target.value)} required />
+            <Input label="Ngưỡng tối thiểu" inputMode="decimal" value={editing.draft.minStock}
+              onChange={(e) => setDraft('minStock')(e.target.value)} />
+            <Input label="Ngưỡng tối đa" inputMode="decimal" value={editing.draft.maxStock}
+              onChange={(e) => setDraft('maxStock')(e.target.value)} />
+            <Input label="Đơn giá nhập (₫)" inputMode="numeric" value={editing.draft.lastUnitCostVnd}
+              onChange={(e) => setDraft('lastUnitCostVnd')(e.target.value)} />
+            <Input label="Nhà cung cấp" value={editing.draft.supplier} maxLength={80}
+              onChange={(e) => setDraft('supplier')(e.target.value)} />
+          </div>
+          <div className="dadmin-inline-actions">
+            <Button type="submit" variant="primary" size="md">
+              {unitWarning ? 'Vẫn lưu đơn vị mới' : 'Lưu thay đổi'}
+            </Button>
+            <Button type="button" variant="secondary" size="md" onClick={() => setEditing(null)}>
+              Hủy
+            </Button>
+          </div>
+        </form>
+      )}
+
+      {openingOpen && (
+        <form className="dadmin-card dadmin-inline-form" onSubmit={handleSaveOpening} noValidate aria-label="Nhập tồn đầu kỳ">
+          <h2>Nhập tồn đầu kỳ</h2>
+          <p className="dadmin-subtext">Cộng vào tồn và ghi phiếu nhập. Không tạo khoản chi. Bỏ trống dòng không nhập.</p>
+          {openingError && <Alert variant="error" title="Chưa lưu" message={openingError} />}
+          <div className="dadmin-table-wrap" role="region" aria-label="Bảng nhập tồn đầu kỳ" tabIndex={0}>
+            <table className="dadmin-table dadmin-opening-table">
+              <thead>
+                <tr>
+                  <th scope="col">Nguyên liệu</th>
+                  <th scope="col" className="is-num">Tồn hiện tại</th>
+                  <th scope="col">Số lượng nhập</th>
+                  <th scope="col">Đơn giá (₫)</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredItems.map((item) => (
+                  <tr key={item.id}>
+                    <td>
+                      <strong>{item.name}</strong>
+                      <div className="dadmin-subtext">{item.category}</div>
+                    </td>
+                    <td className="is-num tabular-nums">{item.currentStock} {item.unit}</td>
+                    <td>
+                      <input className="dadmin-opening-input" inputMode="decimal" autoComplete="off"
+                        aria-label={`Số lượng nhập ${item.name} (${item.unit})`}
+                        value={openingRows[item.id]?.quantity ?? ''}
+                        onChange={(e) => setOpeningCell(item.id, 'quantity', e.target.value)} />
+                    </td>
+                    <td>
+                      <input className="dadmin-opening-input" inputMode="numeric" autoComplete="off"
+                        aria-label={`Đơn giá ${item.name}`} placeholder={String(item.lastUnitCostVnd)}
+                        value={openingRows[item.id]?.unitCostVnd ?? ''}
+                        onChange={(e) => setOpeningCell(item.id, 'unitCostVnd', e.target.value)} />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="dadmin-inline-actions">
+            <Button type="submit" variant="primary" size="md">Lưu tồn đầu kỳ</Button>
+            <Button type="button" variant="secondary" size="md" onClick={() => setOpeningOpen(false)}>Hủy</Button>
+          </div>
+        </form>
+      )}
+
       {activeAction && (
         <form className="dadmin-card dadmin-inline-form" onSubmit={handleSubmitMovement}>
           <h2>
@@ -565,6 +828,13 @@ export function AdminInventoryPanel({
           <div className="dadmin-card__head">
             <h2>Danh sách tồn kho ({filteredItems.length})</h2>
             <div className="dadmin-inline-actions">
+              <select className="dadmin-select" aria-label="Lọc theo nhóm" value={categoryFilter}
+                onChange={(e) => setCategoryFilter(e.target.value)}>
+                <option value="ALL">Tất cả nhóm</option>
+                {INVENTORY_CATEGORIES.map((category) => (
+                  <option key={category} value={category}>{category}</option>
+                ))}
+              </select>
               <div className="dadmin-search-box dadmin-search-box--sm">
                 <Search size={14} strokeWidth={1.75} aria-hidden="true" />
                 <input
@@ -579,7 +849,7 @@ export function AdminInventoryPanel({
                 size="sm"
                 onClick={() => setOnlyLow((v) => !v)}
               >
-                Sắp hết ({lowStockItems.length})
+                Cần nhập ({lowStockItems.length})
               </Button>
             </div>
           </div>
@@ -601,9 +871,19 @@ export function AdminInventoryPanel({
                 </tr>
               </thead>
               <tbody>
+                {filteredItems.length === 0 && (
+                  <tr>
+                    <td colSpan={4} className="dadmin-empty-text">
+                      {items.length === 0
+                        ? 'Chưa có nguyên liệu. Bấm Thêm nguyên liệu, hoặc nạp mẫu ở Công thức món.'
+                        : 'Không có nguyên liệu khớp bộ lọc.'}
+                    </td>
+                  </tr>
+                )}
                 {filteredItems.map((item) => {
                   const pct = Math.min(100, Math.round((item.currentStock / Math.max(1, item.maxStock)) * 100));
                   const isLow = isLowStock(item);
+                  const isOut = item.currentStock <= 0;
                   return (
                     <tr key={item.id}>
                       <td>
@@ -617,8 +897,8 @@ export function AdminInventoryPanel({
                           <span className="tabular-nums">
                             <strong>{item.currentStock}</strong> / {item.maxStock} {item.unit}
                           </span>
-                          <Badge variant={isLow ? 'warning' : 'success'}>
-                            {isLow ? 'Sắp hết' : 'Đủ tồn'}
+                          <Badge variant={isOut ? 'error' : isLow ? 'warning' : 'success'}>
+                            {isOut ? 'Hết' : isLow ? 'Sắp hết' : 'Đủ tồn'}
                           </Badge>
                         </div>
                         <div className="dadmin-progress" aria-hidden="true">
@@ -647,6 +927,24 @@ export function AdminInventoryPanel({
                           >
                             − Xuất
                           </Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            aria-label={`Sửa ${item.name}`}
+                            title="Sửa"
+                            onClick={() => startEdit(item)}
+                          >
+                            <Pencil size={16} strokeWidth={1.75} aria-hidden="true" />
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            aria-label={`Xóa ${item.name}`}
+                            title="Xóa"
+                            onClick={() => requestDelete(item)}
+                          >
+                            <Trash2 size={16} strokeWidth={1.75} aria-hidden="true" />
+                          </Button>
                         </div>
                       </td>
                     </tr>
@@ -668,7 +966,10 @@ export function AdminInventoryPanel({
                   <strong>
                     {m.kind === 'IMPORT' ? 'Nhập kho' : m.kind === 'WASTE' ? 'Hao hụt' : 'Xuất dùng'}:{' '}
                     {m.itemName}
-                  </strong>
+                  </strong>{' '}
+                  {isAutoMovement(m) && (
+                    <Badge variant="neutral">Tự trừ theo công thức · chỉ xem</Badge>
+                  )}
                   <p>
                     {m.kind === 'IMPORT' ? '+' : '−'}
                     {m.quantity} {m.unit} · <span className="tabular-nums">{formatVnd(m.totalVnd)}</span> ·{' '}
@@ -681,6 +982,14 @@ export function AdminInventoryPanel({
           </div>
         </section>
       </div>
+      <Dialog
+        open={deleteTarget !== null}
+        title={deleteTarget ? `Xóa "${deleteTarget.name}"?` : 'Xóa nguyên liệu?'}
+        description="Nguyên liệu bị xóa khỏi kho. Lịch sử phiếu nhập xuất vẫn giữ."
+        onClose={() => setDeleteTarget(null)}
+        secondaryAction={{ label: 'Hủy', onClick: () => setDeleteTarget(null) }}
+        primaryAction={{ label: 'Xóa', variant: 'destructive', onClick: confirmDelete }}
+      />
     </div>
   );
 }

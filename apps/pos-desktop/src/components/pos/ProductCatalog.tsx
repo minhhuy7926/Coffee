@@ -1,6 +1,7 @@
 import { ClipboardList, PackageSearch, RotateCcw, SearchX } from 'lucide-react';
 import { ALL_CATEGORY_ID, type MenuCategory, type MenuItem } from '../../data/menu';
 import type { SizeOption } from '../../domain/cart';
+import type { LowStockAlertDto } from '../../data/inventory/recipeStockService';
 import { Alert, Button, EmptyState, Skeleton } from '../ui';
 import { ProductCard } from './ProductCard';
 
@@ -13,6 +14,9 @@ export interface ProductCatalogProps {
   readonly feedbackMessage: string | null;
   readonly errorBanner: string | null;
   readonly menuWarning?: string | null;
+  /** Nguyên liệu dưới ngưỡng tối thiểu sau khi tự trừ kho theo công thức. */
+  readonly lowStockAlerts?: readonly LowStockAlertDto[];
+  readonly onDismissLowStock?: () => void;
   readonly quantityByProductId: ReadonlyMap<string, number>;
   readonly onQuickAddItem: (item: MenuItem, size?: SizeOption | null) => void;
   readonly onCustomizeItem: (item: MenuItem) => void;
@@ -36,6 +40,8 @@ export function ProductCatalog({
   feedbackMessage,
   errorBanner,
   menuWarning,
+  lowStockAlerts = [],
+  onDismissLowStock,
   quantityByProductId,
   onQuickAddItem,
   onCustomizeItem,
@@ -111,6 +117,22 @@ export function ProductCatalog({
         {menuWarning && (
           <div className="pos-catalog__inline-alert">
             <Alert variant="warning" title="Đang dùng thực đơn trên máy" message={menuWarning} />
+          </div>
+        )}
+        {lowStockAlerts.length > 0 && (
+          <div className="pos-catalog__inline-alert">
+            <Alert
+              variant={lowStockAlerts.some((item) => item.currentStock <= 0) ? 'error' : 'warning'}
+              title={formatLowStockTitle(lowStockAlerts)}
+              message={formatLowStockMessage(lowStockAlerts)}
+              action={
+                onDismissLowStock ? (
+                  <Button variant="secondary" size="sm" onClick={onDismissLowStock}>
+                    Đã biết
+                  </Button>
+                ) : undefined
+              }
+            />
           </div>
         )}
         {errorBanner && (
@@ -211,4 +233,23 @@ export function ProductCatalog({
       </div>
     </section>
   );
+}
+
+const stockNumber = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 3 });
+
+function formatLowStockTitle(alerts: readonly LowStockAlertDto[]): string {
+  const outCount = alerts.filter((item) => item.currentStock <= 0).length;
+  const lowCount = alerts.length - outCount;
+  if (outCount > 0) return `Hết ${outCount} nguyên liệu${lowCount > 0 ? ` · Sắp hết ${lowCount}` : ''}`;
+  return `Sắp hết ${lowCount} nguyên liệu — cần nhập thêm`;
+}
+
+function formatLowStockMessage(alerts: readonly LowStockAlertDto[]): string {
+  const shown = [...alerts].sort((a, b) => a.currentStock - b.currentStock).slice(0, 4).map((a) =>
+    a.currentStock <= 0
+      ? `${a.name}: đã hết`
+      : `${a.name}: còn ${stockNumber.format(a.currentStock)} ${a.unit} (ngưỡng ${stockNumber.format(a.minStock)})`,
+  );
+  const rest = alerts.length - shown.length;
+  return `${shown.join(' · ')}${rest > 0 ? ` · và ${rest} nguyên liệu khác` : ''}. Xem chi tiết ở Quản trị → Kho nguyên liệu.`;
 }

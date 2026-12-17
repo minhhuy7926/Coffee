@@ -1085,13 +1085,13 @@
 
 .dadmin-donut__qr {
   fill: none;
-  stroke: var(--color-warning-solid);
+  stroke: var(--color-primary);
   stroke-width: 16;
 }
 
 .dadmin-donut__cash {
   fill: none;
-  stroke: var(--color-primary);
+  stroke: var(--color-warning-solid);
   stroke-width: 16;
   stroke-linecap: round;
 }
@@ -1148,11 +1148,11 @@
 }
 
 .dadmin-donut__swatch--cash {
-  background-color: var(--color-primary);
+  background-color: var(--color-warning-solid);
 }
 
 .dadmin-donut__swatch--qr {
-  background-color: var(--color-warning-solid);
+  background-color: var(--color-primary);
 }
 
 .dadmin-bar {
@@ -1248,4 +1248,26 @@
   font-size: var(--font-size-sm, 13px);
   color: var(--color-text-muted, #6b6b6b);
   line-height: 1.4;
+}
+
+/* Kho nguyên liệu → Nhập tồn đầu kỳ: ô nhập trong bảng */
+.dadmin-opening-table .dadmin-opening-input {
+  width: 100%;
+  min-width: 96px;
+  min-height: var(--size-touch-min);
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border-default);
+  background-color: var(--color-bg-surface);
+  color: var(--color-text-primary);
+  font-family: var(--font-sans);
+  font-size: var(--font-size-sm);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  touch-action: manipulation;
+}
+
+.dadmin-opening-table .dadmin-opening-input:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 1px;
 }

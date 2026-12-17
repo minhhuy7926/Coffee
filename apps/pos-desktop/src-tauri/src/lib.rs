@@ -11,6 +11,7 @@ use storage::loyalty::{
     LoyaltyCustomer, LoyaltyMemberCard, LoyaltyOrderSelection, LoyaltyRuleRefresh,
     LoyaltySyncStatus,
 };
+use storage::recipe_stock::RecipeConsumptionResult;
 use storage::{
     fetch_demo_sheet_csv_bundle, list_system_printers, resolve_app_db_path, BackupEncryptionStatus,
     BackupEntrySummary, BackupHealth, BackupManifest, BootstrapAdminInput, CashShift,
@@ -2431,6 +2432,13 @@ pub struct LaunchAtStartupResponse {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct RecipeConsumptionResponse {
+    pub available: bool,
+    pub result: Option<RecipeConsumptionResult>,
+    pub error: Option<StorageError>,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct WorkspaceOpsResponse {
     pub available: bool,
     pub snapshot: Option<WorkspaceOpsSnapshot>,
@@ -2578,6 +2586,33 @@ fn get_workspace_ops_data(
         None => WorkspaceOpsResponse {
             available: false,
             snapshot: None,
+            error: state.init_error.clone(),
+        },
+    }
+}
+
+/// Trừ kho theo công thức cho các đơn đã thanh toán chưa được trừ (idempotent).
+#[tauri::command]
+fn apply_recipe_stock_consumption(
+    state: tauri::State<'_, AppStorageState>,
+    session_token: String,
+) -> RecipeConsumptionResponse {
+    match &state.manager {
+        Some(manager) => match manager.apply_recipe_stock_consumption(&session_token) {
+            Ok(result) => RecipeConsumptionResponse {
+                available: true,
+                result: Some(result),
+                error: None,
+            },
+            Err(error) => RecipeConsumptionResponse {
+                available: false,
+                result: None,
+                error: Some(error),
+            },
+        },
+        None => RecipeConsumptionResponse {
+            available: false,
+            result: None,
             error: state.init_error.clone(),
         },
     }
@@ -3824,7 +3859,9 @@ async fn login_cloud_admin(
     password: String,
 ) -> Result<LoginResult, cloud_admin_tables::CloudAdminError> {
     let manager = cloud_admin_manager(&state)?;
-    let local = sessions.login_from_cloud(&manager, &username, &password).await?;
+    let local = sessions
+        .login_from_cloud(&manager, &username, &password)
+        .await?;
     trigger_background_menu_pull(&app, &manager, "login_cloud_admin");
     trigger_background_table_pull(&app, &manager, "login_cloud_admin");
     Ok(local)
@@ -3945,7 +3982,15 @@ async fn cloud_admin_update_loyalty_customer(
     phone: String,
 ) -> Result<cloud_admin_tables::Member, cloud_admin_tables::CloudAdminError> {
     let manager = cloud_admin_manager(&state)?;
-    sessions.update_loyalty_customer(&manager, &session_token, &customer_id, &display_name, &phone).await
+    sessions
+        .update_loyalty_customer(
+            &manager,
+            &session_token,
+            &customer_id,
+            &display_name,
+            &phone,
+        )
+        .await
 }
 
 #[tauri::command]
@@ -3956,7 +4001,9 @@ async fn cloud_admin_quick_purchase(
     input: serde_json::Value,
 ) -> Result<serde_json::Value, cloud_admin_tables::CloudAdminError> {
     let manager = cloud_admin_manager(&state)?;
-    sessions.quick_purchase(&manager, &session_token, &input).await
+    sessions
+        .quick_purchase(&manager, &session_token, &input)
+        .await
 }
 
 #[tauri::command]
@@ -4121,6 +4168,7 @@ pub fn run() {
             set_launch_at_startup,
             get_workspace_ops_data,
             save_workspace_ops_data,
+            apply_recipe_stock_consumption,
             fetch_demo_sheet_tabs,
             get_demo_sheet_snapshot,
             save_demo_sheet_snapshot,

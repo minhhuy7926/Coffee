@@ -82,16 +82,28 @@ pub fn receipt_text_to_html(content: &str, paper_width_mm: i64) -> String {
     let font_mm = (usable_mm / (longest * 0.55)).min(3.4);
     let line_mm = font_mm * 1.55;
     let height_mm = (lines.len() as f64 * line_mm + margin_mm * 2.0 + 18.0).max(60.0);
-    let body = lines.iter().enumerate().map(|(index, line)| {
-        let class = if index == 0 { "brand" }
-            else if index == 1 { "subtitle" }
-            else if line.starts_with("TỔNG CỘNG:") { "total" }
-            else if line.starts_with("Ghi chú") { "note" }
-            else if line.starts_with("ĐÃ THANH TOÁN") { "paid" }
-            else if line.chars().all(|ch| ch == '-') { "divider" }
-            else { "line" };
-        format!("<div class=\"{class}\">{}</div>", html_escape(line))
-    }).collect::<String>();
+    let body = lines
+        .iter()
+        .enumerate()
+        .map(|(index, line)| {
+            let class = if index == 0 {
+                "brand"
+            } else if index == 1 {
+                "subtitle"
+            } else if line.starts_with("TỔNG CỘNG:") {
+                "total"
+            } else if line.starts_with("Ghi chú") {
+                "note"
+            } else if line.starts_with("ĐÃ THANH TOÁN") {
+                "paid"
+            } else if line.chars().all(|ch| ch == '-') {
+                "divider"
+            } else {
+                "line"
+            };
+            format!("<div class=\"{class}\">{}</div>", html_escape(line))
+        })
+        .collect::<String>();
     format!(
         "<!doctype html><html lang=\"vi\"><head><meta charset=\"utf-8\"><title>Hoá đơn</title>\
 <style>@page{{size:{width_mm}mm {height_mm:.1}mm;margin:{margin_mm}mm}}\

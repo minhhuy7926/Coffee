@@ -849,6 +849,21 @@ pub fn compute_migration_checksum(sql: &str) -> String {
     format!("{h1:016x}{h2:016x}")
 }
 
+fn migration_checksum_matches(sql: &str, stored_checksum: &str) -> bool {
+    if stored_checksum == compute_migration_checksum(sql) {
+        return true;
+    }
+
+    // Git may check out the same SQL as LF or CRLF on different machines.
+    // Accept only that byte-level difference; other migration edits still fail.
+    let lf = sql.replace("\r\n", "\n");
+    if lf != sql && stored_checksum == compute_migration_checksum(&lf) {
+        return true;
+    }
+    let crlf = lf.replace('\n', "\r\n");
+    crlf != sql && stored_checksum == compute_migration_checksum(&crlf)
+}
+
 pub fn run_migrations(conn: &mut Connection) -> Result<i64, StorageError> {
     run_migrations_with_specs(conn, MIGRATIONS)
 }
@@ -909,7 +924,7 @@ pub fn run_migrations_with_specs(
                 ))
             })?;
         let expected_checksum = compute_migration_checksum(matching_spec.sql);
-        if *stored_checksum != expected_checksum {
+        if !migration_checksum_matches(matching_spec.sql, stored_checksum) {
             return Err(StorageError::ChecksumMismatch(format!(
                 "Migration v{version} ('{name}') checksum mismatch: DB has {stored_checksum}, binary expects {expected_checksum}"
             )));

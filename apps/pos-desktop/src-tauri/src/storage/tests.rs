@@ -10,17 +10,29 @@ fn cloud_admin_opens_one_local_admin_session_with_audit() {
     let manager = StorageManager::open(StorageConfig::new(dir.path().join("cloud-admin.sqlite")))
         .expect("open database");
     assert!(manager.login_admin_from_cloud("owner").is_err());
-    manager.bootstrap_admin(BootstrapAdminInput {
-        staff_id: Some("admin123".into()),
-        display_name: "Quản trị viên".into(),
-        pin: "Local@123".into(),
-    }).expect("bootstrap");
-    let session = manager.login_admin_from_cloud("owner").expect("cloud admin session");
+    manager
+        .bootstrap_admin(BootstrapAdminInput {
+            staff_id: Some("admin123".into()),
+            display_name: "Quản trị viên".into(),
+            pin: "Local@123".into(),
+        })
+        .expect("bootstrap");
+    let session = manager
+        .login_admin_from_cloud("owner")
+        .expect("cloud admin session");
     assert_eq!(session.role, "ADMIN");
     assert_eq!(session.staff_id, "admin123");
     assert_eq!(session.display_name, "owner");
-    assert!(manager.require_role(&session.session_token, "ADMIN").is_ok());
-    assert_eq!(manager.require_role_identity(&session.session_token, "ADMIN").unwrap().display_name, "owner");
+    assert!(manager
+        .require_role(&session.session_token, "ADMIN")
+        .is_ok());
+    assert_eq!(
+        manager
+            .require_role_identity(&session.session_token, "ADMIN")
+            .unwrap()
+            .display_name,
+        "owner"
+    );
     let conn = manager.conn.lock().expect("database");
     let count: i64 = conn.query_row(
         "SELECT COUNT(*) FROM staff_auth_audit WHERE staff_id = 'admin123' AND event_type = 'LOGIN_OK' AND detail = 'CLOUD_ADMIN:owner'",
@@ -464,6 +476,7 @@ fn encrypted_backup_upload_requires_matching_server_ack_and_retries_idempotently
                 Err(error) => panic!("local upload did not arrive: {error}"),
             }
         };
+        stream.set_nonblocking(false).expect("blocking stream");
         stream
             .set_read_timeout(Some(Duration::from_secs(10)))
             .expect("read timeout");
@@ -1837,6 +1850,28 @@ fn migration_failure_rolls_back_atomically() {
         )
         .expect("check sqlite_master");
     assert_eq!(partial_table_count, 0);
+}
+
+#[test]
+fn applied_migration_accepts_lf_or_crlf_checkout() {
+    let lf = [MigrationSpec {
+        version: 1,
+        name: "line_ending_test",
+        sql: "CREATE TABLE line_ending_test (id INTEGER);\n",
+    }];
+    let crlf = [MigrationSpec {
+        version: 1,
+        name: "line_ending_test",
+        sql: "CREATE TABLE line_ending_test (id INTEGER);\r\n",
+    }];
+
+    let mut first = Connection::open_in_memory().expect("open LF db");
+    run_migrations_with_specs(&mut first, &lf).expect("apply LF migration");
+    run_migrations_with_specs(&mut first, &crlf).expect("accept CRLF checkout");
+
+    let mut second = Connection::open_in_memory().expect("open CRLF db");
+    run_migrations_with_specs(&mut second, &crlf).expect("apply CRLF migration");
+    run_migrations_with_specs(&mut second, &lf).expect("accept LF checkout");
 }
 
 #[test]
@@ -4606,6 +4641,7 @@ fn workspace_store_settings_and_ops_data_persist_in_sqlite_with_rbac() {
                 inventory: Some(serde_json::json!([{"id": "inv-1", "name": "Cà phê hạt"}])),
                 movements: Some(serde_json::json!([{"id": "mov-1", "kind": "IMPORT"}])),
                 expenses: Some(serde_json::json!([{"id": "exp-1", "amountVnd": 500000}])),
+                recipes: None,
             },
         )
         .expect("save ops");
@@ -4621,6 +4657,7 @@ fn workspace_store_settings_and_ops_data_persist_in_sqlite_with_rbac() {
             inventory: Some(serde_json::json!([])),
             movements: Some(serde_json::json!([])),
             expenses: Some(serde_json::json!([])),
+            recipes: None,
         },
     );
     assert!(matches!(
@@ -7863,4 +7900,56 @@ fn admin_can_delete_staff_safely_preserving_audit_and_blocking_self_or_open_shif
         .get_cash_shift_summary(&shift.shift_id)
         .expect("shift summary preserved");
     assert_eq!(reopened.shift.status, "SHIFT_CLOSED");
+}
+
+#[test]
+fn sample_cleanup_stale_check_ignores_saved_recipes() {
+    let dir = TempDir::new().expect("temp dir");
+    let manager =
+        StorageManager::open(StorageConfig::new(dir.path().join("live.sqlite"))).expect("open");
+    manager
+        .bootstrap_admin(BootstrapAdminInput {
+            staff_id: None,
+            display_name: "Quản lý".into(),
+            pin: "Admin@123".into(),
+        })
+        .expect("bootstrap");
+    let admin = manager
+        .login_staff(LoginInput {
+            staff_id: "admin".into(),
+            pin: "Admin@123".into(),
+        })
+        .expect("login")
+        .session_token;
+    let saved = manager
+        .save_workspace_ops_data(
+            &admin,
+            SaveWorkspaceOpsInput {
+                expected: None,
+                inventory: Some(serde_json::json!([{"id": "inv-1"}])),
+                movements: Some(serde_json::json!([])),
+                expenses: Some(serde_json::json!([])),
+                recipes: Some(serde_json::json!([{"productId": "p-1", "lines": []}])),
+            },
+        )
+        .expect("save with recipes");
+    // The cleanup sends only the three lists it reviewed, so `recipes` arrives as None.
+    let expected = WorkspaceOpsSnapshot {
+        recipes: None,
+        ..saved.clone()
+    };
+    let cleaned = manager
+        .save_workspace_ops_data(
+            &admin,
+            SaveWorkspaceOpsInput {
+                expected: Some(expected),
+                inventory: Some(serde_json::json!([])),
+                movements: None,
+                expenses: None,
+                recipes: None,
+            },
+        )
+        .expect("cleanup is not reported as stale");
+    assert_eq!(cleaned.inventory, Some(serde_json::json!([])));
+    assert_eq!(cleaned.recipes, saved.recipes, "recipes are kept");
 }

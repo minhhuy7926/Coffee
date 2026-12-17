@@ -1,6 +1,8 @@
 import { invoke } from '@tauri-apps/api/core';
 import { getActiveSessionToken } from './auth/authService';
 import { isTauriRuntime, type StorageErrorDto } from './menu';
+import type { ProductRecipe } from '../domain/inventory/recipes';
+import { RECIPE_SEED, RECIPE_SEED_INVENTORY } from './inventory/recipeSeed';
 
 /**
  * Operational Workspace Store for Inventory & Expense Tracking.
@@ -13,6 +15,7 @@ interface WorkspaceOpsSnapshotDto {
   readonly inventory: DemoInventoryItem[] | null;
   readonly movements: DemoStockMovement[] | null;
   readonly expenses: DemoExpenseRecord[] | null;
+  readonly recipes?: ProductRecipe[] | null;
 }
 
 interface WorkspaceOpsResponseDto {
@@ -24,7 +27,13 @@ interface WorkspaceOpsResponseDto {
 export interface DemoInventoryItem {
   readonly id: string;
   readonly name: string;
-  readonly category: 'Cà phê & Trà' | 'Sữa & Topping' | 'Bao bì tiêu hao';
+  readonly category:
+    | 'Cà phê & Trà'
+    | 'Sữa & Topping'
+    | 'Đường & Siro'
+    | 'Hoa quả tươi'
+    | 'Đồ ăn vặt'
+    | 'Bao bì tiêu hao';
   readonly unit: string;
   readonly currentStock: number;
   readonly minStock: number;
@@ -45,6 +54,8 @@ export interface DemoStockMovement {
   readonly totalVnd: number;
   readonly note: string;
   readonly createdAt: string;
+  /** Chỉ có ở phiếu tự trừ theo công thức: số lượt đơn đã gộp trong ngày. */
+  readonly autoOrderCount?: number;
 }
 
 export type DemoExpenseCategory =
@@ -66,132 +77,12 @@ export interface DemoExpenseRecord {
 const INVENTORY_KEY = 'brewpos.demo.inventory.v1';
 const MOVEMENTS_KEY = 'brewpos.demo.stock_movements.v1';
 const EXPENSES_KEY = 'brewpos.demo.expenses.v1';
+const RECIPES_KEY = 'brewpos.demo.recipes.v1';
 
-const DEFAULT_INVENTORY: readonly DemoInventoryItem[] = [
-  {
-    id: 'inv-coffee-bean',
-    name: 'Cà phê hạt rang mộc Arabica/Robusta',
-    category: 'Cà phê & Trà',
-    unit: 'kg',
-    currentStock: 3.5,
-    minStock: 5,
-    maxStock: 25,
-    lastUnitCostVnd: 235_000,
-    supplier: 'Rang xay Đà Lạt',
-    updatedAt: '2026-12-02',
-  },
-  {
-    id: 'inv-fresh-milk',
-    name: 'Sữa tươi thanh trùng không đường',
-    category: 'Sữa & Topping',
-    unit: 'lít',
-    currentStock: 4,
-    minStock: 10,
-    maxStock: 40,
-    lastUnitCostVnd: 34_000,
-    supplier: 'NPP Sữa tươi',
-    updatedAt: '2026-12-02',
-  },
-  {
-    id: 'inv-condensed-milk',
-    name: 'Sữa đặc có đường lon 1kg',
-    category: 'Sữa & Topping',
-    unit: 'lon',
-    currentStock: 14,
-    minStock: 8,
-    maxStock: 30,
-    lastUnitCostVnd: 58_000,
-    supplier: 'NPP Nguyên liệu pha chế',
-    updatedAt: '2026-12-01',
-  },
-  {
-    id: 'inv-matcha',
-    name: 'Bột Matcha Nhật nguyên chất',
-    category: 'Cà phê & Trà',
-    unit: 'gói',
-    currentStock: 2,
-    minStock: 4,
-    maxStock: 15,
-    lastUnitCostVnd: 340_000,
-    supplier: 'Kho trà Nhật',
-    updatedAt: '2026-12-01',
-  },
-  {
-    id: 'inv-oolong',
-    name: 'Trà Ô Long rang nguyên lá',
-    category: 'Cà phê & Trà',
-    unit: 'kg',
-    currentStock: 6,
-    minStock: 3,
-    maxStock: 12,
-    lastUnitCostVnd: 260_000,
-    supplier: 'Trà Bảo Lộc',
-    updatedAt: '2026-11-30',
-  },
-  {
-    id: 'inv-syrup',
-    name: 'Siro đường mía pha chế',
-    category: 'Sữa & Topping',
-    unit: 'chai',
-    currentStock: 9,
-    minStock: 5,
-    maxStock: 20,
-    lastUnitCostVnd: 95_000,
-    supplier: 'NPP Nguyên liệu pha chế',
-    updatedAt: '2026-11-30',
-  },
-  {
-    id: 'inv-cups',
-    name: 'Ly nhựa 500ml kèm nắp cầu',
-    category: 'Bao bì tiêu hao',
-    unit: 'lốc 50 cái',
-    currentStock: 4,
-    minStock: 10,
-    maxStock: 50,
-    lastUnitCostVnd: 42_000,
-    supplier: 'Bao bì Minh Phát',
-    updatedAt: '2026-12-02',
-  },
-  {
-    id: 'inv-straws',
-    name: 'Ống hút giấy bọc màng',
-    category: 'Bao bì tiêu hao',
-    unit: 'hộp 200 cái',
-    currentStock: 12,
-    minStock: 5,
-    maxStock: 25,
-    lastUnitCostVnd: 36_000,
-    supplier: 'Bao bì Minh Phát',
-    updatedAt: '2026-11-29',
-  },
-];
+/** Cài mới: dùng bộ nguyên liệu khớp công thức mẫu (tồn đầu = 0, chủ quán nhập tồn đầu kỳ). */
+const DEFAULT_INVENTORY: readonly DemoInventoryItem[] = RECIPE_SEED_INVENTORY;
 
-const DEFAULT_MOVEMENTS: readonly DemoStockMovement[] = [
-  {
-    id: 'mov-1',
-    itemId: 'inv-coffee-bean',
-    itemName: 'Cà phê hạt rang mộc Arabica/Robusta',
-    kind: 'IMPORT',
-    quantity: 5,
-    unit: 'kg',
-    unitCostVnd: 235_000,
-    totalVnd: 1_175_000,
-    note: 'Nhập đợt đầu tuần',
-    createdAt: '2026-12-01 08:30',
-  },
-  {
-    id: 'mov-2',
-    itemId: 'inv-fresh-milk',
-    itemName: 'Sữa tươi thanh trùng không đường',
-    kind: 'USAGE',
-    quantity: 6,
-    unit: 'lít',
-    unitCostVnd: 34_000,
-    totalVnd: 204_000,
-    note: 'Xuất pha chế ca sáng & chiều',
-    createdAt: '2026-12-02 14:10',
-  },
-];
+const DEFAULT_MOVEMENTS: readonly DemoStockMovement[] = [];
 
 const DEFAULT_EXPENSES: readonly DemoExpenseRecord[] = [
   {
@@ -273,6 +164,14 @@ export function saveDemoStockMovements(movements: readonly DemoStockMovement[]):
   safeWrite(MOVEMENTS_KEY, movements);
 }
 
+export function loadDemoRecipes(): ProductRecipe[] {
+  return safeRead(RECIPES_KEY, RECIPE_SEED);
+}
+
+export function saveDemoRecipes(recipes: readonly ProductRecipe[]): void {
+  safeWrite(RECIPES_KEY, recipes);
+}
+
 export function loadDemoExpenses(): DemoExpenseRecord[] {
   return safeRead(EXPENSES_KEY, []);
 }
@@ -326,29 +225,24 @@ export async function loadWorkspaceOpsFromSqlite(): Promise<{
   readonly inventory: DemoInventoryItem[];
   readonly movements: DemoStockMovement[];
   readonly expenses: DemoExpenseRecord[];
+  readonly recipes: ProductRecipe[];
   readonly source: 'sqlite' | 'local';
 }> {
   const localInventory = loadDemoInventory();
   const localMovements = loadDemoStockMovements();
   const localExpenses = loadDemoExpenses();
+  const localRecipes = loadDemoRecipes();
+  const local = {
+    inventory: localInventory,
+    movements: localMovements,
+    expenses: localExpenses,
+    recipes: localRecipes,
+    source: 'local' as const,
+  };
 
-  if (!isTauriRuntime()) {
-    return {
-      inventory: localInventory,
-      movements: localMovements,
-      expenses: localExpenses,
-      source: 'local',
-    };
-  }
+  if (!isTauriRuntime()) return local;
   const sessionToken = getActiveSessionToken();
-  if (!sessionToken) {
-    return {
-      inventory: localInventory,
-      movements: localMovements,
-      expenses: localExpenses,
-      source: 'local',
-    };
-  }
+  if (!sessionToken) return local;
 
   try {
     const response = await invoke<WorkspaceOpsResponseDto>('get_workspace_ops_data', {
@@ -358,16 +252,19 @@ export async function loadWorkspaceOpsFromSqlite(): Promise<{
       const hasInv = Array.isArray(response.snapshot.inventory);
       const hasMov = Array.isArray(response.snapshot.movements);
       const hasExp = Array.isArray(response.snapshot.expenses);
+      const hasRec = Array.isArray(response.snapshot.recipes);
 
       const inventory = hasInv ? response.snapshot.inventory! : localInventory;
       const movements = hasMov ? response.snapshot.movements! : localMovements;
       const expenses = hasExp ? response.snapshot.expenses! : localExpenses;
+      const recipes = hasRec ? response.snapshot.recipes! : localRecipes;
 
       saveDemoInventory(inventory);
       saveDemoStockMovements(movements);
       saveDemoExpenses(expenses);
+      saveDemoRecipes(recipes);
 
-      if (!hasInv || !hasMov || !hasExp) {
+      if (!hasInv || !hasMov || !hasExp || !hasRec) {
         // Seed initial workspace records into SQLite once so backups include them
         try {
           await invoke<WorkspaceOpsResponseDto>('save_workspace_ops_data', {
@@ -376,6 +273,7 @@ export async function loadWorkspaceOpsFromSqlite(): Promise<{
               inventory: hasInv ? null : inventory,
               movements: hasMov ? null : movements,
               expenses: hasExp ? null : expenses,
+              recipes: hasRec ? null : recipes,
             },
           });
         } catch {
@@ -383,28 +281,25 @@ export async function loadWorkspaceOpsFromSqlite(): Promise<{
         }
       }
 
-      return { inventory, movements, expenses, source: 'sqlite' };
+      return { inventory, movements, expenses, recipes, source: 'sqlite' };
     }
   } catch {
     // Fallback cleanly to local mirror
   }
 
-  return {
-    inventory: localInventory,
-    movements: localMovements,
-    expenses: localExpenses,
-    source: 'local',
-  };
+  return local;
 }
 
 export async function saveWorkspaceOpsToSqlite(input: {
   readonly inventory?: readonly DemoInventoryItem[];
   readonly movements?: readonly DemoStockMovement[];
   readonly expenses?: readonly DemoExpenseRecord[];
+  readonly recipes?: readonly ProductRecipe[];
 }): Promise<boolean> {
   if (input.inventory) saveDemoInventory(input.inventory);
   if (input.movements) saveDemoStockMovements(input.movements);
   if (input.expenses) saveDemoExpenses(input.expenses);
+  if (input.recipes) saveDemoRecipes(input.recipes);
 
   if (!isTauriRuntime()) return false;
   const sessionToken = getActiveSessionToken();
@@ -417,6 +312,7 @@ export async function saveWorkspaceOpsToSqlite(input: {
         inventory: input.inventory ?? null,
         movements: input.movements ?? null,
         expenses: input.expenses ?? null,
+        recipes: input.recipes ?? null,
       },
     });
     return response.available;

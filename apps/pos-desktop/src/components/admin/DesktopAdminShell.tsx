@@ -2,6 +2,7 @@ import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowUpRight,
+  ChefHat,
   Banknote,
   BookOpen,
   CheckCircle2,
@@ -31,6 +32,7 @@ import { sqliteBackupService, type BackupHealthDto } from '../../data/backup/bac
 import {
   loadDemoExpenses,
   loadDemoInventory,
+  loadDemoRecipes,
   loadDemoStockMovements,
   loadWorkspaceOpsFromSqlite,
   saveWorkspaceOpsToSqlite,
@@ -42,6 +44,9 @@ import { loadCatalogFromSqlite, normalizeVietnameseForSearch, photodataMenu, typ
 import { AdminExpensesPanel } from './AdminExpensesPanel';
 import { WorkspaceSamplesPanel } from './WorkspaceSamplesPanel';
 import { AdminInventoryPanel } from './AdminInventoryPanel';
+import { AdminRecipesPanel } from './AdminRecipesPanel';
+import { applyRecipeStockConsumption } from '../../data/inventory/recipeStockService';
+import type { ProductRecipe } from '../../domain/inventory/recipes';
 import { AdminLoyaltyCustomersPanel } from './AdminLoyaltyCustomersPanel';
 import { AdminLoyaltyRulesPanel } from './AdminLoyaltyRulesPanel';
 import { CloudSyncPanel } from './CloudSyncPanel';
@@ -84,6 +89,7 @@ export type DesktopAdminSection =
   | 'loyalty'
   | 'loyalty-customers'
   | 'inventory'
+  | 'recipes'
   | 'costs'
   | 'settings';
 
@@ -108,6 +114,7 @@ const NAV_ITEMS: readonly {
   { id: 'loyalty', label: 'Tích điểm', icon: Gift },
   { id: 'loyalty-customers', label: 'Khách tích điểm', icon: ContactRound },
   { id: 'inventory', label: 'Kho nguyên liệu', icon: Package },
+  { id: 'recipes', label: 'Công thức món', icon: ChefHat },
   { id: 'costs', label: 'Chi phí & Lợi nhuận', icon: Wallet },
   { id: 'settings', label: 'Cài đặt & Sao lưu', icon: Settings },
 ];
@@ -304,6 +311,7 @@ export function DesktopAdminShell({
   const [stockMovements, setStockMovements] =
     useState<DemoStockMovement[]>(loadDemoStockMovements);
   const [expenses, setExpenses] = useState<DemoExpenseRecord[]>(loadDemoExpenses);
+  const [recipes, setRecipes] = useState<ProductRecipe[]>(loadDemoRecipes);
   const [menuSearch, setMenuSearch] = useState('');
   const [activeFilter, setActiveFilter] = useState('all');
   const [menuCategoryFilter, setMenuCategoryFilter] = useState('ALL');
@@ -338,6 +346,8 @@ export function DesktopAdminShell({
     }
     setLoading(true);
     setError(null);
+    // Trừ kho theo công thức cho các đơn đã bán trước khi đọc số tồn (không trừ trùng).
+    await applyRecipeStockConsumption().catch(() => null);
     const [salesRes, shiftRes, catalogRes, backupRes, opsRes] = await Promise.allSettled([
       getSalesHistoryFromSqlite(),
       sqliteCashShiftService.getOpeningContext
@@ -358,6 +368,7 @@ export function DesktopAdminShell({
       setInventoryItems(opsRes.value.inventory);
       setStockMovements(opsRes.value.movements);
       setExpenses(opsRes.value.expenses);
+      setRecipes(opsRes.value.recipes);
     }
     setLoading(false);
   }, [isDemo]);
@@ -565,6 +576,20 @@ export function DesktopAdminShell({
                 : 'Chưa có ca tiền mặt đang mở'}
             </p>
           </div>
+          {activeShift && (
+            <Button
+              variant="secondary"
+              size="sm"
+              leadingIcon={<Banknote size={15} strokeWidth={1.75} aria-hidden="true" />}
+              onClick={() => {
+                setMobileNavOpen(false);
+                setShiftDialogOpen(true);
+              }}
+              className="dadmin-logout-btn"
+            >
+              Kết ca
+            </Button>
+          )}
           <Button
             variant="secondary"
             size="sm"
@@ -614,14 +639,16 @@ export function DesktopAdminShell({
           </div>
 
           <div className="dadmin-topbar__right">
-            <Button
-              variant="secondary"
-              size="sm"
-              leadingIcon={<Banknote size={15} strokeWidth={1.75} aria-hidden="true" />}
-              onClick={() => setShiftDialogOpen(true)}
-            >
-              {activeShift ? `Đóng ca (${activeShift.shift.shift_code || 'Đang mở'})` : 'Mở ca tiền mặt'}
-            </Button>
+            {!activeShift && (
+              <Button
+                variant="secondary"
+                size="sm"
+                leadingIcon={<Banknote size={15} strokeWidth={1.75} aria-hidden="true" />}
+                onClick={() => setShiftDialogOpen(true)}
+              >
+                Mở ca tiền mặt
+              </Button>
+            )}
             <Button
               variant="ghost"
               size="sm"
@@ -751,13 +778,12 @@ export function DesktopAdminShell({
                     <span className="dadmin-kpi-icon dadmin-kpi-icon--coffee">
                       <FileSpreadsheet size={20} strokeWidth={1.75} aria-hidden="true" />
                     </span>
-                    <Badge variant="warning">Tạm tính</Badge>
                   </div>
                   <strong className="tabular-nums">
                     {formatVnd(paymentSplit.cash)} / {formatVnd(paymentSplit.qr)}
                   </strong>
                   <span className="dadmin-kpi-card__title">Tiền mặt / Chuyển khoản QR</span>
-                  <small>Trên {recentOrders.length} đơn gần nhất · Chi phí xem mục tạm tính</small>
+                  <small>Trên {recentOrders.length} đơn gần nhất</small>
                 </button>
               </div>
 
@@ -1337,6 +1363,24 @@ export function DesktopAdminShell({
                 });
               }}
               onCreatePurchaseExpense={handleAppendPurchaseExpense}
+              recipes={recipes}
+              products={catalog?.items ?? photodataMenu.items}
+            />
+          )}
+
+          {section === 'recipes' && (
+            <AdminRecipesPanel
+              products={catalog?.items ?? photodataMenu.items}
+              items={inventoryItems}
+              recipes={recipes}
+              onChange={(nextRecipes, nextItems) => {
+                setRecipes(nextRecipes);
+                if (nextItems) setInventoryItems(nextItems);
+                void saveWorkspaceOpsToSqlite({
+                  recipes: nextRecipes,
+                  ...(nextItems ? { inventory: nextItems } : {}),
+                });
+              }}
             />
           )}
 
