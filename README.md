@@ -133,6 +133,8 @@ Chi tiết và giới hạn: [PORTFOLIO_STATUS.md](PORTFOLIO_STATUS.md).
 
 ## Chạy bản nguồn
 
+**Hướng dẫn đầy đủ:** cài máy quầy bằng bộ cài, mở lần đầu, dựng Cloud, Web Admin, app iPhone và xử lý sự cố. Xem [docs/HUONG_DAN_CAI_DAT_VA_CHAY.md](docs/HUONG_DAN_CAI_DAT_VA_CHAY.md). Dưới đây là phần tóm tắt.
+
 Cần:
 
 - Node.js 22 trở lên và npm;
