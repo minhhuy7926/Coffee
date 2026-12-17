@@ -1348,6 +1348,8 @@ export function DesktopAdminShell({
                 });
               }}
               onCreatePurchaseExpense={handleAppendPurchaseExpense}
+              recipes={recipes}
+              products={catalog?.items ?? photodataMenu.items}
             />
           )}
 
