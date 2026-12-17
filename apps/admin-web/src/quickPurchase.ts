@@ -1,3 +1,5 @@
+export const DEMO_SPREADSHEET_ID = '12MWN5RLmFE4J-ik3M2WA_aNOow_TnXSTSkQRJ9C_Zf8';
+
 export interface ParsedQuickPurchase {
   readonly itemName: string;
   readonly quantity: number;
@@ -7,7 +9,7 @@ export interface ParsedQuickPurchase {
 
 export function parseQuickPurchase(raw: string): ParsedQuickPurchase | null {
   const match =
-    /^(?:mua\s+)?(.+?)\s+(\d+(?:[.,]\d+)?)\s+([^\d\s]+)\s+(?:giá\s+)?(\d[\d.,]*)(k|nghìn|triệu|m)?(?:\s*(?:đ|vnd))?$/iu.exec(
+    /^(?:mua\s+)?(.+?)\s+(\d+(?:[.,]\d+)?)\s+([^\d\s]+)\s+(?:giá\s+)?(\d[\d.,]*)\s*(k|nghìn|triệu|m)?(?:\s*(?:đ|vnd))?$/iu.exec(
       raw.trim(),
     );
   if (!match) return null;

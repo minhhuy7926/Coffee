@@ -191,6 +191,63 @@
 @media (min-width: 1100px) {
   .ov-grid { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); }
 }
+
+.ov-quick-actions {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+
+.ov-quick-btn {
+  min-height: 58px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: var(--space-2) var(--space-1);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-surface);
+  color: var(--color-text-primary);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
+  text-align: center;
+  line-height: var(--line-height-snug);
+  transition: background-color var(--duration-fast) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard), transform var(--duration-fast) var(--ease-standard);
+}
+
+.ov-quick-btn svg {
+  color: var(--color-brand-accent);
+  flex-shrink: 0;
+}
+
+.ov-quick-btn:hover {
+  border-color: var(--color-primary-border);
+  background: var(--color-bg-hover);
+}
+
+.ov-quick-btn:active {
+  background: var(--color-bg-active);
+  transform: scale(0.985);
+}
+
+.ov-quick-btn:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 2px;
+}
+
+@media (max-width: 480px) {
+  .ov-quick-actions {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ov-quick-btn {
+    transition-duration: 0ms;
+  }
+}
 @media (max-width: 767px) {
   .ov { --pad: var(--space-4); --gap: var(--space-3); }
   .ov-toolbar .admin-menu-tabs { flex: 1; }

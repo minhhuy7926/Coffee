@@ -61,7 +61,13 @@ function ruleSummary(rule: LoyaltyRule | LoyaltyRuleInput): string {
   return `1 điểm cho mỗi ${vnd(rule.earn_unit_vnd)} · 1 điểm = ${vnd(rule.point_value_vnd)} · đổi từ ${points(rule.min_redeem_points)} điểm · tối đa ${rule.max_redeem_percent}% hóa đơn · hết hạn sau ${rule.expiry_months} tháng`;
 }
 
-export function CustomersPanel({ demoMode = false }: { demoMode?: boolean }) {
+export function CustomersPanel({
+  demoMode = false,
+  autoFocusSearch = false,
+}: {
+  demoMode?: boolean;
+  autoFocusSearch?: boolean;
+}) {
   const [rule, setRule] = useState<LoyaltyRule | null>(null);
   const [rulesLoaded, setRulesLoaded] = useState(demoMode);
   const [query, setQuery] = useState('');
@@ -69,6 +75,13 @@ export function CustomersPanel({ demoMode = false }: { demoMode?: boolean }) {
   const [loading, setLoading] = useState(!demoMode);
   const [error, setError] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!autoFocusSearch || demoMode) return;
+    const timer = window.setTimeout(() => searchInputRef.current?.focus(), 60);
+    return () => window.clearTimeout(timer);
+  }, [autoFocusSearch, demoMode]);
 
   const search = useCallback(
     async (text: string) => {
@@ -124,6 +137,7 @@ export function CustomersPanel({ demoMode = false }: { demoMode?: boolean }) {
             Tìm theo số điện thoại hoặc tên
           </label>
           <input
+            ref={searchInputRef}
             id="loyalty-search-input"
             type="search"
             name="loyalty_search"

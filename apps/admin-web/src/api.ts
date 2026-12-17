@@ -1,3 +1,4 @@
+import { Capacitor } from '@capacitor/core';
 import { adminFetch } from './adminTransport';
 export interface AdminConfig {
   readonly mode: string;
@@ -396,18 +397,51 @@ function notifySessionExpired(message: string): void {
   }
 }
 
+function isNativeRuntime(): boolean {
+  try {
+    return Capacitor.isNativePlatform();
+  } catch {
+    return false;
+  }
+}
+
 export function readSessionToken(): string | null {
-  try { return sessionStorage.getItem(SESSION_KEY); }
-  catch { return null; }
+  try {
+    const token = sessionStorage.getItem(SESSION_KEY);
+    if (token) return token;
+    if (isNativeRuntime() && typeof localStorage !== 'undefined') {
+      const mirrored = localStorage.getItem(SESSION_KEY);
+      if (mirrored) {
+        sessionStorage.setItem(SESSION_KEY, mirrored);
+        return mirrored;
+      }
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 export function clearSessionToken(): void {
-  try { sessionStorage.removeItem(SESSION_KEY); }
-  catch { /* Storage can be unavailable in private browser modes. */ }
+  try {
+    sessionStorage.removeItem(SESSION_KEY);
+    if (isNativeRuntime() && typeof localStorage !== 'undefined') {
+      localStorage.removeItem(SESSION_KEY);
+    }
+  } catch {
+    /* Storage can be unavailable in private browser modes. */
+  }
 }
 
 export function saveSessionToken(token: string): void {
   sessionStorage.setItem(SESSION_KEY, token);
+  if (isNativeRuntime() && typeof localStorage !== 'undefined') {
+    try {
+      localStorage.setItem(SESSION_KEY, token);
+    } catch {
+      /* Ignore storage quota issues on native WebView. */
+    }
+  }
 }
 
 export async function verifyAdminToken(token: string): Promise<AdminConfig> {
@@ -1027,24 +1061,62 @@ export async function updateLoyaltyCustomer(
   return payload.customer;
 }
 
+export class QuickPurchaseError extends Error {
+  readonly uncertain: boolean;
+  readonly code: string | null;
+
+  constructor(message: string, options: { uncertain?: boolean; code?: string | null } = {}) {
+    super(message);
+    this.name = 'QuickPurchaseError';
+    this.uncertain = Boolean(options.uncertain);
+    this.code = options.code ?? null;
+  }
+}
+
 export async function submitQuickPurchase(input: QuickPurchaseRequest): Promise<QuickPurchaseResponse> {
-  const response = await adminResponse(
-    await adminFetch('/api/v1/admin/costs/quick-purchase', {
+  let raw: Response;
+  try {
+    raw = await adminFetch('/api/v1/admin/costs/quick-purchase', {
       method: 'POST',
       headers: { ...adminHeaders(), 'content-type': 'application/json' },
       cache: 'no-store',
       credentials: 'omit',
       body: JSON.stringify(input),
-    }),
-  );
+    });
+  } catch (failure) {
+    if (failure instanceof Error && failure.message.startsWith('Phiên quản trị đã hết')) {
+      throw failure;
+    }
+    throw new QuickPurchaseError(
+      'Mất kết nối khi gửi khoản mua. Hãy kiểm tra Sheet trước khi thử lại để tránh ghi trùng.',
+      { uncertain: true, code: 'NETWORK_ERROR' },
+    );
+  }
+  const response = await adminResponse(raw);
   const payload = (await response.json().catch(() => ({}))) as Partial<QuickPurchaseResponse> & {
     error?: { code?: string; message?: string };
   };
   if (!response.ok) {
-    throw new Error(payload.error?.message || 'Không ghi được khoản mua vào Google Sheet.');
+    const code = typeof payload.error?.code === 'string' ? payload.error.code : null;
+    const message =
+      typeof payload.error?.message === 'string' && payload.error.message.trim()
+        ? payload.error.message.trim()
+        : null;
+    const uncertain =
+      code === 'SHEET_WRITE_FAILED' || response.status === 502 || response.status === 504;
+    throw new QuickPurchaseError(
+      message ||
+        (uncertain
+          ? 'Chưa rõ Google Sheet đã nhận hay chưa. Hãy kiểm tra Sheet trước khi thử lại.'
+          : 'Không ghi được khoản mua vào Google Sheet.'),
+      { uncertain, code },
+    );
   }
   if ((payload.status !== 'saved' && payload.status !== 'duplicate') || !payload.tab) {
-    throw new Error('Phản hồi ghi Google Sheet không hợp lệ.');
+    throw new QuickPurchaseError('Phản hồi ghi Google Sheet không hợp lệ.', {
+      uncertain: true,
+      code: 'INVALID_RESPONSE',
+    });
   }
   return {
     status: payload.status,

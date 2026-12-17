@@ -35,6 +35,7 @@ import {
 } from './api';
 import { BottomSheet } from './components/BottomSheet';
 import { BrewPosLogo } from './components/BrewPosLogo';
+import { QuickPurchaseSheet } from './components/QuickPurchaseSheet';
 import { CostsAndProfitPanel } from './CostsAndProfitPanel';
 import { GuidePanel } from './GuidePanel';
 import { IngredientsPanel } from './IngredientsPanel';
@@ -915,9 +916,13 @@ export function AdminApp() {
   const [section, selectSection] = useState<Section>(demoInitial ?? 'overview');
   const [orderRange, setOrderRange] = useState<Range>();
   const [shiftsInitialTab, setShiftsInitialTab] = useState<'review' | 'all' | 'timekeeping'>('all');
+  const [quickPurchaseOpen, setQuickPurchaseOpen] = useState(false);
+  const [costsRefreshNonce, setCostsRefreshNonce] = useState(0);
+  const [focusCustomerSearch, setFocusCustomerSearch] = useState(false);
   function setSection(next: Section, range?: Range) {
     setOrderRange(range);
     if (next === 'shifts') setShiftsInitialTab('all');
+    setFocusCustomerSearch(false);
     selectSection(next);
   }
   const [moreSheetOpen, setMoreSheetOpen] = useState(false);
@@ -1025,9 +1030,9 @@ export function AdminApp() {
   const showFirstTimeCloudSetup = !isDemoMode && signedInWithAccessCode && !configuredCloudUsername;
   const isMoreSectionActive =
     moreSheetOpen ||
+    section === 'orders' ||
     section === 'customers' ||
-    section === 'costs' ||
-    section === 'inventory' ||
+    section === 'menu' ||
     section === 'sync' ||
     section === 'guide';
 
@@ -1087,6 +1092,14 @@ export function AdminApp() {
             <BrewPosLogo size={28} className="admin-topbar-logo" />
             <span className="admin-topbar-title">{activeNav.label}</span>
           </div>
+          <button
+            type="button"
+            className="admin-topbar-help"
+            aria-label="Hướng dẫn sử dụng"
+            onClick={() => setSection('guide')}
+          >
+            <HelpCircle size={20} strokeWidth={1.75} aria-hidden="true" />
+          </button>
           <span className="admin-session-indicator">
             <CheckCircle2 size={16} strokeWidth={1.75} aria-hidden="true" />
             {isDemoMode ? 'Dữ liệu mẫu' : 'Đã xác thực'}
@@ -1137,6 +1150,11 @@ export function AdminApp() {
                 setShiftsInitialTab('review');
                 selectSection('shifts');
               }}
+              onQuickPurchase={() => setQuickPurchaseOpen(true)}
+              onFindCustomer={() => {
+                setSection('customers');
+                setFocusCustomerSearch(true);
+              }}
               demoMode={isDemoMode}
             />
           )}
@@ -1145,8 +1163,10 @@ export function AdminApp() {
             <ShiftsAndStaffPanel initialTab={shiftsInitialTab} demoMode={isDemoMode} />
           )}
           {section === 'menu' && <MenuManager demoMode={isDemoMode} />}
-          {section === 'customers' && <CustomersPanel demoMode={isDemoMode} />}
-          {section === 'costs' && <CostsAndProfitPanel demoMode={isDemoMode} />}
+          {section === 'customers' && (
+            <CustomersPanel demoMode={isDemoMode} autoFocusSearch={focusCustomerSearch} />
+          )}
+          {section === 'costs' && <CostsAndProfitPanel key={costsRefreshNonce} demoMode={isDemoMode} />}
           {section === 'inventory' && <IngredientsPanel demoMode={isDemoMode} />}
           {section === 'sync' && <RevenueDashboard mode="sync" demoMode={isDemoMode} />}
           {section === 'guide' && <GuidePanel />}
@@ -1156,9 +1176,9 @@ export function AdminApp() {
       <nav className="admin-mobile-tabbar" role="tablist" aria-label="Điều hướng nhanh">
         {([
           { id: 'overview', label: 'Tổng quan', icon: BarChart3 },
-          { id: 'orders', label: 'Đơn hàng', icon: ReceiptText },
           { id: 'shifts', label: 'Ca làm', icon: Clock },
-          { id: 'menu', label: 'Thực đơn', icon: BookOpen },
+          { id: 'costs', label: 'Chi phí', icon: Wallet },
+          { id: 'inventory', label: 'Kho', icon: Package },
         ] as const).map(({ id, label, icon: Icon }) => {
           const isSelected = !moreSheetOpen && section === id;
           return (
@@ -1199,9 +1219,9 @@ export function AdminApp() {
         <div className="admin-account-sheet">
           <div className="admin-account-sheet__grid">
             {([
+              { id: 'orders', label: 'Đơn hàng', icon: ReceiptText },
               { id: 'customers', label: 'Khách hàng', icon: Star },
-              { id: 'costs', label: 'Chi phí & Báo cáo', icon: Wallet },
-              { id: 'inventory', label: 'Kho nguyên liệu', icon: Package },
+              { id: 'menu', label: 'Thực đơn', icon: BookOpen },
               { id: 'sync', label: 'Đồng bộ', icon: RefreshCw },
               { id: 'guide', label: 'Hướng dẫn', icon: HelpCircle },
             ] as const).map(({ id, label, icon: Icon }) => (
@@ -1275,6 +1295,13 @@ export function AdminApp() {
         demoMode={isDemoMode}
         onClose={() => setPasswordChangeOpen(false)}
         onRequireRelogin={logout}
+      />
+
+      <QuickPurchaseSheet
+        open={quickPurchaseOpen}
+        demoMode={isDemoMode}
+        onClose={() => setQuickPurchaseOpen(false)}
+        onSaved={() => setCostsRefreshNonce((n) => n + 1)}
       />
     </div>
   );

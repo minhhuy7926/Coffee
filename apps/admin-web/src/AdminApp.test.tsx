@@ -116,21 +116,24 @@ describe('BP21 Admin API session', () => {
     expect(await screen.findByRole('heading', { name: 'Tổng quan' })).toBeVisible();
 
     const tabs = screen.getAllByRole('tab');
-    expect(tabs.map((tab) => tab.textContent)).toEqual(['Tổng quan', 'Đơn hàng', 'Ca làm', 'Thực đơn', 'Thêm']);
+    expect(tabs.map((tab) => tab.textContent)).toEqual(['Tổng quan', 'Ca làm', 'Chi phí', 'Kho', 'Thêm']);
 
-    const menuTab = screen.getByRole('tab', { name: 'Thực đơn' });
-    fireEvent.click(menuTab);
-    expect(await screen.findByRole('heading', { name: 'Danh sách món' })).toBeVisible();
-    expect(menuTab).toHaveAttribute('aria-selected', 'true');
+    const inventoryTab = screen.getByRole('tab', { name: 'Kho' });
+    fireEvent.click(inventoryTab);
+    expect(await screen.findByRole('heading', { name: /Danh sách tồn kho/ })).toBeVisible();
+    expect(inventoryTab).toHaveAttribute('aria-selected', 'true');
 
     const moreTab = screen.getByRole('tab', { name: 'Thêm' });
     fireEvent.click(moreTab);
     const sheet = await screen.findByRole('dialog', { name: 'Thêm & Tài khoản' });
     expect(sheet).toBeVisible();
+    expect(sheet).toHaveTextContent('Đơn hàng');
     expect(sheet).toHaveTextContent('Khách hàng');
-    expect(sheet).toHaveTextContent('Chi phí & Báo cáo');
+    expect(sheet).toHaveTextContent('Thực đơn');
     expect(sheet).toHaveTextContent('Đồng bộ');
+    expect(sheet).toHaveTextContent('Hướng dẫn');
     expect(sheet).not.toHaveTextContent('Quản lý bàn');
+    expect(sheet).not.toHaveTextContent('Chi phí');
 
     fireEvent.click(screen.getAllByRole('button', { name: 'Đăng xuất' }).at(-1)!);
     expect(await screen.findByLabelText('Tên đăng nhập Admin')).toBeVisible();
