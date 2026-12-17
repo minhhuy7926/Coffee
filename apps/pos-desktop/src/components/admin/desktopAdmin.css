@@ -1085,13 +1085,13 @@
 
 .dadmin-donut__qr {
   fill: none;
-  stroke: var(--color-warning-solid);
+  stroke: var(--color-primary);
   stroke-width: 16;
 }
 
 .dadmin-donut__cash {
   fill: none;
-  stroke: var(--color-primary);
+  stroke: var(--color-warning-solid);
   stroke-width: 16;
   stroke-linecap: round;
 }
@@ -1148,11 +1148,11 @@
 }
 
 .dadmin-donut__swatch--cash {
-  background-color: var(--color-primary);
+  background-color: var(--color-warning-solid);
 }
 
 .dadmin-donut__swatch--qr {
-  background-color: var(--color-warning-solid);
+  background-color: var(--color-primary);
 }
 
 .dadmin-bar {

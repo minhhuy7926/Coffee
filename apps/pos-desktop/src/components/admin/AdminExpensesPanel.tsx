@@ -234,7 +234,6 @@ export function AdminExpensesPanel({
       <div className="dadmin-hero">
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           <h1>Chi phí & Lợi nhuận</h1>
-          <Badge variant="warning">Tạm tính</Badge>
         </div>
         <div className="dadmin-inline-actions">
           <Button
@@ -369,13 +368,8 @@ export function AdminExpensesPanel({
           </small>
         </div>
         <div className="dadmin-kpi-card">
-          <div className="dadmin-kpi-card__top">
-            <Badge variant={activeTotals.provisionalProfit >= 0 ? 'success' : 'warning'}>
-              Tạm tính
-            </Badge>
-          </div>
           <strong className="tabular-nums">{formatVnd(activeTotals.provisionalProfit)}</strong>
-          <span className="dadmin-kpi-card__title">Lợi nhuận tạm tính</span>
+          <span className="dadmin-kpi-card__title">Thu trừ chi phí đã ghi</span>
           <small>{costSource === 'CSV' && sheetSnapshot ? 'Tệp CSV' : 'Sổ trên máy'}</small>
         </div>
       </div>
