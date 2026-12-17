@@ -1,7 +1,7 @@
 import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
-  appId: 'vn.brewpos.admin',
+  appId: 'com.gianghuy.brewpos.admin',
   appName: 'BrewPOS Admin',
   webDir: 'dist',
   ios: {

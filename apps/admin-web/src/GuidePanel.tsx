@@ -24,13 +24,13 @@ export function GuidePanel() {
     },
     {
       icon: Package,
-      title: '5. Kho nguyên liệu & cảnh báo dưới 20%',
-      body: 'Vào Kho nguyên liệu để thêm mặt hàng, Nhập kho hoặc Xuất dùng. Nhãn “Sắp hết” chỉ hiện khi lượng tồn còn lại dưới 20% mức tối đa (đúng 20% không cảnh báo). Phiếu nhập kho có đơn giá sẽ ghi lên Sheet demochitieu trước khi cộng tồn kho.',
+      title: '5. Kho nguyên liệu, công thức & cảnh báo dưới 20%',
+      body: 'Vào Kho để nhập/xuất tồn kho, xem nguyên liệu dưới 20% mức tối đa và cấu hình định lượng từng món trong mục Công thức. Nhập kho có đơn giá sẽ ghi lên Sheet demochitieu trước khi cộng tồn.',
     },
     {
       icon: RefreshCw,
-      title: '6. Đồng bộ đa nền tảng Windows ↔ Cloud ↔ iPhone',
-      body: 'Máy quầy Windows ghi giao dịch vào SQLite cục bộ trước rồi đồng bộ lên Cloud theo hàng đợi chống trùng để không mất dữ liệu khi rớt mạng. Web và iPhone đọc/ghi trực tiếp cùng dữ liệu qua Worker và D1.',
+      title: '6. Thông báo & đồng bộ Windows ↔ Cloud ↔ iPhone',
+      body: 'Bấm biểu tượng chuông để bật thông báo iPhone khi có ca cần duyệt hoặc nguyên liệu sắp hết. POS Windows đồng bộ qua SQLite lên Cloudflare D1 để Web và iPhone xem chung theo thời gian thực.',
     },
   ] as const;
 

@@ -1,3 +1,9 @@
+import {
+  isApnsConfigured,
+  schedulePushWork,
+  sendApnsAlertToAdminDevices,
+  type PushNotificationEnv,
+} from "./pushNotifications";
 import { writeQuickPurchaseToSheet, type SheetsImporterEnv } from "./sheetsImporter";
 
 function reply(body: unknown, status = 200): Response {
@@ -93,7 +99,13 @@ export async function getAdminInventoryStock(db: D1Database): Promise<Response> 
   });
 }
 
-export async function createAdminInventoryStockItem(request: Request, db: D1Database): Promise<Response> {
+export async function createAdminInventoryStockItem(
+  request: Request,
+  db: D1Database,
+  env?: PushNotificationEnv,
+  ctx?: ExecutionContext,
+  fetcher?: typeof fetch,
+): Promise<Response> {
   let body: Record<string, unknown>;
   try {
     const raw = await request.text();
@@ -172,16 +184,35 @@ export async function createAdminInventoryStockItem(request: Request, db: D1Data
     .bind(itemId)
     .first<StockItemRow>();
 
+  if (created && isLowStockItem(created.current_stock, created.max_stock) && env && isApnsConfigured(env)) {
+    schedulePushWork(ctx, () =>
+      sendApnsAlertToAdminDevices(
+        db,
+        env,
+        {
+          title: "Nguyên liệu sắp hết",
+          body: `${created.name} còn ${created.current_stock} ${created.unit} (${stockPercent(created.current_stock, created.max_stock)}%)`,
+          collapseId: `stock-${created.item_id}`,
+          kind: "low_stock",
+          target: "inventory",
+          entityId: created.item_id,
+        },
+        fetcher,
+      ),
+    );
+  }
+
   return reply({ item: created ? presentItem(created) : null }, 201);
 }
 
 export async function recordAdminInventoryMovement(
   request: Request,
   db: D1Database,
-  env: SheetsImporterEnv,
+  env: SheetsImporterEnv & PushNotificationEnv,
   principalId: string,
   itemId: string,
   fetcher?: typeof fetch,
+  ctx?: ExecutionContext,
 ): Promise<Response> {
   let body: Record<string, unknown>;
   try {
@@ -293,6 +324,7 @@ export async function recordAdminInventoryMovement(
     sheetRange = sheetOutcome.range;
   }
 
+  const wasLow = isLowStockItem(item.current_stock, item.max_stock);
   const delta = kind === "IMPORT" ? quantity : -quantity;
   const nextStock = Math.max(0, Math.round((item.current_stock + delta) * 1000) / 1000);
   const nextCost = kind === "IMPORT" ? effectiveUnitCost : item.last_unit_cost_vnd;
@@ -330,6 +362,25 @@ export async function recordAdminInventoryMovement(
         now,
       ),
   ]);
+
+  const isNowLow = isLowStockItem(nextStock, item.max_stock);
+  if (!wasLow && isNowLow && isApnsConfigured(env)) {
+    schedulePushWork(ctx, () =>
+      sendApnsAlertToAdminDevices(
+        db,
+        env,
+        {
+          title: "Nguyên liệu sắp hết",
+          body: `${item.name} còn ${nextStock} ${item.unit} (${stockPercent(nextStock, item.max_stock)}%)`,
+          collapseId: `stock-${itemId}`,
+          kind: "low_stock",
+          target: "inventory",
+          entityId: itemId,
+        },
+        fetcher,
+      ),
+    );
+  }
 
   const [updatedItem, movement] = await Promise.all([
     db

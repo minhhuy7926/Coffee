@@ -7975,3 +7975,167 @@ fn sample_cleanup_stale_check_ignores_saved_recipes() {
     assert_eq!(cleaned.inventory, Some(serde_json::json!([])));
     assert_eq!(cleaned.recipes, saved.recipes, "recipes are kept");
 }
+
+#[test]
+fn push_workspace_inventory_and_recipes_dedups_and_syncs_changes() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::{Arc, Mutex};
+
+    let dir = TempDir::new().expect("temp dir");
+    let manager =
+        StorageManager::open(StorageConfig::new(dir.path().join("inv-sync.sqlite"))).expect("open");
+    manager
+        .bootstrap_admin(BootstrapAdminInput {
+            staff_id: Some("admin01".into()),
+            display_name: "Quản trị".into(),
+            pin: "Admin@123".into(),
+        })
+        .expect("bootstrap");
+    let admin = manager
+        .login_staff(LoginInput {
+            staff_id: "admin01".into(),
+            pin: "Admin@123".into(),
+        })
+        .expect("login")
+        .session_token;
+
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let captured: Arc<Mutex<Vec<(String, String)>>> = Arc::new(Mutex::new(Vec::new()));
+    let captured_ref = Arc::clone(&captured);
+
+    let handle = std::thread::spawn(move || {
+        for _ in 0..3 {
+            let (mut stream, _) = listener.accept().expect("accept");
+            let mut buf = Vec::new();
+            let mut tmp = [0u8; 4096];
+            let header_end;
+            loop {
+                let n = stream.read(&mut tmp).expect("read");
+                if n == 0 {
+                    header_end = buf.len();
+                    break;
+                }
+                buf.extend_from_slice(&tmp[..n]);
+                if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                    header_end = pos + 4;
+                    break;
+                }
+            }
+            let headers = String::from_utf8_lossy(&buf[..header_end]).to_string();
+            let content_len: usize = headers
+                .lines()
+                .find_map(|line| {
+                    let (k, v) = line.split_once(':')?;
+                    if k.trim().eq_ignore_ascii_case("content-length") {
+                        v.trim().parse().ok()
+                    } else {
+                        None
+                    }
+                })
+                .unwrap_or(0);
+            while buf.len() - header_end < content_len {
+                let n = stream.read(&mut tmp).expect("read body");
+                if n == 0 {
+                    break;
+                }
+                buf.extend_from_slice(&tmp[..n]);
+            }
+            let body = String::from_utf8_lossy(&buf[header_end..header_end + content_len]).to_string();
+            let req_line = headers.lines().next().unwrap_or_default().to_string();
+            captured_ref.lock().unwrap().push((req_line, body));
+
+            let resp = r#"{"status":"synced"}"#;
+            let reply = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{resp}",
+                resp.len()
+            );
+            stream.write_all(reply.as_bytes()).expect("write");
+            stream.flush().expect("flush");
+        }
+    });
+
+    let base_url = format!("http://{addr}");
+    let token = "TEST_SYNC_TOKEN_0123456789abcdefghijklmnopq";
+
+    // No workspace inventory/recipes saved yet -> 0 HTTP requests
+    let empty_pushed = tauri::async_runtime::block_on(
+        manager.push_workspace_inventory_and_recipes(&base_url, token, false),
+    )
+    .expect("empty push");
+    assert!(!empty_pushed);
+    assert_eq!(captured.lock().unwrap().len(), 0);
+
+    // Save inventory + recipes -> 1st sync pushes
+    manager
+        .save_workspace_ops_data(
+            &admin,
+            SaveWorkspaceOpsInput {
+                expected: None,
+                inventory: Some(serde_json::json!([
+                    {"id":"ing-cf","name":"Cà phê","category":"Cà phê & Trà","unit":"kg","currentStock":4.5,"maxStock":10,"lastUnitCostVnd":230000,"supplier":""}
+                ])),
+                movements: None,
+                expenses: None,
+                recipes: Some(serde_json::json!([
+                    {"productId":"coffee_01","lines":[{"itemId":"ing-cf","quantity":20}]}
+                ])),
+            },
+        )
+        .expect("save workspace");
+
+    let first = tauri::async_runtime::block_on(
+        manager.push_workspace_inventory_and_recipes(&base_url, token, false),
+    )
+    .expect("first push");
+    assert!(first);
+    assert_eq!(captured.lock().unwrap().len(), 1);
+
+    // Unchanged snapshot -> deduped (0 extra requests)
+    let deduped = tauri::async_runtime::block_on(
+        manager.push_workspace_inventory_and_recipes(&base_url, token, false),
+    )
+    .expect("dedup push");
+    assert!(!deduped);
+    assert_eq!(captured.lock().unwrap().len(), 1);
+
+    // Modify stock -> pushes 2nd request
+    manager
+        .save_workspace_ops_data(
+            &admin,
+            SaveWorkspaceOpsInput {
+                expected: None,
+                inventory: Some(serde_json::json!([
+                    {"id":"ing-cf","name":"Cà phê","category":"Cà phê & Trà","unit":"kg","currentStock":1.5,"maxStock":10,"lastUnitCostVnd":230000,"supplier":""}
+                ])),
+                movements: None,
+                expenses: None,
+                recipes: None,
+            },
+        )
+        .expect("update stock");
+
+    let second = tauri::async_runtime::block_on(
+        manager.push_workspace_inventory_and_recipes(&base_url, token, false),
+    )
+    .expect("second push");
+    assert!(second);
+
+    // force = true pushes even when snapshot hash matches
+    let forced = tauri::async_runtime::block_on(
+        manager.push_workspace_inventory_and_recipes(&base_url, token, true),
+    )
+    .expect("forced push");
+    assert!(forced);
+    handle.join().expect("server thread");
+
+    let calls = captured.lock().unwrap();
+    assert_eq!(calls.len(), 3);
+    assert!(calls[0].0.starts_with("POST /api/v1/devices/self/inventory "));
+    let p1: serde_json::Value = serde_json::from_str(&calls[0].1).expect("p1");
+    let p2: serde_json::Value = serde_json::from_str(&calls[1].1).expect("p2");
+    assert_eq!(p1["inventory"][0]["currentStock"], 4.5);
+    assert_eq!(p1["recipes"][0]["productId"], "coffee_01");
+    assert_eq!(p2["inventory"][0]["currentStock"], 1.5);
+}

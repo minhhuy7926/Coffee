@@ -1,4 +1,10 @@
 import type { Principal } from "./auth";
+import {
+  isApnsConfigured,
+  schedulePushWork,
+  sendApnsAlertToAdminDevices,
+  type PushNotificationEnv,
+} from "./pushNotifications";
 import { getSyncSummary } from "./revenue";
 
 function reply(body: unknown, status = 200): Response {
@@ -126,6 +132,9 @@ export async function upsertDeviceShiftSummary(
   request: Request,
   db: D1Database,
   deviceId: string,
+  env?: PushNotificationEnv,
+  ctx?: ExecutionContext,
+  fetcher?: typeof fetch,
 ): Promise<Response> {
   let raw: string;
   try {
@@ -186,6 +195,16 @@ export async function upsertDeviceShiftSummary(
     return reply(validatedHandovers.body, validatedHandovers.status);
   }
   const handoversJson = validatedHandovers.json;
+  const prevShift = await db
+    .prepare(
+      `SELECT s.needs_admin_review, r.decision
+         FROM shift_summaries AS s
+         LEFT JOIN shift_admin_reviews AS r ON r.shift_id = s.shift_id
+        WHERE s.shift_id = ?1`,
+    )
+    .bind(shiftId)
+    .first<{ needs_admin_review: number; decision: string | null }>()
+    .catch(() => null);
 
   const runResult = await db
     .prepare(
@@ -261,6 +280,46 @@ export async function upsertDeviceShiftSummary(
     }
   }
   const ignoredStaleOpen = status === "SHIFT_OPEN" && Number(runResult.meta?.changes ?? 0) === 0;
+  if (
+    Number(runResult.meta?.changes ?? 0) > 0 &&
+    Boolean(body.needs_admin_review) &&
+    prevShift?.needs_admin_review !== 1 &&
+    prevShift?.decision !== "APPROVED" &&
+    env &&
+    isApnsConfigured(env)
+  ) {
+    const closingVar = intOrNull(body.closing_variance_vnd);
+    const openingVar = intOr(body.opening_variance_vnd, 0);
+    const variance = closingVar !== null && closingVar !== 0 ? closingVar : openingVar;
+    const formattedMoney = new Intl.NumberFormat("vi-VN").format(Math.abs(variance));
+    const varianceLabel =
+      variance < 0
+        ? `Thiếu ${formattedMoney} ₫`
+        : variance > 0
+          ? `Dư ${formattedMoney} ₫`
+          : "Cần đối chiếu";
+    const shiftCode = strOrEmpty(body.shift_code) || shiftId.slice(0, 8);
+    const staffName =
+      strOrNull(body.closed_by_name_snapshot) ||
+      strOrNull(body.current_staff_name_snapshot) ||
+      strOrNull(body.opened_by_name_snapshot) ||
+      "Nhân viên";
+    schedulePushWork(ctx, () =>
+      sendApnsAlertToAdminDevices(
+        db,
+        env,
+        {
+          title: "Có ca cần duyệt",
+          body: `${shiftCode} · ${varianceLabel} (${staffName})`,
+          collapseId: `shift-${shiftId}`,
+          kind: "shift_review",
+          target: "shifts",
+          entityId: shiftId,
+        },
+        fetcher,
+      ),
+    );
+  }
   return reply({
     status: "recorded",
     shift_id: shiftId,

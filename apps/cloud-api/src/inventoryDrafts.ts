@@ -111,10 +111,6 @@ export async function saveRecipeDraft(request: Request, db: D1Database, productI
       AND ingredient_id IN (${parsed.map(() => '?').join(',')})`)
       .bind(...parsed.map((line) => line.ingredient_id)).all<{ ingredient_id: string; unit: string }>();
     if (known.results.length !== parsed.length) return reply({ error: 'INGREDIENT_INACTIVE_OR_MISSING' }, 400);
-    const units = new Map(known.results.map((item) => [item.ingredient_id, item.unit]));
-    if (parsed.some((line) => units.get(line.ingredient_id) === 'cai' && line.quantity_milli % 1000 !== 0)) {
-      return reply({ error: 'PIECE_QUANTITY_MUST_BE_WHOLE' }, 400);
-    }
   }
   const now = Math.floor(Date.now() / 1000);
   const statements = [db.prepare('DELETE FROM inventory_recipe_drafts WHERE product_id = ?1 AND variant_id = ?2')

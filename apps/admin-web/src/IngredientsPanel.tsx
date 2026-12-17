@@ -16,6 +16,7 @@ import {
   type AdminInventoryStockMovement,
 } from './api';
 import { BottomSheet } from './components/BottomSheet';
+import { RecipesSection } from './components/RecipesSection';
 import { SYNTHETIC_INVENTORY_STOCK } from './demoFixtures';
 import { isLowStock, stockPercent } from './inventoryStock';
 
@@ -36,7 +37,13 @@ const MOVEMENT_LABEL: Record<AdminInventoryStockMovement['kind'], string> = {
   WASTE: 'Hao hụt',
 };
 
-export function IngredientsPanel({ demoMode = false }: { demoMode?: boolean }) {
+export function IngredientsPanel({
+  demoMode = false,
+  initialOnlyLow = false,
+}: {
+  demoMode?: boolean;
+  initialOnlyLow?: boolean;
+}) {
   const [items, setItems] = useState<readonly AdminInventoryStockItem[]>(
     demoMode ? SYNTHETIC_INVENTORY_STOCK.items : [],
   );
@@ -48,7 +55,13 @@ export function IngredientsPanel({ demoMode = false }: { demoMode?: boolean }) {
   const [notice, setNotice] = useState('');
 
   const [search, setSearch] = useState('');
-  const [onlyLow, setOnlyLow] = useState(false);
+  const [viewMode, setViewMode] = useState<'all' | 'low' | 'recipes'>(
+    initialOnlyLow ? 'low' : 'all',
+  );
+
+  useEffect(() => {
+    setViewMode(initialOnlyLow ? 'low' : 'all');
+  }, [initialOnlyLow]);
 
   const [addingOpen, setAddingOpen] = useState(false);
   const [newName, setNewName] = useState('');
@@ -105,7 +118,7 @@ export function IngredientsPanel({ demoMode = false }: { demoMode?: boolean }) {
     const q = search.trim().toLowerCase();
     return items.filter((item) => {
       const low = isLowStock(item.current_stock, item.max_stock);
-      if (onlyLow && !low) return false;
+      if (viewMode === 'low' && !low) return false;
       if (!q) return true;
       return (
         item.name.toLowerCase().includes(q) ||
@@ -113,7 +126,7 @@ export function IngredientsPanel({ demoMode = false }: { demoMode?: boolean }) {
         item.supplier.toLowerCase().includes(q)
       );
     });
-  }, [items, onlyLow, search]);
+  }, [items, search, viewMode]);
 
   const estimatedTotalVnd = useMemo(
     () =>
@@ -245,183 +258,202 @@ export function IngredientsPanel({ demoMode = false }: { demoMode?: boolean }) {
     <div className="admin-stack">
       <div className="admin-toolbar-row">
         <div className="admin-menu-tabs" role="group" aria-label="Lọc tồn kho">
-          <button type="button" aria-pressed={!onlyLow} onClick={() => setOnlyLow(false)}>
+          <button type="button" aria-pressed={viewMode === 'all'} onClick={() => setViewMode('all')}>
             Tất cả ({items.length})
           </button>
-          <button type="button" aria-pressed={onlyLow} onClick={() => setOnlyLow(true)}>
+          <button type="button" aria-pressed={viewMode === 'low'} onClick={() => setViewMode('low')}>
             Sắp hết (&lt; 20%) ({lowStockCount})
           </button>
-        </div>
-        <label className="admin-inline-search">
-          <Search size={16} strokeWidth={1.75} aria-hidden="true" />
-          <input
-            type="search"
-            aria-label="Tìm nguyên liệu trong kho"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            placeholder="Tìm nguyên liệu…"
-            autoComplete="off"
-          />
-        </label>
-        <div className="admin-inline-actions">
-          <button
-            type="button"
-            className="admin-secondary-button admin-icon-button"
-            aria-label="Làm mới kho nguyên liệu"
-            onClick={() => void refresh()}
-            disabled={loading}
-          >
-            <RefreshCw size={17} strokeWidth={1.75} className={loading ? 'admin-spin' : undefined} aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            className="admin-primary-button"
-            onClick={() => {
-              setAddingOpen(true);
-              setAddError('');
-              setNotice('');
-            }}
-          >
-            <Plus size={16} strokeWidth={1.75} aria-hidden="true" />
-            <span>Thêm nguyên liệu</span>
+          <button type="button" aria-pressed={viewMode === 'recipes'} onClick={() => setViewMode('recipes')}>
+            Công thức
           </button>
         </div>
+        {viewMode !== 'recipes' && (
+          <>
+            <label className="admin-inline-search">
+              <Search size={16} strokeWidth={1.75} aria-hidden="true" />
+              <input
+                type="search"
+                aria-label="Tìm nguyên liệu trong kho"
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                placeholder="Tìm nguyên liệu…"
+                autoComplete="off"
+              />
+            </label>
+            <div className="admin-inline-actions">
+              <button
+                type="button"
+                className="admin-secondary-button admin-icon-button"
+                aria-label="Làm mới kho nguyên liệu"
+                onClick={() => void refresh()}
+                disabled={loading}
+              >
+                <RefreshCw size={17} strokeWidth={1.75} className={loading ? 'admin-spin' : undefined} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                className="admin-primary-button"
+                onClick={() => {
+                  setAddingOpen(true);
+                  setAddError('');
+                  setNotice('');
+                }}
+              >
+                <Plus size={16} strokeWidth={1.75} aria-hidden="true" />
+                <span>Thêm nguyên liệu</span>
+              </button>
+            </div>
+          </>
+        )}
       </div>
 
-      {notice && (
-        <p className="admin-inline-success" role="status" aria-live="polite">
-          {notice}
-        </p>
-      )}
-      {error && (
-        <div className="admin-inline-error" role="alert">
-          <AlertTriangle size={18} strokeWidth={1.75} aria-hidden="true" />
-          <span>{error}</span>
-        </div>
-      )}
-      {loading && (
-        <p className="admin-table-state" role="status" aria-busy="true">
-          Đang tải kho nguyên liệu…
-        </p>
-      )}
-
-      {!loading && (
+      {viewMode === 'recipes' ? (
+        <RecipesSection demoMode={demoMode} stockItems={items} onStockChanged={() => void refresh()} />
+      ) : (
         <>
-          <div className="admin-compact-stats admin-compact-stats--three">
-            <section className="admin-revenue-card">
-              <h2>Mặt hàng</h2>
-              <strong className="tabular-nums">{items.length}</strong>
-            </section>
-            <section className="admin-revenue-card">
-              <h2>Sắp hết (&lt; 20%)</h2>
-              <strong className={`tabular-nums ${lowStockCount > 0 ? 'admin-text-danger' : ''}`}>
-                {lowStockCount}
-              </strong>
-            </section>
-            <section className="admin-revenue-card">
-              <h2>Giá trị tồn</h2>
-              <strong className="tabular-nums">{money(estimatedTotalVnd)}</strong>
-            </section>
-          </div>
-
-          <section className="admin-section" aria-labelledby="inventory-stock-heading">
-            <div className="admin-section-heading">
-              <h2 id="inventory-stock-heading">
-                <Package size={18} strokeWidth={1.75} aria-hidden="true" /> Danh sách tồn kho
-              </h2>
-              <span className="tabular-nums">{filteredItems.length} mặt hàng</span>
+          {notice && (
+            <p className="admin-inline-success" role="status" aria-live="polite">
+              {notice}
+            </p>
+          )}
+          {error && (
+            <div className="admin-inline-error" role="alert">
+              <AlertTriangle size={18} strokeWidth={1.75} aria-hidden="true" />
+              <span>{error}</span>
             </div>
+          )}
+          {loading && (
+            <p className="admin-table-state" role="status" aria-busy="true">
+              Đang tải kho nguyên liệu…
+            </p>
+          )}
 
-            {filteredItems.length === 0 ? (
-              <div className="admin-empty-state">
-                <Package size={28} strokeWidth={1.75} aria-hidden="true" />
-                <strong>{items.length === 0 ? 'Chưa có nguyên liệu trong kho' : 'Không có mặt hàng phù hợp'}</strong>
+          {!loading && (
+            <>
+              <div className="admin-compact-stats admin-compact-stats--three">
+                <section className="admin-revenue-card">
+                  <h2>Mặt hàng</h2>
+                  <strong className="tabular-nums">{items.length}</strong>
+                </section>
+                <section className="admin-revenue-card">
+                  <h2>Sắp hết (&lt; 20%)</h2>
+                  <strong className={`tabular-nums ${lowStockCount > 0 ? 'admin-text-danger' : ''}`}>
+                    {lowStockCount}
+                  </strong>
+                </section>
+                <section className="admin-revenue-card">
+                  <h2>Giá trị tồn</h2>
+                  <strong className="tabular-nums">{money(estimatedTotalVnd)}</strong>
+                </section>
               </div>
-            ) : (
-              <div className="admin-ios-list">
-                {filteredItems.map((item) => {
-                  const low = isLowStock(item.current_stock, item.max_stock);
-                  const pct = stockPercent(item.current_stock, item.max_stock);
-                  return (
-                    <div key={item.item_id} className="admin-ios-row admin-ios-row--static admin-stock-row">
-                      <div className="admin-ios-row__main">
-                        <div className="admin-ios-row__title-line">
-                          <strong>{item.name}</strong>
-                          <span className={low ? 'admin-state-danger' : 'admin-state-active'}>
-                            {low ? 'Sắp hết' : 'Đủ dùng'}
-                          </span>
-                        </div>
-                        <div className="admin-ios-row__sub admin-ios-row__sub--block">
-                          <span className="tabular-nums">
-                            Còn {item.current_stock} / {item.max_stock} {item.unit} ({pct}%)
-                          </span>
-                          <span className="tabular-nums">
-                            {item.category === 'SUPPLIES' ? 'Đồ dùng' : 'Nguyên liệu'} · Giá gần nhất {money(item.last_unit_cost_vnd)}
-                            {item.supplier ? ` · ${item.supplier}` : ''}
-                          </span>
-                        </div>
-                      </div>
-                      <div className="admin-stock-row__actions">
-                        <button
-                          type="button"
-                          className="admin-primary-button admin-stock-action-btn"
-                          onClick={() => openMovement(item, 'IMPORT')}
-                        >
-                          <ArrowDownLeft size={15} strokeWidth={1.75} aria-hidden="true" />
-                          <span>Nhập kho</span>
-                        </button>
-                        <button
-                          type="button"
-                          className="admin-secondary-button admin-stock-action-btn"
-                          onClick={() => openMovement(item, 'USAGE')}
-                        >
-                          <ArrowUpRight size={15} strokeWidth={1.75} aria-hidden="true" />
-                          <span>Xuất dùng</span>
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </section>
 
-          <section className="admin-section" aria-labelledby="inventory-movements-heading">
-            <div className="admin-section-heading">
-              <h2 id="inventory-movements-heading">Biến động kho gần đây</h2>
-              <span className="tabular-nums">{movements.length} phiếu</span>
-            </div>
-            {movements.length === 0 ? (
-              <p className="admin-table-state">Chưa có phiếu nhập hoặc xuất kho.</p>
-            ) : (
-              <div className="admin-ios-list">
-                {movements.slice(0, 15).map((mov) => (
-                  <div key={mov.movement_id} className="admin-ios-row admin-ios-row--static">
-                    <div className="admin-ios-row__main">
-                      <div className="admin-ios-row__title-line">
-                        <strong>
-                          {mov.item_name || 'Nguyên liệu'} · {MOVEMENT_LABEL[mov.kind]}
-                        </strong>
-                        {mov.sheet_updated_range && <span className="admin-state-active">Đã ghi Sheet</span>}
-                      </div>
-                      <div className="admin-ios-row__sub admin-ios-row__sub--block">
-                        <span className="tabular-nums">
-                          {mov.kind === 'IMPORT' ? '+' : '−'}
-                          {mov.quantity} {mov.unit || ''} · {formatTime(mov.created_at_epoch)}
-                        </span>
-                        {mov.note && <span>{mov.note}</span>}
-                      </div>
-                    </div>
-                    <div className="admin-ios-row__aside">
-                      <strong className="tabular-nums">
-                        {mov.total_vnd > 0 ? money(mov.total_vnd) : 'Không phát sinh tiền'}
-                      </strong>
-                    </div>
+              <section
+                className={`admin-section ${filteredItems.length > 0 ? 'admin-section--inset' : ''}`}
+                aria-labelledby="inventory-stock-heading"
+              >
+                <div className="admin-section-heading">
+                  <h2 id="inventory-stock-heading">
+                    <Package size={18} strokeWidth={1.75} aria-hidden="true" /> Danh sách tồn kho
+                  </h2>
+                  <span className="tabular-nums">{filteredItems.length} mặt hàng</span>
+                </div>
+
+                {filteredItems.length === 0 ? (
+                  <div className="admin-empty-state">
+                    <Package size={28} strokeWidth={1.75} aria-hidden="true" />
+                    <strong>{items.length === 0 ? 'Chưa có nguyên liệu trong kho' : 'Không có mặt hàng phù hợp'}</strong>
                   </div>
-                ))}
-              </div>
-            )}
-          </section>
+                ) : (
+                  <div className="admin-ios-list">
+                    {filteredItems.map((item) => {
+                      const low = isLowStock(item.current_stock, item.max_stock);
+                      const pct = stockPercent(item.current_stock, item.max_stock);
+                      return (
+                        <div key={item.item_id} className="admin-ios-row admin-ios-row--static admin-stock-row">
+                          <div className="admin-ios-row__main">
+                            <div className="admin-ios-row__title-line">
+                              <strong>{item.name}</strong>
+                              <span className={low ? 'admin-state-danger' : 'admin-state-active'}>
+                                {low ? 'Sắp hết' : 'Đủ dùng'}
+                              </span>
+                            </div>
+                            <div className="admin-ios-row__sub admin-ios-row__sub--block">
+                              <span className="tabular-nums">
+                                Còn {item.current_stock} / {item.max_stock} {item.unit} ({pct}%)
+                              </span>
+                              <span className="tabular-nums">
+                                {item.category === 'SUPPLIES' ? 'Đồ dùng' : 'Nguyên liệu'} · Giá gần nhất {money(item.last_unit_cost_vnd)}
+                                {item.supplier ? ` · ${item.supplier}` : ''}
+                              </span>
+                            </div>
+                          </div>
+                          <div className="admin-stock-row__actions">
+                            <button
+                              type="button"
+                              className="admin-primary-button admin-stock-action-btn"
+                              onClick={() => openMovement(item, 'IMPORT')}
+                            >
+                              <ArrowDownLeft size={15} strokeWidth={1.75} aria-hidden="true" />
+                              <span>Nhập kho</span>
+                            </button>
+                            <button
+                              type="button"
+                              className="admin-secondary-button admin-stock-action-btn"
+                              onClick={() => openMovement(item, 'USAGE')}
+                            >
+                              <ArrowUpRight size={15} strokeWidth={1.75} aria-hidden="true" />
+                              <span>Xuất dùng</span>
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+
+              <section
+                className={`admin-section ${movements.length > 0 ? 'admin-section--inset' : ''}`}
+                aria-labelledby="inventory-movements-heading"
+              >
+                <div className="admin-section-heading">
+                  <h2 id="inventory-movements-heading">Biến động kho gần đây</h2>
+                  <span className="tabular-nums">{movements.length} phiếu</span>
+                </div>
+                {movements.length === 0 ? (
+                  <p className="admin-table-state">Chưa có phiếu nhập hoặc xuất kho.</p>
+                ) : (
+                  <div className="admin-ios-list">
+                    {movements.slice(0, 15).map((mov) => (
+                      <div key={mov.movement_id} className="admin-ios-row admin-ios-row--static">
+                        <div className="admin-ios-row__main">
+                          <div className="admin-ios-row__title-line">
+                            <strong>
+                              {mov.item_name || 'Nguyên liệu'} · {MOVEMENT_LABEL[mov.kind]}
+                            </strong>
+                            {mov.sheet_updated_range && <span className="admin-state-active">Đã ghi Sheet</span>}
+                          </div>
+                          <div className="admin-ios-row__sub admin-ios-row__sub--block">
+                            <span className="tabular-nums">
+                              {mov.kind === 'IMPORT' ? '+' : '−'}
+                              {mov.quantity} {mov.unit || ''} · {formatTime(mov.created_at_epoch)}
+                            </span>
+                            {mov.note && <span>{mov.note}</span>}
+                          </div>
+                        </div>
+                        <div className="admin-ios-row__aside">
+                          <strong className="tabular-nums">
+                            {mov.total_vnd > 0 ? money(mov.total_vnd) : 'Không phát sinh tiền'}
+                          </strong>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+            </>
+          )}
         </>
       )}
 

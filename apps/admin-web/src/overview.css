@@ -259,6 +259,7 @@
 }
 @media (max-width: 767px) {
   .ov { --pad: var(--space-4); --gap: var(--space-3); }
+  .ov-row { min-height: 52px; }
   .ov-toolbar .admin-menu-tabs { flex: 1; }
   .ov-toolbar .admin-menu-tabs button { flex: 1; padding-inline: var(--space-1); }
   .ov-date {

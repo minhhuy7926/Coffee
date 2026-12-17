@@ -2606,11 +2606,16 @@ fn apply_recipe_stock_consumption(
 ) -> RecipeConsumptionResponse {
     match &state.manager {
         Some(manager) => match manager.apply_recipe_stock_consumption(&session_token) {
-            Ok(result) => RecipeConsumptionResponse {
-                available: true,
-                result: Some(result),
-                error: None,
-            },
+            Ok(result) => {
+                if result.processed_orders > 0 {
+                    trigger_background_cloud_sync(manager, "apply_recipe_stock_consumption");
+                }
+                RecipeConsumptionResponse {
+                    available: true,
+                    result: Some(result),
+                    error: None,
+                }
+            }
             Err(error) => RecipeConsumptionResponse {
                 available: false,
                 result: None,
@@ -2633,11 +2638,14 @@ fn save_workspace_ops_data(
 ) -> WorkspaceOpsResponse {
     match &state.manager {
         Some(manager) => match manager.save_workspace_ops_data(&session_token, input) {
-            Ok(snapshot) => WorkspaceOpsResponse {
-                available: true,
-                snapshot: Some(snapshot),
-                error: None,
-            },
+            Ok(snapshot) => {
+                trigger_background_cloud_sync(manager, "save_workspace_ops_data");
+                WorkspaceOpsResponse {
+                    available: true,
+                    snapshot: Some(snapshot),
+                    error: None,
+                }
+            }
             Err(error) => WorkspaceOpsResponse {
                 available: false,
                 snapshot: None,

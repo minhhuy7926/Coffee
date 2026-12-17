@@ -4,6 +4,7 @@ use crate::storage::repository::StorageManager;
 use crate::storage::sepay::mask_token;
 use crate::storage::shifts::ShiftSummary;
 use crate::storage::sync::SyncRunResult;
+use crate::storage::workspace::{parse_optional_json, WORKSPACE_INVENTORY_KEY, WORKSPACE_RECIPES_KEY};
 use rusqlite::{params, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -18,6 +19,7 @@ const CLOUD_SYNC_LAST_SHIFT_AT_KEY: &str = "cloud_sync_last_shift_at";
 const CLOUD_SYNC_LAST_ERROR_KEY: &str = "cloud_sync_last_error";
 const CLOUD_SYNC_SHIFT_DIGESTS_KEY: &str = "cloud_sync_shift_digests_json";
 const CLOUD_SYNC_SHIFT_WATERMARK_KEY: &str = "cloud_sync_shift_closed_watermark_rowid";
+const CLOUD_SYNC_INVENTORY_HASH_KEY: &str = "cloud_sync_inventory_last_hash";
 
 const SHIFT_SYNC_BATCH_SIZE: usize = 20;
 const SHIFT_SYNC_MAX_BATCHES_PER_PASS: usize = 10;
@@ -292,23 +294,31 @@ fn validate_device_token(token: &str) -> Result<(), StorageError> {
     Ok(())
 }
 
-fn validate_shift_endpoint(endpoint: &str) -> Result<reqwest::Url, StorageError> {
+fn validate_device_endpoint(endpoint: &str, expected_path: &str, label: &str) -> Result<reqwest::Url, StorageError> {
     let url = reqwest::Url::parse(endpoint)
-        .map_err(|_| StorageError::ValidationFailed("Invalid shift sync endpoint".into()))?;
+        .map_err(|_| StorageError::ValidationFailed(format!("Invalid {label} sync endpoint")))?;
     let local_http =
         url.scheme() == "http" && matches!(url.host_str(), Some("127.0.0.1" | "localhost"));
     if !(url.scheme() == "https" || local_http)
-        || url.path() != "/api/v1/devices/self/shifts"
+        || url.path() != expected_path
         || !url.username().is_empty()
         || url.password().is_some()
         || url.query().is_some()
         || url.fragment().is_some()
     {
-        return Err(StorageError::ValidationFailed(
-            "Unsafe shift sync endpoint".into(),
-        ));
+        return Err(StorageError::ValidationFailed(format!(
+            "Unsafe {label} sync endpoint"
+        )));
     }
     Ok(url)
+}
+
+fn validate_shift_endpoint(endpoint: &str) -> Result<reqwest::Url, StorageError> {
+    validate_device_endpoint(endpoint, "/api/v1/devices/self/shifts", "shift")
+}
+
+fn validate_inventory_endpoint(endpoint: &str) -> Result<reqwest::Url, StorageError> {
+    validate_device_endpoint(endpoint, "/api/v1/devices/self/inventory", "inventory")
 }
 
 impl StorageManager {
@@ -836,6 +846,16 @@ impl StorageManager {
             {
                 eprintln!("[BrewPOS] Loyalty sync deferred: {err}");
             }
+            let (inventory_synced, inventory_err) = match self
+                .push_workspace_inventory_and_recipes(trimmed_base, token.trim(), !only_if_auto_enabled)
+                .await
+            {
+                Ok(changed) => (changed, None),
+                Err(err) => {
+                    eprintln!("[BrewPOS] Workspace inventory/recipe sync deferred: {err}");
+                    (false, Some(err.to_string()))
+                }
+            };
 
             combined_run.attempted += pass_run.attempted;
             combined_run.acknowledged += pass_run.acknowledged;
@@ -874,6 +894,9 @@ impl StorageManager {
             if let Some(s_err) = shift_err {
                 err_parts.push(s_err);
             }
+            if let Some(inv_err) = inventory_err.as_ref() {
+                err_parts.push(inv_err.clone());
+            }
             let err_note = err_parts.join(" ");
 
             {
@@ -895,7 +918,7 @@ impl StorageManager {
                 let remaining_failed = remaining_failed + zero_failed;
                 let remaining_conflicts = remaining_conflicts + zero_conflicts;
 
-                let did_verified_sync = pass_run.acknowledged > 0 || pass_shifts.synced > 0;
+                let did_verified_sync = pass_run.acknowledged > 0 || pass_shifts.synced > 0 || inventory_synced;
                 let has_new_error = !err_note.is_empty();
                 let should_clear_error =
                     !has_new_error && remaining_failed == 0 && remaining_conflicts == 0;
@@ -937,7 +960,11 @@ impl StorageManager {
             }
 
             let rerun = self.sync_rerun_requested.swap(false, Ordering::AcqRel);
-            if !rerun || pass_run.retry_scheduled > 0 || pass_shifts.failed > 0 {
+            if !rerun
+                || pass_run.retry_scheduled > 0
+                || pass_shifts.failed > 0
+                || inventory_err.is_some()
+            {
                 break;
             }
         }
@@ -990,5 +1017,85 @@ impl StorageManager {
         }
         self.sync_loyalty_after_finance(base_url.trim(), token.trim())
             .await
+    }
+
+    pub(crate) async fn push_workspace_inventory_and_recipes(
+        &self,
+        base_url: &str,
+        token: &str,
+        force: bool,
+    ) -> Result<bool, StorageError> {
+        let (inv_raw, rec_raw, last_hash) = {
+            let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+            (
+                read_meta(&conn, WORKSPACE_INVENTORY_KEY)?,
+                read_meta(&conn, WORKSPACE_RECIPES_KEY)?,
+                read_meta(&conn, CLOUD_SYNC_INVENTORY_HASH_KEY)?,
+            )
+        };
+        if inv_raw.is_none() && rec_raw.is_none() {
+            return Ok(false);
+        }
+
+        let inv_val = parse_optional_json(inv_raw)
+            .filter(|v| v.is_array())
+            .unwrap_or_else(|| serde_json::json!([]));
+        let rec_val = parse_optional_json(rec_raw)
+            .filter(|v| v.is_array())
+            .unwrap_or_else(|| serde_json::json!([]));
+
+        let payload = serde_json::json!({
+            "inventory": inv_val,
+            "recipes": rec_val,
+        });
+        let encoded = serde_json::to_string(&payload).map_err(|err| {
+            StorageError::ValidationFailed(format!("Không thể mã hóa kho/công thức để đồng bộ: {err}"))
+        })?;
+        let digest = sha256_hex(encoded.as_bytes());
+        if !force && last_hash.as_deref() == Some(digest.as_str()) {
+            return Ok(false);
+        }
+
+        let endpoint = format!("{}/api/v1/devices/self/inventory", base_url.trim_end_matches('/'));
+        let url = validate_inventory_endpoint(&endpoint)?;
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(15))
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(|err| StorageError::QueryFailed(format!("Inventory sync HTTP setup: {err}")))?;
+
+        let response = client
+            .post(url)
+            .bearer_auth(token)
+            .header("content-type", "application/json")
+            .body(encoded)
+            .send()
+            .await
+            .map_err(|err| StorageError::QueryFailed(format!("Inventory sync failed: {err}")))?;
+
+        if !response.status().is_success() {
+            let status = response.status().as_u16();
+            let snippet = response
+                .text()
+                .await
+                .unwrap_or_default()
+                .chars()
+                .take(240)
+                .collect::<String>();
+            return Err(StorageError::QueryFailed(if snippet.trim().is_empty() {
+                format!("Kho/công thức lỗi HTTP {status}")
+            } else {
+                format!("Kho/công thức lỗi HTTP {status}: {snippet}")
+            }));
+        }
+
+        let mut conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|err| map_rusqlite_error(err, "Begin save inventory sync hash"))?;
+        upsert_meta(&tx, CLOUD_SYNC_INVENTORY_HASH_KEY, &digest)?;
+        tx.commit()
+            .map_err(|err| map_rusqlite_error(err, "Commit inventory sync hash"))?;
+        Ok(true)
     }
 }
