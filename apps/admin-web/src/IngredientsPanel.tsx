@@ -307,7 +307,7 @@ export function IngredientsPanel({ demoMode = false }: { demoMode?: boolean }) {
 
       {!loading && (
         <>
-          <div className="admin-compact-stats">
+          <div className="admin-compact-stats admin-compact-stats--three">
             <section className="admin-revenue-card">
               <h2>Mặt hàng theo dõi</h2>
               <strong className="tabular-nums">{items.length}</strong>

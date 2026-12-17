@@ -418,9 +418,9 @@ html.is-login-canvas body {
 .admin-stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-5); }
 .admin-toolbar-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-3); }
 .admin-toolbar-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); margin-left: auto; }
-.admin-inline-search { position: relative; display: flex; align-items: center; min-width: 220px; flex: 1 1 240px; max-width: 340px; font-size: var(--font-size-sm); font-weight: var(--font-weight-semibold); color: var(--color-text-muted); }
+.admin-inline-search { position: relative; display: flex; align-items: center; min-width: 0; flex: 1 1 220px; max-width: 340px; font-size: var(--font-size-sm); font-weight: var(--font-weight-semibold); color: var(--color-text-muted); }
 .admin-inline-search svg { position: absolute; left: var(--space-3); pointer-events: none; }
-.admin-inline-search input { width: 100%; min-height: var(--size-touch-min); padding: 0 var(--space-3) 0 var(--space-9); border: 1px solid var(--color-border-default); border-radius: var(--radius-sm); background: var(--color-bg-surface); color: var(--color-text-primary); }
+.admin-inline-search input { width: 100%; min-height: var(--size-touch-min); padding: 0 var(--space-3) 0 var(--space-10); border: 1px solid var(--color-border-default); border-radius: var(--radius-sm); background: var(--color-bg-surface); color: var(--color-text-primary); }
 .admin-toolbar-row .admin-primary-button,
 .admin-quick-purchase-form .admin-primary-button { width: auto; margin-top: 0; }
 .admin-kpi-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); }
@@ -543,8 +543,20 @@ html.is-login-canvas body {
     padding: 0 var(--space-1);
     margin-bottom: var(--space-2);
   }
+  input, select, textarea { font-size: var(--font-size-md); }
+  .admin-toolbar-row { gap: var(--space-2); }
+  .admin-toolbar-row .admin-menu-tabs { width: 100%; }
+  .admin-toolbar-row .admin-menu-tabs button { flex: 1 1 0; }
+  .admin-inline-search { max-width: none; width: 100%; flex: 1 1 100%; }
+  .admin-toolbar-row .admin-inline-actions { width: 100%; }
+  .admin-toolbar-row .admin-inline-actions .admin-primary-button { flex: 1 1 0; }
+  .admin-compact-stats--three > :last-child { grid-column: 1 / -1; }
   .admin-belion-hero { padding: var(--space-4); }
   .admin-login-panel { padding: var(--space-5); }
+}
+@media (min-width: 768px) {
+  .admin-compact-stats--three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .admin-compact-stats--three > :last-child { grid-column: auto; }
 }
 @media (max-width: 430px) {
   .admin-login-layout {
