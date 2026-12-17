@@ -2123,34 +2123,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-.pos-sepay-manual-details {
-  border: 1px solid var(--color-border-subtle);
-  border-radius: var(--radius-md);
-  background-color: var(--color-bg-surface);
-  padding: var(--space-2) var(--space-3);
-}
-
-.pos-sepay-manual-details__summary {
-  display: flex;
-  align-items: center;
-  min-height: var(--size-touch-min);
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-semibold);
-  color: var(--color-text-secondary);
-  cursor: pointer;
-  list-style: none;
-}
-
-.pos-sepay-manual-details__summary:focus-visible {
-  outline: 2px solid var(--color-focus-ring);
-  outline-offset: 2px;
-  border-radius: var(--radius-sm);
-}
-
-.pos-sepay-manual-details__body {
-  padding-top: var(--space-2);
-}
-
 @keyframes pos-sepay-spin {
   to {
     transform: rotate(360deg);
