@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { AlertTriangle, Eye, RefreshCw, Search, Settings2, Star, UserRound } from 'lucide-react';
 import {
   adjustLoyaltyPoints,
@@ -400,9 +400,12 @@ function CustomerDetail({
   const [amount, setAmount] = useState('');
   const [reason, setReason] = useState('');
   const [adjustKey, setAdjustKey] = useState(() => crypto.randomUUID());
+  const [pendingAdjustment, setPendingAdjustment] = useState<Parameters<typeof adjustLoyaltyPoints>[0] | null>(null);
+  const [confirmOpen, setConfirmOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState('');
   const [notice, setNotice] = useState('');
+  const submitLockRef = useRef(false);
 
   const load = useCallback(async () => {
     if (demoMode) return;
@@ -421,6 +424,19 @@ function CustomerDetail({
     void load();
   }, [load]);
 
+  useEffect(() => {
+    if (!confirmOpen || saving) return undefined;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        setConfirmOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [confirmOpen, saving]);
+
   async function reveal() {
     setRevealing(true);
     setError('');
@@ -433,37 +449,59 @@ function CustomerDetail({
     }
   }
 
-  async function adjust(event: FormEvent<HTMLFormElement>) {
+  function reviewAdjustment(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (saving || submitLockRef.current) return;
     const value = Number(amount.replace(/[.\s]/g, ''));
     const trimmed = reason.trim();
     if (!Number.isSafeInteger(value) || value <= 0 || value > 100_000) {
       setFormError('Nhập số điểm từ 1 đến 100.000.');
       return;
     }
-    if (trimmed.length < 5) {
-      setFormError('Nhập lý do điều chỉnh (ít nhất 5 ký tự).');
+    if (trimmed.length < 5 || trimmed.length > 200) {
+      setFormError('Nhập lý do điều chỉnh (từ 5 đến 200 ký tự).');
       return;
     }
+    const delta = direction === 'add' ? value : -value;
+    const idempotencyKey =
+      pendingAdjustment &&
+      pendingAdjustment.customer_id === customerId &&
+      pendingAdjustment.points === delta &&
+      pendingAdjustment.reason === trimmed
+        ? pendingAdjustment.idempotency_key
+        : adjustKey;
+    setFormError('');
+    setNotice('');
+    setPendingAdjustment({
+      customer_id: customerId,
+      points: delta,
+      reason: trimmed,
+      idempotency_key: idempotencyKey,
+    });
+    setConfirmOpen(true);
+  }
+
+  async function confirmAdjustment() {
+    if (!pendingAdjustment || saving || submitLockRef.current) return;
+    submitLockRef.current = true;
     setSaving(true);
     setFormError('');
     setNotice('');
     try {
-      const balance = await adjustLoyaltyPoints({
-        customer_id: customerId,
-        points: direction === 'add' ? value : -value,
-        reason: trimmed,
-        idempotency_key: adjustKey,
-      });
+      const balance = await adjustLoyaltyPoints(pendingAdjustment);
       setAmount('');
       setReason('');
+      setPendingAdjustment(null);
+      setConfirmOpen(false);
       setAdjustKey(crypto.randomUUID());
       setNotice(`Đã ghi điều chỉnh. Điểm hiện có: ${points(balance)}.`);
       await load();
       onChanged();
     } catch (failure) {
+      setConfirmOpen(false);
       setFormError(failure instanceof Error ? failure.message : 'Không điều chỉnh được điểm.');
     } finally {
+      submitLockRef.current = false;
       setSaving(false);
     }
   }
@@ -539,7 +577,7 @@ function CustomerDetail({
             </div>
           )}
 
-          <form className="inventory-drafts-form" onSubmit={(event) => void adjust(event)}>
+          <form className="inventory-drafts-form" onSubmit={reviewAdjustment}>
             <h3>Điều chỉnh điểm</h3>
             <div className="admin-form-grid">
               <div>
@@ -592,6 +630,58 @@ function CustomerDetail({
               </button>
             </div>
           </form>
+          {confirmOpen && pendingAdjustment && (
+            <div className="admin-confirm-backdrop" role="presentation">
+              <div
+                className="admin-confirm-dialog"
+                role="alertdialog"
+                aria-modal="true"
+                aria-labelledby="loyalty-adjust-confirm-title"
+              >
+                <h3 id="loyalty-adjust-confirm-title">
+                  {`Xác nhận ${pendingAdjustment.points > 0 ? 'cộng' : 'trừ'} ${points(Math.abs(pendingAdjustment.points))} điểm?`}
+                </h3>
+                <dl className="admin-confirm-dialog__meta">
+                  <div>
+                    <dt>Khách hàng</dt>
+                    <dd>{`${detail.customer.display_name ?? 'Chưa có tên'} · ${detail.customer.phone_masked}`}</dd>
+                  </div>
+                  <div>
+                    <dt>Số dư điểm</dt>
+                    <dd className="tabular-nums">
+                      {`${points(detail.balance)} → ${points(detail.balance + pendingAdjustment.points)} điểm`}
+                    </dd>
+                  </div>
+                </dl>
+                <p className="admin-confirm-dialog__reason">
+                  <strong>Lý do:</strong> {pendingAdjustment.reason}
+                </p>
+                <div className="admin-confirm-dialog__actions">
+                  <button
+                    type="button"
+                    className="admin-secondary-button"
+                    disabled={saving}
+                    onClick={() => setConfirmOpen(false)}
+                  >
+                    Hủy
+                  </button>
+                  <button
+                    type="button"
+                    className={pendingAdjustment.points < 0 ? 'admin-danger-button' : 'admin-primary-button'}
+                    disabled={saving}
+                    aria-busy={saving}
+                    onClick={() => void confirmAdjustment()}
+                  >
+                    {saving
+                      ? 'Đang ghi…'
+                      : pendingAdjustment.points < 0
+                        ? 'Xác nhận trừ điểm'
+                        : 'Xác nhận cộng điểm'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
         </>
       )}
     </div>

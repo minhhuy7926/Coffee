@@ -1518,6 +1518,120 @@ button.admin-ios-row:active {
   }
 }
 
+.admin-confirm-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: calc(var(--z-modal) + 10);
+  background: var(--color-scrim);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-4);
+}
+
+.admin-confirm-dialog {
+  width: 100%;
+  max-width: 420px;
+  background: var(--color-bg-surface);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-lg);
+  padding: var(--space-5);
+  box-shadow: var(--shadow-lg);
+  display: grid;
+  gap: var(--space-3);
+}
+
+.admin-confirm-dialog h3 {
+  margin: 0;
+  font-size: var(--font-size-md);
+  color: var(--color-text-primary);
+}
+
+.admin-confirm-dialog__meta {
+  margin: 0;
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-subtle);
+  border: 1px solid var(--color-border-subtle);
+}
+
+.admin-confirm-dialog__meta > div {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  font-size: var(--font-size-sm);
+}
+
+.admin-confirm-dialog__meta dt {
+  color: var(--color-text-secondary);
+}
+
+.admin-confirm-dialog__meta dd {
+  margin: 0;
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-primary);
+  text-align: right;
+}
+
+.admin-confirm-dialog__reason {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
+  line-height: var(--line-height-snug);
+  overflow-wrap: anywhere;
+}
+
+.admin-confirm-dialog__actions {
+  display: flex;
+  gap: var(--space-2);
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+
+.admin-confirm-dialog__actions button {
+  min-height: var(--size-touch-min);
+  width: auto;
+  margin-top: 0;
+  padding: 0 var(--space-4);
+}
+
+.admin-danger-button {
+  min-height: var(--size-touch-min);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  padding: 0 var(--space-4);
+  border: 1px solid var(--color-danger-solid);
+  border-radius: var(--radius-md);
+  background: var(--color-danger-solid);
+  color: var(--color-on-danger);
+  font-weight: var(--font-weight-semibold);
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-standard), transform var(--duration-fast) var(--ease-standard);
+}
+
+.admin-danger-button:hover:not(:disabled) {
+  background: var(--color-danger-solid-hover);
+}
+
+.admin-danger-button:active:not(:disabled) {
+  background: var(--color-danger-solid-active);
+  transform: scale(0.985);
+}
+
+.admin-danger-button:disabled {
+  opacity: .55;
+  cursor: not-allowed;
+}
+
+.admin-danger-button:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 2px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .admin-sheet-backdrop,
   .admin-sheet {
@@ -1525,6 +1639,7 @@ button.admin-ios-row:active {
   }
   .admin-primary-button,
   .admin-secondary-button,
+  .admin-danger-button,
   .admin-kpi-card,
   .admin-menu-tabs button,
   .admin-revenue-card--action,

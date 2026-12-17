@@ -68,10 +68,27 @@ it('masks phone numbers, reveals only on request and requires a reason to adjust
   fireEvent.change(screen.getByLabelText('Số điểm'), { target: { value: '5' } });
   fireEvent.change(screen.getByLabelText('Lý do'), { target: { value: 'abc' } });
   fireEvent.click(screen.getByRole('button', { name: 'Cộng điểm' }));
-  expect(await screen.findByText('Nhập lý do điều chỉnh (ít nhất 5 ký tự).')).toBeVisible();
+  expect(await screen.findByText('Nhập lý do điều chỉnh (từ 5 đến 200 ký tự).')).toBeVisible();
   expect(adjust).not.toHaveBeenCalled();
+
   fireEvent.change(screen.getByLabelText('Lý do'), { target: { value: 'Bù điểm đơn mất mạng' } });
   fireEvent.click(screen.getByRole('button', { name: 'Cộng điểm' }));
+  expect(adjust).not.toHaveBeenCalled();
+
+  const confirmDialog = await screen.findByRole('alertdialog');
+  expect(within(confirmDialog).getByText('Xác nhận cộng 5 điểm?')).toBeVisible();
+  expect(within(confirmDialog).getByText('Bù điểm đơn mất mạng')).toBeVisible();
+  expect(within(confirmDialog).getByText('24 → 29 điểm')).toBeVisible();
+
+  fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Hủy' }));
+  expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+  expect(adjust).not.toHaveBeenCalled();
+  expect(screen.getByLabelText('Số điểm')).toHaveValue('5');
+
+  fireEvent.click(screen.getByRole('button', { name: 'Cộng điểm' }));
+  const confirmAgain = await screen.findByRole('alertdialog');
+  fireEvent.click(within(confirmAgain).getByRole('button', { name: 'Xác nhận cộng điểm' }));
+
   await waitFor(() => expect(adjust).toHaveBeenCalledWith(expect.objectContaining({
     customer_id: 'cust-lan-0001', points: 5, reason: 'Bù điểm đơn mất mạng' })));
   expect(await screen.findByText('Đã ghi điều chỉnh. Điểm hiện có: 29.')).toBeVisible();
@@ -86,6 +103,12 @@ it('keeps typed input and explains the failure when the server refuses', async (
   fireEvent.change(screen.getByLabelText('Số điểm'), { target: { value: '500' } });
   fireEvent.change(screen.getByLabelText('Lý do'), { target: { value: 'Trừ điểm nhập nhầm' } });
   fireEvent.click(screen.getByRole('button', { name: 'Trừ điểm' }));
+  expect(adjust).not.toHaveBeenCalled();
+
+  const confirmDialog = await screen.findByRole('alertdialog');
+  expect(within(confirmDialog).getByText('Xác nhận trừ 500 điểm?')).toBeVisible();
+  fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Xác nhận trừ điểm' }));
+
   expect(await screen.findByText('Không thể trừ nhiều hơn số điểm khách đang có.')).toBeVisible();
   expect(screen.getByLabelText('Số điểm')).toHaveValue('500');
   expect(adjust).toHaveBeenCalledWith(expect.objectContaining({ points: -500 }));
