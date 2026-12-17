@@ -1092,14 +1092,6 @@ export function AdminApp() {
             <BrewPosLogo size={28} className="admin-topbar-logo" />
             <span className="admin-topbar-title">{activeNav.label}</span>
           </div>
-          <button
-            type="button"
-            className="admin-topbar-help"
-            aria-label="Hướng dẫn sử dụng"
-            onClick={() => setSection('guide')}
-          >
-            <HelpCircle size={20} strokeWidth={1.75} aria-hidden="true" />
-          </button>
           <span className="admin-session-indicator">
             <CheckCircle2 size={16} strokeWidth={1.75} aria-hidden="true" />
             {isDemoMode ? 'Dữ liệu mẫu' : 'Đã xác thực'}

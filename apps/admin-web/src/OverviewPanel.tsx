@@ -160,14 +160,14 @@ function OverviewContent({ period, anchor, demoMode, navigate, onOpenReview, onQ
 
   return (
     <>
-      {(freshness?.stale || reasons) && (
+      {reasons && (
         <button
-          className={reasons ? 'admin-alert-action' : 'admin-alert-action admin-alert-action--quiet'}
+          className="admin-alert-action"
           type="button"
           onClick={() => navigate('sync')}
         >
-          <AlertTriangle size={reasons ? 18 : 15} strokeWidth={1.75} aria-hidden="true" />
-          <span>Chưa đồng bộ đủ{reasons && ' · ' + reasons}</span>{arrow}
+          <AlertTriangle size={18} strokeWidth={1.75} aria-hidden="true" />
+          <span>Chưa đồng bộ đủ · {reasons}</span>{arrow}
         </button>
       )}
       <div className="ov-grid">
@@ -289,11 +289,7 @@ function OverviewContent({ period, anchor, demoMode, navigate, onOpenReview, onQ
             <button type="button" className="ov-row" onClick={() => navigate('inventory')}>
               <Package size={20} strokeWidth={1.75} aria-hidden="true" />
               <span><strong>Kho tồn thấp</strong>
-                <small>{lowStockCount === null
-                  ? 'Cảnh báo dưới 20 phần trăm tối đa'
-                  : lowStockCount > 0
-                    ? 'Dưới 20 phần trăm mức tối đa'
-                    : 'Tồn kho ổn định'}</small>
+                {lowStockCount !== null && lowStockCount > 0 && <small>Dưới 20 phần trăm</small>}
               </span>
               <b className={lowStockCount !== null && lowStockCount > 0 ? 'ov-warning' : undefined}>
                 {lowStockCount === null

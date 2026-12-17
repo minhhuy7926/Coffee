@@ -243,7 +243,7 @@ export function ShiftsAndStaffPanel({
 
           {data && !loading && (
             <>
-              {reviewCount > 0 ? (
+              {tab === 'all' && reviewCount > 0 ? (
                 <button
                   type="button"
                   className="admin-shift-banner"
@@ -275,7 +275,6 @@ export function ShiftsAndStaffPanel({
                     <div className="admin-empty-state">
                       <CheckCircle2 size={28} strokeWidth={1.75} aria-hidden="true" />
                       <strong>Không có ca nào cần duyệt</strong>
-                      <p>Các ca đã đồng bộ hiện không còn yêu cầu duyệt.</p>
                     </div>
                   ) : (
                     <div className="admin-ios-list">
@@ -321,7 +320,6 @@ export function ShiftsAndStaffPanel({
                       <div className="admin-empty-state">
                         <CheckCircle2 size={28} strokeWidth={1.75} aria-hidden="true" />
                         <strong>Chưa có ca nào được đồng bộ</strong>
-                        <p>Dữ liệu ca từ POS sẽ hiển thị tại đây sau khi đồng bộ.</p>
                       </div>
                     ) : (
                       <div className="admin-ios-list">

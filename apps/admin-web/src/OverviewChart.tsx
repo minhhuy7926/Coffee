@@ -52,14 +52,15 @@ export function OverviewChart({ report, current, previous, asOf = today() }: Pro
 
   return (
     <div className="ov-chart">
-      <div className="ov-line">
-        <span>{basis} · trước hoàn tiền</span>
-        {delta !== null && <strong className={delta < 0 ? 'ov-down' : 'ov-up'}
-          title={'Trước hoàn tiền so với ' + prior + (hourly && range.from === asOf ? ' đến cùng giờ' : '')}>
-          <Trend size={16} strokeWidth={1.75} aria-hidden="true" />
-          {delta > 0 ? '+' : ''}{tickFormat.format(delta)}%
-        </strong>}
-      </div>
+      {delta !== null && (
+        <div className="ov-line">
+          <strong className={delta < 0 ? 'ov-down' : 'ov-up'}
+            title={'Trước hoàn tiền so với ' + prior + (hourly && range.from === asOf ? ' đến cùng giờ' : '')}>
+            <Trend size={16} strokeWidth={1.75} aria-hidden="true" />
+            {delta > 0 ? '+' : ''}{tickFormat.format(delta)}%
+          </strong>
+        </div>
+      )}
       {incomplete && <p className="ov-warning" role="status">Biểu đồ chưa đủ dữ liệu hoặc chưa khớp với báo cáo.</p>}
       {!peak && !incomplete && max > 0 && <p>Chưa phát sinh doanh thu trong kỳ.</p>}
       {max > 0 ? (
@@ -83,7 +84,6 @@ export function OverviewChart({ report, current, previous, asOf = today() }: Pro
             {past && <span><i className="ov-past" />{report.period === 'week' ? 'Tuần trước' : prior}</span>}
             <b>{summary}</b>
           </div>
-          {past && hourly && range.from === asOf && <p>So với cùng thứ tuần trước đến cùng giờ.</p>}
           <button type="button" className="ov-link" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
             {expanded ? 'Thu gọn' : 'Xem số liệu'} {hourly ? 'theo giờ' : 'theo ngày'}
             {expanded ? <ChevronUp size={16} aria-hidden="true" /> : <ChevronDown size={16} aria-hidden="true" />}
@@ -101,8 +101,7 @@ export function OverviewChart({ report, current, previous, asOf = today() }: Pro
           )}
         </>
       ) : <p className="ov-state">{incomplete ? 'Chưa có số liệu để vẽ biểu đồ.' : 'Chưa phát sinh doanh thu trong kỳ.'}</p>}
-      {previous === undefined ? <p role="status">Đang tải kỳ so sánh…</p>
-        : !past && <p role="status">Chưa đủ dữ liệu kỳ so sánh.</p>}
+      {previous === undefined && <p role="status">Đang tải kỳ so sánh…</p>}
     </div>
   );
 }

@@ -309,21 +309,18 @@ export function IngredientsPanel({ demoMode = false }: { demoMode?: boolean }) {
         <>
           <div className="admin-compact-stats admin-compact-stats--three">
             <section className="admin-revenue-card">
-              <h2>Mặt hàng theo dõi</h2>
+              <h2>Mặt hàng</h2>
               <strong className="tabular-nums">{items.length}</strong>
-              <p>Cảnh báo chỉ hiện khi dưới 20% mức tối đa</p>
             </section>
             <section className="admin-revenue-card">
               <h2>Sắp hết (&lt; 20%)</h2>
               <strong className={`tabular-nums ${lowStockCount > 0 ? 'admin-text-danger' : ''}`}>
                 {lowStockCount}
               </strong>
-              <p>{lowStockCount === 0 ? 'Đạt mức an toàn (>= 20%)' : 'Cần nhập bổ sung'}</p>
             </section>
             <section className="admin-revenue-card">
-              <h2>Giá trị tồn ước tính</h2>
+              <h2>Giá trị tồn</h2>
               <strong className="tabular-nums">{money(estimatedTotalVnd)}</strong>
-              <p>Theo đơn giá nhập gần nhất</p>
             </section>
           </div>
 
@@ -339,11 +336,6 @@ export function IngredientsPanel({ demoMode = false }: { demoMode?: boolean }) {
               <div className="admin-empty-state">
                 <Package size={28} strokeWidth={1.75} aria-hidden="true" />
                 <strong>{items.length === 0 ? 'Chưa có nguyên liệu trong kho' : 'Không có mặt hàng phù hợp'}</strong>
-                <p>
-                  {onlyLow
-                    ? 'Không có nguyên liệu nào dưới 20% mức tối đa.'
-                    : 'Bấm "Thêm nguyên liệu" để bắt đầu theo dõi tồn kho dùng chung.'}
-                </p>
               </div>
             ) : (
               <div className="admin-ios-list">
@@ -437,7 +429,6 @@ export function IngredientsPanel({ demoMode = false }: { demoMode?: boolean }) {
         open={addingOpen}
         dismissible={!addBusy}
         title="Thêm nguyên liệu"
-        subtitle="Theo dõi trên Cloud dùng chung; cảnh báo khi dưới 20% mức tối đa."
         onClose={() => {
           if (!addBusy) setAddingOpen(false);
         }}

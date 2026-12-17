@@ -38,7 +38,6 @@ export function CostsAndProfitPanel({ demoMode = false }: { demoMode?: boolean }
   const [syncNotice, setSyncNotice] = useState('');
   const [quickText, setQuickText] = useState('');
   const [quickTab, setQuickTab] = useState<'INGREDIENTS' | 'SUPPLIES'>('INGREDIENTS');
-  const [quickNote, setQuickNote] = useState('');
   const [quickBusy, setQuickBusy] = useState(false);
   const [quickError, setQuickError] = useState('');
   const [quickNotice, setQuickNotice] = useState('');
@@ -99,14 +98,12 @@ export function CostsAndProfitPanel({ demoMode = false }: { demoMode?: boolean }
       setQuickError('Chế độ dữ liệu mẫu không ghi lên Google Sheet.');
       return;
     }
-    const noteText = quickNote.trim();
     const signature = JSON.stringify({
       tab: quickTab,
       itemName: quickParsed.itemName,
       quantity: quickParsed.quantity,
       unit: quickParsed.unit,
       amountVnd: quickParsed.amountVnd,
-      note: noteText,
     });
     if (!quickIdempotencyRef.current || quickIdempotencyRef.current.signature !== signature) {
       quickIdempotencyRef.current = { signature, key: crypto.randomUUID() };
@@ -121,7 +118,7 @@ export function CostsAndProfitPanel({ demoMode = false }: { demoMode?: boolean }
         quantity: quickParsed.quantity,
         unit: quickParsed.unit,
         amount_vnd: quickParsed.amountVnd,
-        note: noteText,
+        note: '',
         idempotency_key: quickIdempotencyRef.current.key,
       });
       quickIdempotencyRef.current = null;
@@ -132,7 +129,6 @@ export function CostsAndProfitPanel({ demoMode = false }: { demoMode?: boolean }
           : `Đã ghi ${quickParsed.itemName} (${quickParsed.quantity} ${quickParsed.unit} · ${money(quickParsed.amountVnd)}) vào ${targetTabLabel}${saved.range ? ` (${saved.range})` : ''}.`,
       );
       setQuickText('');
-      setQuickNote('');
       try {
         await syncAdminCosts();
         await refresh(false);
@@ -212,7 +208,6 @@ export function CostsAndProfitPanel({ demoMode = false }: { demoMode?: boolean }
           <h2 id="quick-purchase-heading">
             <PlusCircle size={18} strokeWidth={1.75} aria-hidden="true" /> Ghi nhanh khoản mua vào Sheet
           </h2>
-          <span className="admin-field-hint">Đích: demochitieu</span>
         </div>
         <form className="admin-quick-purchase-form" onSubmit={(event) => void handleQuickPurchase(event)} aria-busy={quickBusy}>
           <div className="admin-form-grid">
@@ -243,19 +238,6 @@ export function CostsAndProfitPanel({ demoMode = false }: { demoMode?: boolean }
                 <option value="INGREDIENTS">Nguyên liệu</option>
                 <option value="SUPPLIES">Đồ dùng</option>
               </select>
-            </div>
-            <div>
-              <label htmlFor="quick-purchase-note">Ghi chú (tùy chọn)</label>
-              <input
-                id="quick-purchase-note"
-                name="quickPurchaseNote"
-                autoComplete="off"
-                maxLength={240}
-                placeholder="vd: Trả tiền mặt tại quầy"
-                value={quickNote}
-                onChange={(event) => setQuickNote(event.target.value)}
-                disabled={quickBusy}
-              />
             </div>
           </div>
           {quickText.trim() && (
@@ -294,21 +276,10 @@ export function CostsAndProfitPanel({ demoMode = false }: { demoMode?: boolean }
 
       {data && !loading && (
         <>
-          {data.source.stale && (
-            <div className="admin-notice admin-notice--compact" role="status">
-              <AlertTriangle size={18} strokeWidth={1.75} aria-hidden="true" />
-              <div>
-                <strong>Dữ liệu chi phí đã cũ</strong>
-                <p>Đồng bộ lần cuối lúc {formatTime(data.source.last_synced_at_epoch)}.</p>
-              </div>
-            </div>
-          )}
-
-          <div className="admin-compact-stats">
+          <div className="admin-compact-stats admin-compact-stats--three">
             <section className="admin-revenue-card">
               <h2>Doanh thu thuần</h2>
               <strong>{money(data.provisional_profit.net_sales_vnd)}</strong>
-              <p>Tháng {data.month}</p>
             </section>
             <section className="admin-revenue-card">
               <h2>Chi phí tháng</h2>
