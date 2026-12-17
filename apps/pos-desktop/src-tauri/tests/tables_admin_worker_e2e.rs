@@ -9,8 +9,8 @@ use brewpos_terminal_lib::cloud_admin_tables::{
 };
 use brewpos_terminal_lib::storage::cloud_sync_config::ConfigureCloudSyncInput;
 use brewpos_terminal_lib::storage::{
-    BootstrapAdminInput, LoginInput, SaveOrderInput, SaveOrderLineInput, StorageConfig,
-    StorageManager,
+    BootstrapAdminInput, ConfirmCashPaymentInput, LoginInput, SaveOrderInput, SaveOrderLineInput,
+    StorageConfig, StorageManager,
 };
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -184,6 +184,87 @@ fn pos_tables_admin_worker_e2e() {
     let rule_after = outcome(rt(sessions.get_loyalty_rule(&manager, &local)));
     let counter_rule = outcome(rt(manager.loyalty_refresh_rules_status()));
 
+    // A customer created at the counter is synced first. Admin adds points in Cloud, then the
+    // counter refreshes the authoritative balance and spends those very points on a 0 ₫ order.
+    let points_customer = manager
+        .loyalty_create_customer(&env("BREWPOS_E2E_POINTS_PHONE"), Some("Khách điểm thử"))
+        .expect("create counter customer");
+    let worker_url = env("BREWPOS_E2E_URL");
+    let device_token = env("BREWPOS_E2E_DEVICE_TOKEN");
+    rt(manager.sync_loyalty_after_finance(&worker_url, &device_token))
+        .expect("sync customer to Cloud");
+    let adjustment = outcome(rt(sessions.adjust_loyalty_points(
+        &manager,
+        &local,
+        &brewpos_terminal_lib::cloud_admin_tables::PointAdjustment {
+            customer_id: points_customer.customer_id.clone(),
+            points: 80,
+            reason: "Điểm thử từ quản trị".into(),
+            idempotency_key: "admin-to-counter-80".into(),
+        },
+    )));
+    let balance_before_pull = manager
+        .loyalty_member_card(&points_customer.customer_id)
+        .expect("member before pull")
+        .customer
+        .balance;
+    rt(manager.sync_loyalty_after_finance(&worker_url, &device_token))
+        .expect("pull admin adjustment");
+    let updated_member = manager
+        .loyalty_member_card(&points_customer.customer_id)
+        .expect("member after pull");
+    manager
+        .open_cash_shift(100_000, "admin-points-shift")
+        .expect("open points shift");
+    let points_order = manager
+        .save_draft_or_open_order(SaveOrderInput {
+            order_id: None,
+            expected_revision: None,
+            client_save_key: Some("admin-points-order".into()),
+            target_status: "OPEN".into(),
+            note: String::new(),
+            discount_vnd: 0,
+            service_mode: Some("TAKEAWAY".into()),
+            table_id: None,
+            lines: vec![line.clone()],
+        })
+        .expect("save points order");
+    manager
+        .loyalty_attach_customer(&points_order.order_id, Some(&points_customer.customer_id))
+        .expect("attach points customer");
+    let selected = manager
+        .loyalty_set_redeem(&points_order.order_id, 60)
+        .expect("redeem points added in Cloud Admin");
+    let paid_points = manager
+        .confirm_cash_payment(ConfirmCashPaymentInput {
+            order_id: points_order.order_id.clone(),
+            expected_revision: selected.order_revision,
+            tendered_vnd: 0,
+            idempotency_key: "admin-points-payment".into(),
+        })
+        .expect("close 0 VND points order");
+    let finance_sync = outcome(rt(manager.run_cloud_sync_cycle(false)));
+    rt(manager.sync_loyalty_after_finance(&worker_url, &device_token))
+        .expect("sync point redemption");
+    let balance_after_spend = manager
+        .loyalty_member_card(&points_customer.customer_id)
+        .expect("member after spend")
+        .customer
+        .balance;
+    let admin_points = json!({
+        "customer_id": points_customer.customer_id,
+        "order_id": points_order.order_id,
+        "adjustment": adjustment,
+        "balance_before_pull": balance_before_pull,
+        "balance_after_pull": updated_member.customer.balance,
+        "cloud_confirmed": updated_member.customer.cloud_confirmed,
+        "redeem_points": selected.redeem_points,
+        "order_total_vnd": selected.total_vnd,
+        "payment_vnd": paid_points.amount_vnd,
+        "finance_sync": finance_sync,
+        "balance_after_spend": balance_after_spend,
+    });
+
     // Keep phone values inside the test process. Only booleans and counts reach stdout.
     let id = "member-e2e";
     let phone = env("BREWPOS_FIXTURE_PHONE");
@@ -245,6 +326,7 @@ fn pos_tables_admin_worker_e2e() {
         "E2E_JSON:{}",
         json!({
             "members": members, "member_logout": member_logout,
+            "admin_points": admin_points,
             "not_configured": not_configured, "not_local_admin": not_local_admin, "list_before_login": list_before_login,
             "wrong_password": wrong_password, "login": login, "empty_list": empty_list, "b01": b01, "b02": b02,
             "duplicate": duplicate, "invalid": invalid, "renamed": renamed, "list_after": list_after,

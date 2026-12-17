@@ -125,7 +125,10 @@ fn active_rule(conn: &rusqlite::Connection) -> Result<Option<LoyaltyRule>, Stora
 
 fn local_balance(conn: &rusqlite::Connection, customer_id: &str) -> Result<i64, StorageError> {
     conn.query_row(
-        "SELECT COALESCE(SUM(points),0) FROM loyalty_ledger WHERE customer_id=?1",
+        "SELECT COALESCE(c.cloud_offset,0) + (SELECT COALESCE(SUM(l.points),0)
+         FROM loyalty_ledger l JOIN loyalty_outbox q ON q.item_id=l.entry_id
+         WHERE l.customer_id=c.customer_id AND q.status IN ('ACKNOWLEDGED','PENDING'))
+         FROM loyalty_customers c WHERE c.customer_id=?1",
         [customer_id],
         |r| r.get(0),
     )
@@ -142,7 +145,7 @@ fn customer_in_conn(
     ).optional().map_err(|e| map_rusqlite_error(e, "Read loyalty customer"))?;
     row.map(|(id,name,phone)| Ok(LoyaltyCustomer {
         balance: local_balance(conn, &id)?,
-        cloud_confirmed: conn.query_row("SELECT EXISTS(SELECT 1 FROM loyalty_outbox WHERE item_id=?1 AND status='ACKNOWLEDGED')", [id.as_str()], |r| r.get::<_,i64>(0)).unwrap_or(0) == 1,
+        cloud_confirmed: conn.query_row("SELECT balance_sync_state='CURRENT' AND balance_checked_epoch BETWEEN unixepoch()-300 AND unixepoch() FROM loyalty_customers WHERE customer_id=?1", [id.as_str()], |r| r.get::<_,i64>(0)).unwrap_or(0) == 1,
         customer_id: id, display_name: name, phone_masked: masked(&phone),
     })).transpose()
 }
@@ -212,6 +215,11 @@ pub(crate) fn record_paid_loyalty(
         if selected_version != Some(rule.rule_version) {
             return Err(StorageError::ValidationFailed(
                 "Quy tắc tích điểm đã đổi; hãy chọn lại điểm".into(),
+            ));
+        }
+        if redeem_points > local_balance(tx, &customer_id)? {
+            return Err(StorageError::ValidationFailed(
+                "Số dư điểm đã thay đổi. Hãy chọn lại số điểm đổi.".into(),
             ));
         }
         add_entry(
@@ -456,7 +464,23 @@ impl StorageManager {
                 "Chưa đủ số điểm đổi tối thiểu".into(),
             ));
         }
-        if points > local_balance(&tx, &customer_id)? {
+        if points > 0 {
+            let (state, current): (String, bool) = tx.query_row(
+                "SELECT balance_sync_state, COALESCE(balance_checked_epoch BETWEEN unixepoch()-300 AND unixepoch(),0)
+                 FROM loyalty_customers WHERE customer_id=?1", [&customer_id], |r| Ok((r.get(0)?,r.get(1)?))
+            ).map_err(|e| map_rusqlite_error(e, "Verify loyalty balance freshness"))?;
+            if state == "OFFLINE" {
+                return Err(StorageError::ValidationFailed(
+                    "Mất kết nối Cloud. Hãy kết nối lại để đổi điểm.".into(),
+                ));
+            }
+            if state != "CURRENT" || !current {
+                return Err(StorageError::ValidationFailed(
+                    "Số dư điểm chưa cập nhật. Hãy đồng bộ trước khi đổi điểm.".into(),
+                ));
+            }
+        }
+        if points > 0 && points > local_balance(&tx, &customer_id)? {
             return Err(StorageError::ValidationFailed("Số điểm không đủ".into()));
         }
         let value = points
@@ -716,16 +740,111 @@ impl StorageManager {
             )
             .map_err(|e| map_rusqlite_error(e, "Check pending loyalty"))?
         };
-        if !has_pending {
-            return Ok(());
-        }
         let client = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(12))
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(|e| StorageError::QueryFailed(format!("Loyalty HTTP setup: {e}")))?;
-        self.refresh_rules_with_client(&client, base_url, token)
-            .await?;
+        if has_pending {
+            self.refresh_rules_with_client(&client, base_url, token)
+                .await?;
+        }
+        let _sync = self.loyalty_refresh_lock.lock().await;
+        let url = format!(
+            "{}/api/v1/devices/self/loyalty/sync",
+            base_url.trim_end_matches('/')
+        );
+        if has_pending {
+            self.push_loyalty_items(&client, &url, token).await?;
+        }
+        self.pull_loyalty_balances(&client, &url, token).await
+    }
+
+    async fn pull_loyalty_balances(
+        &self,
+        client: &reqwest::Client,
+        url: &str,
+        token: &str,
+    ) -> Result<(), StorageError> {
+        let ids = {
+            let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+            let mut stmt = conn.prepare("SELECT item_id FROM loyalty_outbox WHERE item_kind='CUSTOMER' AND status='ACKNOWLEDGED' ORDER BY item_id")
+                .map_err(|e| map_rusqlite_error(e, "List synced loyalty customers"))?;
+            let rows = stmt
+                .query_map([], |r| r.get::<_, String>(0))
+                .map_err(|e| map_rusqlite_error(e, "Query synced loyalty customers"))?;
+            rows.collect::<Result<Vec<_>, _>>()
+                .map_err(|e| map_rusqlite_error(e, "Read synced loyalty customers"))?
+        };
+        for batch in ids.chunks(50) {
+            let response = client
+                .post(url)
+                .bearer_auth(token)
+                .json(&json!({"balance_customer_ids":batch}))
+                .send()
+                .await;
+            let (balances, failure) = match response {
+                Ok(r) if r.status().is_success() => (r.json::<Value>().await.ok(), "STALE"),
+                Err(e) if e.is_timeout() || e.is_connect() => (None, "OFFLINE"),
+                _ => (None, "STALE"),
+            };
+            let mut conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+            let tx = conn
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(|e| map_rusqlite_error(e, "Begin balance sync"))?;
+            for id in batch {
+                let balance = balances
+                    .as_ref()
+                    .and_then(|b| b["balances"].as_array())
+                    .and_then(|rows| {
+                        rows.iter()
+                            .find(|r| r["customer_id"].as_str() == Some(id.as_str()))
+                    })
+                    .and_then(|r| r["balance"].as_i64());
+                // A pending entry might already be in the cloud after a lost ACK. Only anchor a
+                // snapshot when all local entries have a final disposition.
+                let changed = if let Some(balance) = balance {
+                    tx.execute("UPDATE loyalty_customers SET cloud_offset=?2 - (
+                          SELECT COALESCE(SUM(l.points),0) FROM loyalty_ledger l JOIN loyalty_outbox q ON q.item_id=l.entry_id
+                          WHERE l.customer_id=?1 AND q.status='ACKNOWLEDGED'
+                        ),balance_sync_state='CURRENT',balance_checked_epoch=unixepoch()
+                        WHERE customer_id=?1 AND NOT EXISTS (
+                          SELECT 1 FROM loyalty_ledger l JOIN loyalty_outbox q ON q.item_id=l.entry_id
+                          WHERE l.customer_id=?1 AND q.status IN ('PENDING','NEEDS_RECONCILIATION')
+                        )", params![id,balance]).map_err(|e| map_rusqlite_error(e, "Cache cloud loyalty balance"))?
+                } else {
+                    0
+                };
+                if changed > 0 {
+                    if let Some(row) = balances.as_ref().and_then(|b| b["balances"].as_array())
+                        .and_then(|rows| rows.iter().find(|r| r["customer_id"].as_str() == Some(id.as_str()))) {
+                        if let Some(phone) = row["phone_e164"].as_str().filter(|p| p.starts_with("+84") && p.len() == 12) {
+                            let name = row["display_name"].as_str();
+                            tx.execute("UPDATE OR IGNORE loyalty_customers SET phone_e164=?2, display_name=?3 WHERE customer_id=?1",
+                                params![id, phone, name]).map_err(|e| map_rusqlite_error(e, "Refresh loyalty customer profile"))?;
+                        }
+                    }
+                }
+                if changed == 0 {
+                    tx.execute(
+                        "UPDATE loyalty_customers SET balance_sync_state=?2 WHERE customer_id=?1",
+                        params![id, failure],
+                    )
+                    .map_err(|e| map_rusqlite_error(e, "Mark loyalty balance unconfirmed"))?;
+                }
+            }
+            tx.commit()
+                .map_err(|e| map_rusqlite_error(e, "Commit balance sync"))?;
+        }
+        Ok(())
+    }
+
+    async fn push_loyalty_items(
+        &self,
+        client: &reqwest::Client,
+        url: &str,
+        token: &str,
+    ) -> Result<(), StorageError> {
         let items: Vec<(String, String, String)> = {
             let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
             let mut stmt=conn.prepare("SELECT item_id,item_kind,payload_json FROM loyalty_outbox AS q WHERE status='PENDING' AND (
@@ -767,10 +886,6 @@ impl StorageManager {
                 entries.push(value)
             }
         }
-        let url = format!(
-            "{}/api/v1/devices/self/loyalty/sync",
-            base_url.trim_end_matches('/')
-        );
         let response = match client
             .post(url)
             .bearer_auth(token)
@@ -972,6 +1087,7 @@ mod tests {
         manager
             .loyalty_attach_customer(&next.order_id, Some(&customer.customer_id))
             .unwrap();
+        confirm_test_balance(&manager, &customer.customer_id, 60);
         let selected = manager.loyalty_set_redeem(&next.order_id, 20).unwrap();
         let (url, server) = mock_http(vec![("404 Not Found", String::new())]);
         connect(&manager, &url);
@@ -1018,6 +1134,20 @@ mod tests {
             .unwrap();
         let status = manager.loyalty_sync_status().unwrap();
         assert_eq!((status.pending, status.acknowledged), (0, 1));
+        server.join().unwrap();
+    }
+
+    fn confirm_test_balance(manager: &StorageManager, id: &str, balance: i64) {
+        manager
+            .conn
+            .lock()
+            .unwrap()
+            .execute("UPDATE loyalty_outbox SET status='ACKNOWLEDGED'", [])
+            .unwrap();
+        let response = json!({"balances":[{"customer_id":id,"balance":balance}]});
+        let (url, server) = mock_http(vec![("200 OK", response.to_string())]);
+        tauri::async_runtime::block_on(manager.sync_loyalty_after_finance(&url, &"T".repeat(43)))
+            .unwrap();
         server.join().unwrap();
     }
 
@@ -1170,6 +1300,7 @@ mod tests {
         manager
             .loyalty_attach_customer(&next.order_id, Some(&customer.customer_id))
             .expect("attach next");
+        confirm_test_balance(&manager, &customer.customer_id, 60);
         assert!(manager.loyalty_set_redeem(&next.order_id, 61).is_err());
         let selection = manager
             .loyalty_set_redeem(&next.order_id, 20)

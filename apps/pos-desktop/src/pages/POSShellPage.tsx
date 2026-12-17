@@ -1427,6 +1427,9 @@ export function POSShellPage({
       setLoyaltyBusy(true);
       setLoyaltyError(null);
       try {
+        const currentCustomer = effectiveLoyaltyService.refreshCustomer
+          ? await effectiveLoyaltyService.refreshCustomer(customer.customer_id).catch(() => customer)
+          : customer;
         const orderMeta = await ensureOrderPersisted();
         const selection = await effectiveLoyaltyService.attachCustomer(
           orderMeta.orderId,
@@ -1436,7 +1439,7 @@ export function POSShellPage({
         setActiveOrder((prev) =>
           prev ? { ...prev, revision: selection.order_revision } : prev,
         );
-        setLoyaltyCustomer(customer);
+        setLoyaltyCustomer(currentCustomer);
         setLoyaltySelection(selection);
         setLoyaltyDecision('attached');
       } catch (err) {
@@ -1478,6 +1481,13 @@ export function POSShellPage({
       setLoyaltyBusy(true);
       setLoyaltyError(null);
       try {
+        if (loyaltyCustomer && effectiveLoyaltyService.refreshCustomer) {
+          const currentCustomer = await effectiveLoyaltyService.refreshCustomer(loyaltyCustomer.customer_id);
+          setLoyaltyCustomer(currentCustomer);
+          if (!currentCustomer.cloud_confirmed) {
+            throw new Error('Điểm chưa được Cloud xác nhận. Kiểm tra kết nối rồi thử lại.');
+          }
+        }
         const orderMeta = await ensureOrderPersisted();
         const selection = await effectiveLoyaltyService.setRedeem(orderMeta.orderId, points);
         pendingBackendRedeemClearRef.current = false;
@@ -1496,7 +1506,7 @@ export function POSShellPage({
         setLoyaltyBusy(false);
       }
     },
-    [effectiveLoyaltyService, ensureOrderPersisted],
+    [effectiveLoyaltyService, ensureOrderPersisted, loyaltyCustomer],
   );
 
   const handleClearLoyaltyRedeem = useCallback(async () => {

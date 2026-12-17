@@ -2977,6 +2977,17 @@ fn loyalty_member_card(
 }
 
 #[tauri::command]
+async fn loyalty_refresh_customer(
+    state: tauri::State<'_, AppStorageState>,
+    session_token: String,
+    customer_id: String,
+) -> Result<LoyaltyCustomer, StorageError> {
+    let manager = loyalty_manager(&state)?;
+    manager.refresh_loyalty_balance_now(&session_token).await?;
+    Ok(manager.loyalty_member_card(&customer_id)?.customer)
+}
+
+#[tauri::command]
 fn loyalty_sync_status(
     state: tauri::State<'_, AppStorageState>,
     session_token: String,
@@ -4096,6 +4107,7 @@ pub fn run() {
             loyalty_attach_customer,
             loyalty_set_redeem,
             loyalty_member_card,
+            loyalty_refresh_customer,
             loyalty_sync_status,
             loyalty_cancel_zero_total_order,
             get_sales_history,

@@ -419,7 +419,8 @@ async function validateAgainstFacts(db: D1Database, entry: EntryInput): Promise<
         `SELECT total_vnd, json_extract(snapshot_json, '$.loyalty_redeem_vnd') AS redeem_vnd
          FROM synced_orders WHERE order_id = ?1`,
       ).bind(entry.order_id).first<{ total_vnd: number; redeem_vnd: number | null }>();
-      if (order && order.redeem_vnd !== null && -entry.points * rule.point_value_vnd !== order.redeem_vnd) {
+      if (!order) return reject("ORDER_NOT_SYNCED", "PENDING_ORDER");
+      if (order.redeem_vnd !== null && -entry.points * rule.point_value_vnd !== order.redeem_vnd) {
         return reject("REDEEM_VALUE_MISMATCH");
       }
     }
@@ -486,6 +487,21 @@ async function storeEntry(db: D1Database, entry: EntryInput, deviceId: string): 
 async function deviceSync(request: Request, db: D1Database, principal: Principal): Promise<Response> {
   const body = await readBody(request, 65_536);
   if (!body) return error("INVALID_JSON", "Body must be a JSON object", 400);
+  if (body.balance_customer_ids !== undefined) {
+    const ids = body.balance_customer_ids;
+    if (!Array.isArray(ids) || ids.length < 1 || ids.length > MAX_BATCH
+      || ids.some((id) => typeof id !== "string" || !ENTITY_ID.test(id))
+      || body.customers !== undefined || body.entries !== undefined) {
+      return error("INVALID_BATCH_SIZE", "Expected 1–50 customer IDs for balance sync", 400);
+    }
+    const placeholders = ids.map(() => "?").join(",");
+    const rows = await db.prepare(
+      `SELECT c.customer_id, c.phone_e164, c.display_name, COALESCE(SUM(l.points), 0) AS balance
+       FROM loyalty_customers c LEFT JOIN loyalty_ledger l ON l.customer_id = c.customer_id
+       WHERE c.customer_id IN (${placeholders}) GROUP BY c.customer_id`,
+    ).bind(...ids).all();
+    return json({ balances: rows.results });
+  }
   const rawCustomers = body.customers ?? [];
   const rawEntries = body.entries ?? [];
   if (!Array.isArray(rawCustomers) || !Array.isArray(rawEntries)
