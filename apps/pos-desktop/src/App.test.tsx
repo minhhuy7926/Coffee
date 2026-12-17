@@ -70,6 +70,14 @@ vi.mock('@tauri-apps/api/core', () => ({
         error: null,
       };
     }
+    if (cmd === 'login_cloud_admin') {
+      return {
+        session_token: 'test-session',
+        staff_id: 'admin123',
+        display_name: 'Quản trị viên',
+        role: 'ADMIN',
+      };
+    }
     if (cmd === 'login_staff') {
       const requestedId = args?.input?.staff_id ?? 'admin123';
       if (requestedId === 'staff01') {
@@ -180,7 +188,7 @@ describe('BrewPOS App Root with SQLite Catalog IPC (BP-10)', () => {
     render(<App />);
 
     fireEvent.click(await screen.findByRole('tab', { name: /Quản trị viên/ }));
-    fireEvent.change(await screen.findByLabelText(/Tên đăng nhập/), { target: { value: 'admin123' } });
+    fireEvent.change(await screen.findByLabelText(/Tài khoản Admin Cloud/), { target: { value: 'admin123' } });
     fireEvent.change(screen.getByLabelText(/^Mật khẩu/), { target: { value: 'Admin@123' } });
     fireEvent.click(screen.getByRole('button', { name: 'Đăng nhập' }));
 
@@ -252,7 +260,7 @@ describe('BrewPOS App Root with SQLite Catalog IPC (BP-10)', () => {
       render(<App />);
 
       fireEvent.click(await screen.findByRole('tab', { name: /Quản trị viên/ }));
-      fireEvent.change(await screen.findByLabelText(/Tên đăng nhập/), {
+      fireEvent.change(await screen.findByLabelText(/Tài khoản Admin Cloud/), {
         target: { value: 'admin123' },
       });
       fireEvent.change(screen.getByLabelText(/^Mật khẩu/), { target: { value: 'Admin@123' } });
@@ -283,7 +291,7 @@ describe('BrewPOS App Root with SQLite Catalog IPC (BP-10)', () => {
 
       // Sign back in -> resumes POS with the unsaved draft order intact
       fireEvent.click(await screen.findByRole('tab', { name: /Quản trị viên/ }));
-      fireEvent.change(await screen.findByLabelText(/Tên đăng nhập/), {
+      fireEvent.change(await screen.findByLabelText(/Tài khoản Admin Cloud/), {
         target: { value: 'admin123' },
       });
       fireEvent.change(screen.getByLabelText(/^Mật khẩu/), { target: { value: 'Admin@123' } });
