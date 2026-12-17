@@ -163,20 +163,3 @@ export function formatVietQrTransferCode(orderCode: string): string {
   }
   return trimmed;
 }
-
-export function buildVietQrImageUrl(
-  settings: StoreSettings,
-  amountVnd: number,
-  orderCode: string,
-): string | null {
-  if (!isVietQrConfigured(settings)) return null;
-  const bank = encodeURIComponent(settings.bankCode.trim());
-  const account = encodeURIComponent(settings.bankAccountNumber.trim());
-  const params = new URLSearchParams();
-  if (amountVnd > 0) params.set('amount', String(amountVnd));
-  params.set('addInfo', `TT ${formatVietQrTransferCode(orderCode)}`);
-  if (settings.bankAccountName.trim()) {
-    params.set('accountName', settings.bankAccountName.trim());
-  }
-  return `https://img.vietqr.io/image/${bank}-${account}-compact2.png?${params.toString()}`;
-}

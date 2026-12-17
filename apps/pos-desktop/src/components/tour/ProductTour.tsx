@@ -54,7 +54,7 @@ export const POS_TOUR_STEPS: readonly ProductTourStep[] = [
     selector: '[data-tour="pos-order-panel"]',
     title: 'Quản lý giỏ hàng, lưu đơn chờ & thanh toán',
     description:
-      'Tăng giảm số lượng, bấm Lưu đơn nếu khách chưa trả tiền ngay, hoặc bấm Thanh toán để thu tiền mặt / quét VietQR xác nhận tự động qua SePay.',
+      'Tăng giảm số lượng, lưu đơn chờ hoặc thanh toán tiền mặt / VietQR. Mã QR vẫn hiện khi mất mạng; cần kiểm tra tiền về trước khi xác nhận chuyển khoản.',
   },
   {
     id: 'pos-cash-shift',

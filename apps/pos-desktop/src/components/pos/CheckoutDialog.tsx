@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Banknote,
@@ -15,8 +15,8 @@ import type {
   LoyaltyRuleDto,
 } from '../../data/loyalty';
 import type { SepayConfigStatusDto } from '../../data/payments/sepayService';
+import { buildVietQrImageDataUrl } from '../../data/payments/vietQrOffline';
 import {
-  buildVietQrImageUrl,
   formatVietQrTransferCode,
   isVietQrConfigured,
   loadStoreSettings,
@@ -239,11 +239,12 @@ export function CheckoutDialog({
   const effectiveOrderCode = preparedQrOrder?.displayCode ?? preparedQrOrder?.orderCode ?? cartOrderCode;
   const transferReference = preparedQrOrder?.orderCode ?? (onPrepareQrOrder ? null : cartOrderCode);
   const transferOrderCode = transferReference && formatVietQrTransferCode(transferReference);
+  const qrBankCode = effectiveSettings.bankCode;
+  const qrAccountNumber = effectiveSettings.bankAccountNumber;
 
-  const displayedQrUrl = transferReference && buildVietQrImageUrl(
-    effectiveSettings,
-    effectiveTotalVnd,
-    transferReference,
+  const displayedQrUrl = useMemo(
+    () => transferReference && buildVietQrImageDataUrl({ bankCode: qrBankCode, bankAccountNumber: qrAccountNumber }, effectiveTotalVnd, transferReference),
+    [qrBankCode, qrAccountNumber, effectiveTotalVnd, transferReference],
   );
   const qrConfiguredForDisplay = vietQrReady;
 
@@ -1051,8 +1052,8 @@ export function CheckoutDialog({
                     ) : (
                       <Alert
                         variant="info"
-                        title="Chế độ Offline — Hiện thông tin chuyển khoản"
-                        message="Không tải được ảnh VietQR khi mất mạng. Khách có thể chuyển khoản theo thông tin bên dưới."
+                        title="Không thể tạo mã VietQR"
+                        message="Kiểm tra ngân hàng, số tài khoản và mã đơn. Có thể chuyển khoản theo thông tin bên dưới."
                       />
                     )}
 
